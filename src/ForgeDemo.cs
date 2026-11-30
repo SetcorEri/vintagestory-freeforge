@@ -653,7 +653,7 @@ namespace Freeforge
     [HarmonyPatch(typeof(Vintagestory.GameContent.Mechanics.BlockGrindingWheelAssembly), "OnBlockInteractStart")]
     public class PatchForgeDemoWheelAssemblyInteract
     {
-        static bool Prefix(Vintagestory.GameContent.Mechanics.BlockGrindingWheelAssembly __instance, IWorldAccessor world, IPlayer byPlayer, BlockSelection blockSel, ref __result)
+        static bool Prefix(Vintagestory.GameContent.Mechanics.BlockGrindingWheelAssembly __instance, IWorldAccessor world, IPlayer byPlayer, BlockSelection blockSel, ref bool __result)
         {
             return ForgeDemoBlockHooks.TryIntercept(__instance, world, byPlayer, blockSel, ref __result);
         }
