@@ -1,0 +1,18 @@
+# 构建产物
+bin/
+obj/
+dist/
+
+# 本地实验与归档，不入库
+wip/
+model/
+备份/
+归档/
+
+# 编辑器 / 系统
+.vs/
+*.user
+*.suo
+*.tmp
+Thumbs.db
+.DS_Store
