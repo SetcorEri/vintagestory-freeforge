@@ -1,0 +1,76 @@
+{
+	code: "workitem-billet",
+	class: "ItemWorkItem",
+	variantgroups: [
+		{ code: "metal", loadFromProperties: "block/metal", states: ["blistersteel"] }
+	],
+	texture: { base: "survival:block/metal/ingot/{metal}" },
+	attributes: {
+		forgable: true,
+		workableTemperature: 550,
+		onTongTransform: {
+			translation: { x: -0.9, y: -0.74, z: -0.39 },
+			rotation: { x: -102, y: -109, z: 16 }
+		},
+		onMetalTongTransform: {
+			translation: { x: -1.2, y: -0.74, z: -0.59 },
+			rotation: { x: -90, y: -102, z: -92 },
+			origin: { x: 0.5, y: 0.6, z: 0.5 },
+			scale: 0.93
+		}
+	},
+	attributesByType: {
+		"workitem-billet-meteoriciron": { requiresAnvilTier: 3 },
+		"workitem-billet-blistersteel": { requiresAnvilTier: 3 },
+		"workitem-billet-steel": { requiresAnvilTier: 3 }
+	},
+	maxstacksize: 1,
+	storageFlags: 5,
+	materialDensity: 7000,
+	combustiblePropsByType: {
+		"workitem-billet-copper": { meltingPoint: 1084, meltingDuration: 30, smeltedRatio: 1, smeltedStack: { type: "item", code: "game:ingot-copper" } },
+		"workitem-billet-tinbronze": { meltingPoint: 950, meltingDuration: 30, smeltedRatio: 1, smeltedStack: { type: "item", code: "game:ingot-tinbronze" } },
+		"workitem-billet-bismuthbronze": { meltingPoint: 850, meltingDuration: 30, smeltedRatio: 1, smeltedStack: { type: "item", code: "game:ingot-bismuthbronze" } },
+		"workitem-billet-blackbronze": { meltingPoint: 1020, meltingDuration: 30, smeltedRatio: 1, smeltedStack: { type: "item", code: "game:ingot-blackbronze" } },
+		"workitem-billet-iron": { meltingPoint: 1482, meltingDuration: 30, smeltedRatio: 1, smeltedStack: { type: "item", code: "game:ingot-iron" } },
+		"workitem-billet-meteoriciron": { meltingPoint: 1476, meltingDuration: 30, smeltedRatio: 1, smeltedStack: { type: "item", code: "game:ingot-meteoriciron" } },
+		"workitem-billet-steel": { meltingPoint: 1502, meltingDuration: 30, smeltedRatio: 1, smeltedStack: { type: "item", code: "game:ingot-steel" } },
+		"workitem-billet-blistersteel": { meltingPoint: 1602, meltingDuration: 30, smeltedRatio: 1, smeltedStack: { type: "item", code: "game:ingot-blistersteel" } },
+		"workitem-billet-gold": { meltingPoint: 1063, meltingDuration: 30, smeltedRatio: 1, smeltedStack: { type: "item", code: "game:ingot-gold" } },
+		"workitem-billet-silver": { meltingPoint: 961, meltingDuration: 30, smeltedRatio: 1, smeltedStack: { type: "item", code: "game:ingot-silver" } },
+		"workitem-billet-tin": { meltingPoint: 232, meltingDuration: 30, smeltedRatio: 1, smeltedStack: { type: "item", code: "game:ingot-tin" } },
+		"workitem-billet-lead": { meltingPoint: 327, meltingDuration: 30, smeltedRatio: 1, smeltedStack: { type: "item", code: "game:ingot-lead" } },
+		"workitem-billet-brass": { meltingPoint: 920, meltingDuration: 30, smeltedRatio: 1, smeltedStack: { type: "item", code: "game:ingot-brass" } },
+		"workitem-billet-zinc": { meltingPoint: 419, meltingDuration: 30, smeltedRatio: 1, smeltedStack: { type: "item", code: "game:ingot-zinc" } },
+		"workitem-billet-nickel": { meltingPoint: 1325, meltingDuration: 30, smeltedRatio: 1, smeltedStack: { type: "item", code: "game:ingot-nickel" } }
+	},
+	creativeinventory: { "items": ["*"] },
+	guiTransform: {
+		translation: { x: 0, y: 0, z: 0 },
+		rotation: { x: 47, y: -42, z: 0 },
+		origin: { x: 0.43, y: 0.6, z: 0.48 },
+		scale: 2.8
+	},
+	tpHandTransform: {
+		translation: { x: -0.45, y: -0.38, z: -0.07 },
+		rotation: { x: -86, y: 1, z: -10 },
+		origin: { x: 0.5, y: 0.2, z: 0.5 },
+		scale: 1
+	},
+	fpHandTransform: {
+		translation: { x: -0.45, y: -0.38, z: -0.07 },
+		rotation: { x: -86, y: 1, z: -10 },
+		origin: { x: 0.5, y: 0.2, z: 0.5 },
+		scale: 1
+	},
+	groundTransform: {
+		translation: { x: 0, y: 0, z: 0 },
+		rotation: { x: 0, y: 0, z: 0 },
+		origin: { x: 0.5, y: 0.6, z: 0.5 },
+		scale: 3.69
+	},
+	heldSounds: {
+		"invpickup": { path: "block/ingot", pitch: { avg: 1.0, var: 0.25 }, volume: { avg: 0.75, var: 0.0 } },
+		"invplace": { path: "block/ingot", pitch: { avg: 1.0, var: 0.25 }, volume: { avg: 0.75, var: 0.0 } }
+	}
+}
