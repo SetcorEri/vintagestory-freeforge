@@ -1,0 +1,156 @@
+{
+	code: "weapon",
+	class: "ItemForgedWeapon",
+	variantgroups: [
+		{ code: "metal", loadFromProperties: "block/metal", states: ["blistersteel"] }
+	],
+	texture: { base: "survival:block/metal/ingot/{metal}" },
+	tags: ["weapon", "weapon-melee", "weapon-sword", "tool-sword"],
+	tool: "sword",
+	damagedby: ["blockbreaking", "attacking"],
+	// 网格由 ItemForgedWeapon 用体素重建（重排到原版剑的坐标约定）；
+// shape 只用来给战斗行为提供 origin/obbblade1 这类零件，不会被直接渲染
+	shape: { base: "game:item/tool/blade/arming" },
+	behaviors: [
+		{
+			name: "GroundStorable",
+			properties: {
+				layout: "WallHalves",
+				wallOffY: 2,
+				ctrlKey: true,
+				selectionBox: { x1: 0, y1: 0, z1: 0, x2: 1, y2: 0.1, z2: 1 },
+				collisionBox: { x1: 0, y1: 0, z1: 0, x2: 0, y2: 0, z2: 0 }
+			}
+		},
+		{
+			name: "AnimationAuthoritative",
+			properties: { isMeleeAtackMove: true, onlyOnEntity: false, hitFreezeMs: 150 }
+		},
+		{
+			name: "DamageModes",
+			properties: {
+				modes: [
+					{
+						damageType: "SlashingAttack",
+						heldRightReadyAnimation: "weaponready",
+						heldTpHitComboAim: {
+							"high": ["onehandthreehit1high", "onehandthreehit2high", "onehandthreehit3high"],
+							"mid": ["onehandthreehit1mid", "onehandthreehit2mid", "onehandthreehit3mid"],
+							"low": ["onehandthreehit1low", "onehandthreehit2low", "onehandthreehit3low"]
+						}
+					},
+					{
+						damageType: "PiercingAttack",
+						heldRightReadyAnimation: "helditemreadyslant",
+						heldTpHitComboAim: {
+							"high": ["onehandedstab1high", "onehandedstab2high", "onehandedstab3high"],
+							"mid": ["onehandedstab1mid", "onehandedstab2mid", "onehandedstab3mid"],
+							"low": ["onehandedstab1low", "onehandedstab2low", "onehandedstab3low"]
+						}
+					}
+				]
+			}
+		},
+		{
+			name: "ObbMeleeSweep",
+			properties: {
+				attachmentPoint: "RightHand",
+				autoFit: true,
+				selectiveElements: ["origin/obbblade1", "origin/obbblade1/*"],
+				grow: [0, 0, 0],
+				reach: 0,
+				maxHitsPerSwing: 1
+			}
+		}
+	],
+	attackpower: 3.75,
+	tooltier: 2,
+	attackpowerbytype: {
+		"*-copper": 3.75,
+		"*-tinbronze": 4.5,
+		"*-bismuthbronze": 4.25,
+		"*-blackbronze": 4.75,
+		"*-iron": 5,
+		"*-meteoriciron": 5.25,
+		"*-steel": 5.25,
+		"*-blistersteel": 5.25,
+		"*-gold": 5.25,
+		"*-silver": 5.25,
+		"*": 3.75
+	},
+	tooltierbytype: {
+		"*-copper": 2,
+		"*-tinbronze": 3,
+		"*-bismuthbronze": 3,
+		"*-blackbronze": 3,
+		"*-iron": 4,
+		"*-meteoriciron": 4,
+		"*-steel": 5,
+		"*-blistersteel": 5,
+		"*-gold": 5,
+		"*-silver": 5,
+		"*": 2
+	},
+	durabilitybytype: {
+		"*-copper": 250,
+		"*-tinbronze": 450,
+		"*-bismuthbronze": 530,
+		"*-blackbronze": 600,
+		"*-iron": 850,
+		"*-meteoriciron": 1100,
+		"*-steel": 2125,
+		"*-blistersteel": 2125,
+		"*-gold": 2125,
+		"*-silver": 2125,
+		"*": 250
+	},
+	attackRangebytype: { "*": 2.5 },
+	damageTypebytype: { "*": "SlashingAttack" },
+	maxstacksize: 1,
+	storageFlags: 5,
+	materialDensity: 7000,
+	attributes: {
+		// 击打音效默认会去 freeforge 域找，显式指到原版音效
+		strikeSound: "game:sounds/player/strike",
+		// 工具架 / 地面摆放的变换：工具架用原版默认值，地面用 blade-arming 自己的那一套
+		toolrackTransform: {
+			translation: { x: -0.3, y: 0.9, z: 0 },
+			rotation: { x: 0, y: 180, z: 1 },
+			scale: 1.66
+		},
+		groundStorageTransform: {
+			translation: { x: -0.75, y: 0, z: -0.465 },
+			rotation: { x: 41, y: 90, z: -87 },
+			origin: { x: 1.25, y: 0, z: 0.5 }
+		}
+	},
+	guiTransformByType: {
+		"*": {
+			rotation: { x: -53, y: 128, z: -5 },
+			origin: { x: 0.78, y: 0.1, z: 0.54 },
+			scale: 1.25
+		}
+	},
+	// 与原版 blade-arming 一致；图标要微调时用 /freeforge gui x y z 缩放，
+	// 那是运行时叠加在下面的数值上，不用改文件
+	guiTransform: {
+		rotation: { x: -53, y: 128, z: -5 },
+		origin: { x: 0.78, y: 0.1, z: 0.54 },
+		scale: 1.25
+	},
+	tpHandTransform: {
+		translation: { x: -0.93, y: 0.03, z: -0.5 },
+		rotation: { x: 90, y: 0, z: 0 },
+		origin: { x: 0.5, y: 0, z: 0.5 },
+		scale: 1
+	},
+	tpHandTransformByType: {
+		"*": {
+			translation: { x: -0.93, y: 0.03, z: -0.5 },
+			rotation: { x: 90, y: 0, z: 0 },
+			origin: { x: 0.5, y: 0, z: 0.5 },
+			scale: 1
+		}
+	},
+	creativeinventory: { "general": ["*"], "items": ["*"], "tools": ["*"] }
+}
