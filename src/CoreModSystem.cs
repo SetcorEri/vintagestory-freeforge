@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.Config;
 using Vintagestory.API.Server;
@@ -18,6 +19,9 @@ namespace Freeforge
             // 成品武器有自己的物品类：体素外观 + 原版剑的坐标约定
             api.RegisterItemClass("ItemForgedWeapon", typeof(ItemForgedWeapon));
             LocalizeModInfo(api);
+
+            // 客户端补拾取需要 api 句柄，这里就先拿好（StartClientSide 不一定先于补丁触发）
+            if (api is ICoreClientAPI capi) AnvilFarPick.Api = capi;
         }
 
         /// <summary>
@@ -43,6 +47,12 @@ namespace Freeforge
             {
                 api.Logger.Warning("[freeforge] 本地化 mod 名称失败: " + e.Message);
             }
+        }
+
+        public override void StartClientSide(ICoreClientAPI api)
+        {
+            // 客户端补拾取：原版按方块格子走射线，砧外那半截永远拿不到选中
+            AnvilFarPick.Api = api;
         }
 
         public override void StartServerSide(ICoreServerAPI api)
@@ -279,7 +289,7 @@ namespace Freeforge
             }
 
             float size = (float)args[0];
-            if (size < 0.3f || size > 1.5f) return TextCommandResult.Error(Loc.L("err-size-range"));
+            if (size < 0.3f || size > 3f) return TextCommandResult.Error(Loc.L("err-size-range"));
 
             slot.Itemstack.Attributes.SetFloat(ItemForgedWeapon.SizeAttr, size);
             slot.MarkDirty();
