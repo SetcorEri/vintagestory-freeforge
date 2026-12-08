@@ -1,0 +1,75 @@
+{
+	"version": 1,
+
+	"reference": {
+		"_note": "基准刻度：所有公式以它归一化，它本身倍率恒为 1.0。solidVoxels 是伤害的体积基准，约等于一把正常长剑的实心格数（实测薄刃长剑 40~50 格，两把手 150+）。",
+		"lengthVoxels": 24,
+		"solidVoxels": 100
+	},
+	"voxelSize": 0.0625,
+
+	"metalsNote": "材质基础倍率。没列出的金属走 \"*\"。范围不受材质影响，所以这里没有 range。注意：metals 里只能写金属代码，写任何说明文字都会当成一种金属去解析而报错。",
+	"metals": {
+		"*":             { "damage": 1.00, "speed": 1.00, "durability": 1.00 },
+		"copper":        { "damage": 0.75, "speed": 1.06, "durability": 0.60 },
+		"tinbronze":     { "damage": 0.85, "speed": 1.03, "durability": 0.75 },
+		"bismuthbronze": { "damage": 0.82, "speed": 1.03, "durability": 0.72 },
+		"blackbronze":   { "damage": 0.90, "speed": 1.01, "durability": 0.85 },
+		"iron":          { "damage": 1.00, "speed": 1.00, "durability": 1.00 },
+		"meteoriciron":  { "damage": 1.04, "speed": 0.99, "durability": 1.10 },
+		"steel":         { "damage": 1.12, "speed": 0.97, "durability": 1.35 },
+		"blistersteel":  { "damage": 1.15, "speed": 0.96, "durability": 1.40 },
+		"gold":          { "damage": 0.80, "speed": 1.10, "durability": 0.50 },
+		"silver":        { "damage": 0.80, "speed": 1.08, "durability": 0.50 }
+	},
+
+	"range": {
+		"_note": "只吃长度，材质不参与。base 是臂展+握持偏移（长度 0 也能打到这么远），perLengthVoxel 取 1/16 等于每体素刃长换算成实际格数，即『范围 = 臂展 + 刃长』：6 体素小刀约 1.38 米，25 体素约 2.56 米，32 体素约 3.0 米。",
+		"base": 1.0,
+		"perLengthVoxel": 0.0625,
+		"min": 1.2,
+		"max": 3.6
+	},
+
+	"damage": {
+		"_note": "材质倍率 × 体积的边际递减曲线",
+		"base": 6.5,
+		"floor": 0.4,
+		"volumeExponent": 0.65,
+		"min": 1.0,
+		"max": 9.0
+	},
+
+	"speed": {
+		"_note": "长度与体积双惩罚，材质加成。输出是倍率，会乘在原版动画自带的播放速度上（实测原版挥砍是 2.0，不是 1.0），所以 1.0 就等于原版节奏。lengthRef / volumeRef 是攻速自己的基准，与伤害基准无关；写 0 表示回退到顶层 reference。max 2.2 = 相对原版最多快 2.2 倍（实际播放 4.4 倍），单刀约 0.41 秒；写成 0 就不封顶。以后手柄等配件加成直接乘在最终倍率上。",
+		"base": 1.0,
+		"lengthRef": 24,
+		"volumeRef": 50,
+		"lengthExponent": 0.35,
+		"volumeExponent": 0.45,
+		"min": 0.40,
+		"max": 0,
+		"animationGlobal": 1.0
+	},
+
+	"combat": {
+		"_note": "ignoreInvFrames = 无视生物受击后的 500ms 无敌帧（原版 EntityBehaviorHealth 设的）。攻速快到一刀不足 500ms 时，不关掉会每隔一刀被吞。只影响本 mod 的武器。",
+		"ignoreInvFrames": true
+	},
+	"geometry": {
+		"_note": "renderMode: voxel = 方块外观（默认，与旧版一致）；smooth = 1/64 等值面平滑。smoothIterations = 拉普拉斯平滑轮数，0 表示只要拓扑不要圆角。单把武器可用 /freeforge geom smooth|voxel 临时覆盖做对比。",
+		"renderMode": "voxel",
+		"smoothIterations": 1
+	},
+	"refine": {
+		"_note": "maxRemovedFraction = 一张胚料最多磨掉自身体积的比例（按第一次精修时的体积为基线），默认 0.30：磨太多就变成铁块磨成刀了。minStrokeMs = 一笔最少按住多少毫秒才算数，服务端校验。edgeBevelSub = 刃口圆弧的宽度（1/64 格），0 关掉；edgeMinHalfSub = 收薄下限半厚（1/64 格），1 = 刃口总厚 0.5 体素。这两个只影响带精修掩码的外观。",
+		"maxRemovedFraction": 0.30,
+		"minStrokeMs": 300,
+		"edgeBevelSub": 14.0,
+		"edgeMinHalfSub": 0.5,
+		"smoothBandSub": 16.0,
+		"_smoothNote": "smoothBandSub = 局部平滑带宽度（1/64 格），只有离磨掉区域这么近的地方才磨成曲面，更远的方块棱角保持原样；sharpCapSub = 切口两端保留尖锐的半径（1/64 格）；sharpFadeSub = 从尖角过渡到平滑的宽度（1/64 格）。",
+		"sharpCapSub": 3.0,
+		"sharpFadeSub": 8.0
+	}
+}
