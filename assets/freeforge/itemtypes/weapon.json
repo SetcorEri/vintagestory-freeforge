@@ -152,5 +152,7 @@
 			scale: 1
 		}
 	},
-	creativeinventory: { "general": ["*"], "items": ["*"], "tools": ["*"] }
+	// 不进创造物品栅：成品武器是"空壳"，没有体素就没有数值，摆进去只是干扰。
+	// 需要测试时从坯料/坯料成品流程走，或用 /giveitem。
+	// creativeinventory: { "general": ["*"], "items": ["*"], "tools": ["*"] }
 }

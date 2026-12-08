@@ -44,7 +44,8 @@
 		"rawweapon-zinc": { meltingPoint: 419, meltingDuration: 30, smeltedRatio: 1, smeltedStack: { type: "item", code: "game:ingot-zinc" } },
 		"rawweapon-nickel": { meltingPoint: 1325, meltingDuration: 30, smeltedRatio: 1, smeltedStack: { type: "item", code: "game:ingot-nickel" } }
 	},
-	creativeinventory: { "items": ["*"] },
+	// 不进创造物品栅：这是没有体素的空壳，放进创造栅只会造成满屏重复条目
+	// creativeinventory: { "items": ["*"] },
 	guiTransform: {
 		translation: { x: 0, y: 0, z: 0 },
 		rotation: { x: 47, y: -42, z: 0 },
