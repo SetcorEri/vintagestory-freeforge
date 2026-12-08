@@ -272,7 +272,7 @@ namespace Freeforge
             this.typed = initial ?? "";
 
             // 按原版 GuiDialogConfirm 的写法：根用 AutosizedMainDialog，背景另开一份 bounds，
-            // 两者不能是同一个 ElementBounds 实例，否则 Compose 时判定"自己包含自己"直接崩。
+            // 两者不能是同一个 ElementBounds 实例，否则 Compose 时判定“自己包含自己”直接崩。
             ElementBounds bgBounds = ElementStdBounds.DialogBackground()
                 .WithFixedPadding(GuiStyle.ElementToDialogPadding, GuiStyle.ElementToDialogPadding);
 
