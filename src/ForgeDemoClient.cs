@@ -64,6 +64,20 @@ namespace Freeforge
         public bool Extend { get; set; }
     }
 
+    /// <summary>玩家选定的挥砍动作组 id；空字符串表示回到武器自带动作。</summary>
+    [ProtoContract]
+    public class WeaponSwingMessage : INetworkMessage
+    {
+        [ProtoMember(1)]
+        public string Set { get; set; }
+    }
+
+    /// <summary>服务端让客户端弹动作选择框（刚做完武器时自动弹一次）。</summary>
+    [ProtoContract]
+    public class OpenSwingPickerMessage : INetworkMessage
+    {
+    }
+
     public class ForgeDemoClientMod : ModSystem
     {
         public override void StartClientSide(ICoreClientAPI api)
@@ -76,8 +90,11 @@ namespace Freeforge
                 .RegisterMessageType(typeof(WeaponPoseAdjustMessage))
                 .RegisterMessageType(typeof(RefineSyncMessage))
                 .RegisterMessageType(typeof(RefineStrokeMessage))
+                .RegisterMessageType(typeof(WeaponSwingMessage))
+                .RegisterMessageType(typeof(OpenSwingPickerMessage))
                 .SetMessageHandler<WeaponPoseMessage>(msg => WeaponPose.OnMessage(api, msg))
-                .SetMessageHandler<RefineSyncMessage>(msg => OnRefineSync(api, msg));
+                .SetMessageHandler<RefineSyncMessage>(msg => OnRefineSync(api, msg))
+                .SetMessageHandler<OpenSwingPickerMessage>(msg => ForgeDemoClient.OpenSwingPicker(api));
 
             api.ChatCommands.Create("refineui")
                 .WithDescription("打开精修面板（手持胚料时）")
@@ -131,7 +148,7 @@ namespace Freeforge
                 foreach (ItemSlot slot in new[] { hand, bar })
                 {
                     if (slot?.Itemstack == null) continue;
-                    slot.Itemstack.Attributes = TreeAttribute.CreateFromBytes(msg.Data);
+                    slot.Itemstack.Attributes = TreeAttribute.CreateFromBytes(msg.Data.AsSpan());
                     slot.MarkDirty();
                 }
             }
@@ -146,6 +163,8 @@ namespace Freeforge
     {
         private static GuiDialogWeaponName currentDialog;
         private static GuiDialogRefine refineDialog;
+        private static GuiDialogSwingPick swingDialog;
+        private static int swingOpenRetry;
 
         /// <summary>打开精修面板；手上不是胚料、或者没有体素就直接提示。</summary>
         public static void OpenRefineUi(ICoreClientAPI capi)
@@ -198,6 +217,45 @@ namespace Freeforge
             });
             currentDialog.TryOpen();
         }
+
+        /// <summary>打开挥砍动作选择框；刚换完武器时手上可能还是旧的胚料，等一下重试。</summary>
+        public static void OpenSwingPicker(ICoreClientAPI capi)
+        {
+            swingOpenRetry = 6;
+            TryOpenSwingPicker(capi);
+        }
+
+        private static void TryOpenSwingPicker(ICoreClientAPI capi)
+        {
+            ItemStack stack = capi.World?.Player?.InventoryManager?.ActiveHotbarSlot?.Itemstack;
+            if (stack?.Collectible == null || !(stack.Collectible is ItemForgedWeapon))
+            {
+                // 服务端换武器和背包同步有先后，先等几拍再判断
+                if (swingOpenRetry-- > 0)
+                {
+                    capi.Event.RegisterCallback(dt => TryOpenSwingPicker(capi), 150);
+                    return;
+                }
+                capi.ShowChatMessage(Loc.L("err-hold-weapon"));
+                return;
+            }
+            if (swingDialog != null && swingDialog.IsOpened()) return;
+
+            try
+            {
+                swingDialog = new GuiDialogSwingPick(capi, stack, id =>
+                {
+                    capi.Network.GetChannel(ForgeDemo.ChannelName)
+                        .SendPacket(new WeaponSwingMessage { Set = id });
+                });
+                swingDialog.TryOpen();
+            }
+            catch (Exception e)
+            {
+                capi.Logger.Warning("[freeforge] 动作选择框打开失败: " + e);
+                capi.ShowChatMessage("动作选择框打开失败：" + e.Message);
+            }
+        }
     }
 
     /// <summary>武器命名输入框：原版风格的小对话框，一个输入框加确定/取消。</summary>
@@ -214,7 +272,7 @@ namespace Freeforge
             this.typed = initial ?? "";
 
             // 按原版 GuiDialogConfirm 的写法：根用 AutosizedMainDialog，背景另开一份 bounds，
-            // 两者不能是同一个 ElementBounds 实例，否则 Compose 时判定“自己包含自己”直接崩。
+            // 两者不能是同一个 ElementBounds 实例，否则 Compose 时判定"自己包含自己"直接崩。
             ElementBounds bgBounds = ElementStdBounds.DialogBackground()
                 .WithFixedPadding(GuiStyle.ElementToDialogPadding, GuiStyle.ElementToDialogPadding);
 
