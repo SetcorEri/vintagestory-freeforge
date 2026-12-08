@@ -1,7 +1,18 @@
 {
 	// 自由锻造：只在武器砧（anvil-beakhorn）的配方列表里多出这一条，
 	// 选中它才开始自由锻，原版剑刃配方照常走原版流程。
-	// 「只是个占位」：几何不受配方约束，绿/红线框在选中本配方时会被隐藏，
+	ingredient: {
+		type: "item",
+		code: "game:ingot-*",
+		name: "metal",
+		allowedVariants: [
+			"bismuth", "bismuthbronze", "blackbronze", "brass", "chromium", "copper",
+			"cupronickel", "electrum", "gold", "iron", "meteoriciron", "lead",
+			"molybdochalkos", "platinum", "nickel", "silver", "stainlesssteel", "steel",
+			"tin", "tinbronze", "titanium", "uranium", "zinc", "blistersteel"
+		]
+	},
+	// 只是个占位：几何不受配方约束，绿/红线框在选中本配方时会被隐藏，
 	// 这里保留 1 个体素是为了让"需要几块锰"的角标算出来是 1。
 	pattern: [[ "#" ]],
 	anviltype: "beakhorn",
