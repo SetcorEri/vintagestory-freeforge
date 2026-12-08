@@ -2,6 +2,7 @@ using System;
 using ProtoBuf;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
+using Vintagestory.API.Datastructures;
 using Vintagestory.API.Server;
 
 namespace Freeforge
@@ -14,6 +15,55 @@ namespace Freeforge
         public string Name { get; set; }
     }
 
+    /// <summary>服务端精修完把整棵物品属性推过来，客户端直接套到手上的那一份上。</summary>
+    [ProtoContract]
+    public class RefineSyncMessage : INetworkMessage
+    {
+        [ProtoMember(1)]
+        public byte[] Data { get; set; }
+    }
+
+    /// <summary>精修面板画完的折线：坐标是 1/64 子格，KeepX/KeepZ 是保留侧的那一点。</summary>
+    [ProtoContract]
+    public class RefineStrokeMessage : INetworkMessage
+    {
+        [ProtoMember(1)]
+        public int[] Xs { get; set; }
+
+        [ProtoMember(2)]
+        public int[] Zs { get; set; }
+
+        [ProtoMember(3)]
+        public int KeepX { get; set; }
+
+        [ProtoMember(4)]
+        public int KeepZ { get; set; }
+
+        /// <summary>提交时面板看到的体素哈希；服务端对不上就拒收，避免状态错位。</summary>
+        [ProtoMember(5)]
+        public long ExpectHash { get; set; }
+
+        /// <summary>true = 面板画的闭合轮廓（保留圈内或圈外），false = 老的一条直线。</summary>
+        [ProtoMember(6)]
+        public bool Closed { get; set; }
+
+        /// <summary>true = 面板涂的格子（Xs/Zs 每个是一格），false = 折线。</summary>
+        [ProtoMember(7)]
+        public bool Brush { get; set; }
+
+        /// <summary>true = 面板点的两点成线（Xs[0..1]/Zs[0..1] 就是那两点）。</summary>
+        [ProtoMember(8)]
+        public bool Line { get; set; }
+
+        /// <summary>磨掉哪一侧：+1 = 屏幕下方（刃口侧），-1 = 屏幕上方（刀背侧）。</summary>
+        [ProtoMember(9)]
+        public int Side { get; set; }
+
+        /// <summary>true = 端点外沿延长线切到料边；false = 端点锁死。</summary>
+        [ProtoMember(10)]
+        public bool Extend { get; set; }
+    }
+
     public class ForgeDemoClientMod : ModSystem
     {
         public override void StartClientSide(ICoreClientAPI api)
@@ -24,7 +74,20 @@ namespace Freeforge
                 .RegisterMessageType(typeof(WeaponNameMessage))
                 .RegisterMessageType(typeof(WeaponPoseMessage))
                 .RegisterMessageType(typeof(WeaponPoseAdjustMessage))
-                .SetMessageHandler<WeaponPoseMessage>(msg => WeaponPose.OnMessage(api, msg));
+                .RegisterMessageType(typeof(RefineSyncMessage))
+                .RegisterMessageType(typeof(RefineStrokeMessage))
+                .SetMessageHandler<WeaponPoseMessage>(msg => WeaponPose.OnMessage(api, msg))
+                .SetMessageHandler<RefineSyncMessage>(msg => OnRefineSync(api, msg));
+
+            api.ChatCommands.Create("refineui")
+                .WithDescription("打开精修面板（手持胚料时）")
+                .HandleWith(_ =>
+                {
+                    ForgeDemoClient.OpenRefineUi(api);
+                    return TextCommandResult.Success();
+                });
+
+            RegisterRefineHotkey(api);
 
             WeaponPose.Load(api);
             api.Event.LevelFinalize += () =>
@@ -35,11 +98,94 @@ namespace Freeforge
             };
             WeaponPoseClient.Hook(api);
         }
+
+        /// <summary>精修面板的热键代码，键位在"控制"设置里可改。</summary>
+        public const string RefineHotkeyCode = "freeforge-refine";
+
+        private static void RegisterRefineHotkey(ICoreClientAPI api)
+        {
+            // 默认是键盘上那个反斜杠键（中文输入法下打出来就是"、"），玩家可在"控制"设置里改键
+            api.Input.RegisterHotKey(RefineHotkeyCode, Loc.L("ui-refine-title"),
+                GlKeys.BackSlash, HotkeyType.GUIOrOtherControls);
+            api.Input.SetHotKeyHandler(RefineHotkeyCode, _ =>
+            {
+                ForgeDemoClient.OpenRefineUi(api);
+                return true;
+            });
+        }
+
+        /// <summary>
+        /// 精修改完之后，服务端那份物品属性已经变了，但客户端手上这一份不会自己跟着变，
+        /// 网格就一直按旧数据命中缓存。这里直接把整棵属性替换过来，再让槽位标脏重建。
+        /// </summary>
+        private static void OnRefineSync(ICoreClientAPI api, RefineSyncMessage msg)
+        {
+            try
+            {
+                IPlayer player = api.World?.Player;
+                if (player?.InventoryManager == null || msg?.Data == null) return;
+
+                // 手上/热栏都试一遍，谁在渲染谁就吃到
+                ItemSlot hand = player.Entity?.RightHandItemSlot;
+                ItemSlot bar = player.InventoryManager.ActiveHotbarSlot;
+                foreach (ItemSlot slot in new[] { hand, bar })
+                {
+                    if (slot?.Itemstack == null) continue;
+                    slot.Itemstack.Attributes = TreeAttribute.CreateFromBytes(msg.Data);
+                    slot.MarkDirty();
+                }
+            }
+            catch (Exception e)
+            {
+                api.Logger.Warning("[freeforge] 精修同步失败: " + e.Message);
+            }
+        }
     }
 
     public static class ForgeDemoClient
     {
         private static GuiDialogWeaponName currentDialog;
+        private static GuiDialogRefine refineDialog;
+
+        /// <summary>打开精修面板；手上不是胚料、或者没有体素就直接提示。</summary>
+        public static void OpenRefineUi(ICoreClientAPI capi)
+        {
+            ItemStack stack = capi.World?.Player?.InventoryManager?.ActiveHotbarSlot?.Itemstack;
+            if (stack == null || !WeaponMeshBuilder.IsBillet(stack))
+            {
+                capi.ShowChatMessage(Loc.L("err-refine-billet"));
+                return;
+            }
+            if (WeaponMeshBuilder.VoxelsOf(stack) == null)
+            {
+                capi.ShowChatMessage(Loc.L("err-refine-novoxels"));
+                return;
+            }
+            if (ForgeDemo.GetStage(stack) > ForgeDemo.StageShaped)
+            {
+                capi.ShowChatMessage(Loc.L("err-refine-stage"));
+                return;
+            }
+            if (stack.Collectible.GetTemperature(capi.World, stack) > ForgeDemo.CoolEnough)
+            {
+                capi.ShowChatMessage(Loc.L("err-refine-hot",
+                    stack.Collectible.GetTemperature(capi.World, stack), ForgeDemo.CoolEnough));
+                return;
+            }
+            if (refineDialog != null && refineDialog.IsOpened()) return;
+
+            try
+            {
+                refineDialog = new GuiDialogRefine(capi, stack);
+                refineDialog.TryOpen();
+                refineDialog.RefreshStat();
+            }
+            catch (System.Exception e)
+            {
+                capi.Logger.Warning("[freeforge] 精修面板打开失败: " + e);
+                capi.ShowChatMessage("精修面板打开失败：" + e.Message);
+            }
+        }
 
         public static void OpenNamingDialog(ICoreClientAPI capi, string initial)
         {

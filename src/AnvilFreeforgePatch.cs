@@ -37,6 +37,33 @@ namespace Freeforge
             return path != null && path.StartsWith("anvil-beakhorn");
         }
 
+        /// <summary>
+        /// 当前工件选中的是不是「自由锻造」那条配方。
+        /// 判据是配方输出指向本 mod 的胚料（freeforge:workitem-billet-*），
+        /// 这样玩家在原版剑刃配方上仍走原版流程，互不干扰。
+        /// </summary>
+        public static bool IsFreeRecipe(BlockEntityAnvil be)
+        {
+            if (be == null) return false;
+            try
+            {
+                AssetLocation code = be.SelectedRecipe?.Output?.Code;
+                return code != null
+                    && code.Domain == "freeforge"
+                    && code.Path.StartsWith(BilletPrefix);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// 重画砧上网格时，若选中的是自由锻造配方就不画配方的绿/红线框
+        /// （自由锻造没有形状要求，画出来只会误导）。
+        /// </summary>
+        public static bool SuppressOutline;
+
         public static void Init(ICoreAPI api)
         {
             var harmony = new Harmony("freeforge.anvil-freeforge");
@@ -113,7 +140,7 @@ namespace Freeforge
         }
     }
 
-    // ---- 记录“这块工件被锤过”，避免把刚放上去的整块锭直接当武器拿走 ----
+    // ---- 记录“这块工件被锤过”，避免把刚放上去的整块锰直接当武器拿走 ----
 
     [HarmonyPatch(typeof(BlockEntityAnvil), "OnHit")]
     public class PatchAnvilOnHit
@@ -151,19 +178,36 @@ namespace Freeforge
         }
     }
 
-    // ---- 关掉原版“形状吻合自动完成”，改成取下才判定（只对武器砧） ----
+    // ---- 关掉原版“形状吻合自动完成”：只对自由锻造配方，原版配方照旧 ----
 
     [HarmonyPatch(typeof(BlockEntityAnvil), "CheckIfFinished")]
     public class PatchAnvilCheckIfFinished
     {
         static bool Prefix(BlockEntityAnvil __instance)
         {
-            // 武器砧：不自动完成；普通砧：原版照旧
-            return !AnvilFreeforge.IsWeaponAnvil(__instance);
+            if (!AnvilFreeforge.IsWeaponAnvil(__instance)) return true;
+            // 选的是自由锻造配方：不自动完成，取下来才变成胚料
+            return !AnvilFreeforge.IsFreeRecipe(__instance);
         }
     }
 
-    // ---- 取下工件时转成未开刃武器 ----
+    // ---- 自由锻造时不画配方的绿/红线框（配方只是入口，不约束形状） ----
+
+    [HarmonyPatch(typeof(BlockEntityAnvil), "RegenMeshAndSelectionBoxes")]
+    public class PatchAnvilOutlineSuppress
+    {
+        static void Prefix(BlockEntityAnvil __instance)
+        {
+            AnvilFreeforge.SuppressOutline = AnvilFreeforge.IsFreeRecipe(__instance);
+        }
+
+        static void Postfix()
+        {
+            AnvilFreeforge.SuppressOutline = false;
+        }
+    }
+
+    // ---- 取下工件时转成未开刃武器（只在自由锻造配方下） ----
 
     [HarmonyPatch(typeof(BlockEntityAnvil), "TryTake")]
     public class PatchAnvilTryTake
@@ -172,6 +216,7 @@ namespace Freeforge
         {
             __result = false;
             if (!AnvilFreeforge.IsWeaponAnvil(__instance)) return true;
+            if (!AnvilFreeforge.IsFreeRecipe(__instance)) return true;
             if (!AnvilFreeforge.WasWorked(__instance)) return true;
 
             ItemStack workItem = __instance.WorkItemStack;
