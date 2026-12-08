@@ -1,0 +1,321 @@
+using System;
+using System.Collections.Generic;
+using Vintagestory.API.Client;
+using Vintagestory.API.Common;
+using Vintagestory.API.Datastructures;
+using Vintagestory.API.MathTools;
+using Vintagestory.API.Util;
+using Vintagestory.GameContent;
+
+namespace Freeforge
+{
+    /// <summary>
+    /// 武器网格的唯一入口。
+    ///
+    /// 以前手持/图标（OnBeforeRender）和摆放（GenMesh）各走一遍"体素 → 网格 → 上传/烘焙"，
+    /// 同一个造型建两遍、缓存键也各写一份。这里收敛成一条链：
+    ///
+    ///   体素 → Key（含几何修订号）→ BuildRaw（几何层出网格 + 缩放/平移）
+    ///        ├→ GetRenderRef  手持/图标：上传成 GPU 网格，按 Key 缓存
+    ///        └→ BuildContained 工具架/地面/书架：克隆 + 补图集号 + 补逐顶点数组 + 烘姿态
+    ///
+    /// 以后精修改了体素或掩码，只要 <see cref="BumpGeometryRevision"/> 一下，四处显示全部自动重建。
+    /// </summary>
+    public static class WeaponMeshBuilder
+    {
+        /// <summary>几何修订号：精修/回炉/包钢改了几何就加一，缓存键跟着变。</summary>
+        public const string RevAttr = "ffGeomRev";
+
+        // 网格在物品坐标系里的落点：刀柄端在 x = -0.5（握点），厚度/宽度居中
+        private const float TargetXMin = -0.5f;        // 刀柄端（握点，长度从这里往 +X 长）
+        private const float TargetYMin = -0.046875f;
+        private const float TargetYMax = 0.115625f;
+        private const float TargetZMin = -0.09375f;
+        private const float TargetZMax = 0.34375f;
+        private const float TargetYC = (TargetYMin + TargetYMax) * 0.5f;
+        private const float TargetZC = (TargetZMin + TargetZMax) * 0.5f;
+
+        // ---------------- 取值 ----------------
+
+        /// <summary>
+        /// 取这一把的体素。现在直接读物品属性；
+        /// 精修接入后这里改成"L1 体素 + L2 掩码"的合成结果，上层不用动。
+        /// </summary>
+        public static byte[,,] VoxelsOf(ItemStack stack)
+            => stack == null ? null : ItemWorkItem.GetVoxels(stack);
+
+        /// <summary>这一把当前的渲染模式：物品属性优先，其次全局配置。</summary>
+        public static string ModeOf(ItemStack stack)
+        {
+            return stack?.Attributes?.GetString(WeaponGeometry.RenderModeAttr, null)
+                ?? WeaponBalance.Cfg?.geometry?.renderMode
+                ?? WeaponGeometry.ModeVoxel;
+        }
+
+        public static int RevOf(ItemStack stack)
+            => stack?.Attributes?.GetInt(RevAttr, 0) ?? 0;
+
+        /// <summary>这把武器的体素长度（按打包后的长度轴算），用来决定摆放用哪一套默认姿态。</summary>
+        public static int LengthOf(ItemStack stack, byte[,,] voxels)
+        {
+            if (stack == null || voxels == null) return 0;
+            WeaponGeometry.Packed p = WeaponGeometry.Pack(voxels,
+                stack.Attributes.GetInt(ItemForgedWeapon.FlipAttr, 0), SizeFor(stack));
+            return p.Valid ? p.Len : 0;
+        }
+
+        /// <summary>几何改了就加一，并让客户端立刻刷新这一把的网格。</summary>
+        public static void BumpGeometryRevision(ItemStack stack, ItemSlot slot = null)
+        {
+            if (stack?.Attributes == null) return;
+            stack.Attributes.SetInt(RevAttr, RevOf(stack) + 1);
+            slot?.MarkDirty();
+        }
+
+        // ---------------- 键 ----------------
+
+        /// <summary>胚料的固定缩放：胚料一直是 1:1 的真实体素大小，没有 forgeSize 那套放大。</summary>
+        public const float BilletSize = 1f;
+
+        /// <summary>是不是我们自己的胚料（`rawweapon-*` / `workitem-billet-*`）。</summary>
+        public static bool IsBillet(ItemStack stack)
+        {
+            if (stack?.Collectible?.Code == null) return false;
+            if (stack.Collectible.Code.Domain != "freeforge") return false;
+            string path = stack.Collectible.Code.Path;
+            return path != null && (path.StartsWith("rawweapon") || path.StartsWith("workitem-billet"));
+        }
+
+        /// <summary>是不是吃这一套几何的物品（胚料 + 成品武器）。</summary>
+        public static bool IsForgeItem(ItemStack stack)
+            => stack?.Collectible is ItemForgedWeapon || IsBillet(stack);
+
+        /// <summary>这个物品该用多大的缩放：胚料 1:1，武器读 forgeSize。</summary>
+        public static float SizeFor(ItemStack stack)
+            => IsBillet(stack) ? BilletSize : WeaponGeometry.SizeOf(stack);
+
+        /// <summary>
+        /// 网格缓存键：物品 + 金属 + 体素哈希 + 翻转 + 缩放 + 渲染模式 + 几何修订号。
+        /// 少任何一项都会出现"改了看不出变化"或者"两把刀共用一份网格"；
+        /// 物品代码也必须带上，否则同金属的胚料和成品在体素一样时会撞键。
+        /// </summary>
+        public static string Key(ItemStack stack, byte[,,] voxels)
+            => Key(stack, voxels, SizeFor(stack));
+
+        public static string Key(ItemStack stack, byte[,,] voxels, float size)
+        {
+            if (stack == null || voxels == null) return null;
+            string code = stack.Collectible?.Code?.Path ?? "item";
+            string metal = stack.Collectible?.Variant?["metal"] ?? "unknown";
+            int flip = stack.Attributes.GetInt(ItemForgedWeapon.FlipAttr, 0);
+            return string.Format("ffmesh-{0}-{1}-{2}-f{3}-s{4:0.###}-{5}-r{6}-{7}",
+                code, metal, Hash(voxels), flip, size, ModeOf(stack), RevOf(stack), StrokeSig(stack));
+        }
+
+        /// <summary>
+        /// 精修折线签名。光靠体素哈希 + 修订号会撞键：两块不同的胚料磨一刀之后
+        /// 体素可能完全一致、修订号都是 r1，缓存就命中旧网格，永远不重建。折线必须进键。
+        /// </summary>
+        private static string StrokeSig(ItemStack stack)
+        {
+            ITreeAttribute t = stack?.Attributes?.GetTreeAttribute(WeaponRefine.StrokeAttr);
+            if (t == null) return "st0";
+
+            int n = t.GetInt("n", 0);
+            if (n <= 0) return "st0";
+
+            long h = 1469598103934665603L;
+            for (int s = 0; s < n; s++)
+            {
+                int k = t.GetInt("k" + s, -1);
+                if (k < 0) return "st0";   // 没记方向的老折线，建场也不会用，键里同样不计
+                h ^= k; h *= 1099511628211L;
+
+                float[] pts = (t["s" + s] as FloatArrayAttribute)?.value;
+                if (pts == null || pts.Length == 0) return "st0";
+                for (int i = 0; i < pts.Length; i++)
+                {
+                    h ^= (long)Math.Round(pts[i] * 1000.0);
+                    h *= 1099511628211L;
+                }
+            }
+            return "st" + n + "-" + h;
+        }
+
+        /// <summary>摆放缓存键：同键的刀姿态可能不同，必须再带上姿态数值。</summary>
+        public static string ContainedKey(ItemStack stack, byte[,,] voxels)
+            => Key(stack, voxels, SizeFor(stack)) is string k ? k + "-" + PoseKey(stack) : null;
+
+        public static long Hash(byte[,,] voxels)
+        {
+            long hash = 1469598103934665603L;
+            for (int x = 0; x < voxels.GetLength(0); x++)
+            for (int y = 0; y < voxels.GetLength(1); y++)
+            for (int z = 0; z < voxels.GetLength(2); z++)
+            {
+                hash ^= voxels[x, y, z];
+                hash *= 1099511628211L;
+            }
+            return hash;
+        }
+
+        /// <summary>姿态数值签名（工具架/书架/地面的位移、缩放、转角）。</summary>
+        public static string PoseKey(ItemStack stack)
+        {
+            if (stack == null) return "nopose";
+            return string.Format("r{0:0.###},{1:0.###},{2:0.###},{3:0.###}-s{4:0.###},{5:0.###},{6:0.###}-g{7:0.###},{8:0.###},{9:0.###},{10:0.###}-gr{11:0.###},{12:0.###},{13:0.###}",
+                stack.Attributes.GetFloat(ItemForgedWeapon.RackXAttr, WeaponPose.Cfg.RackX),
+                stack.Attributes.GetFloat(ItemForgedWeapon.RackYAttr, WeaponPose.Cfg.RackY),
+                stack.Attributes.GetFloat(ItemForgedWeapon.RackZAttr, WeaponPose.Cfg.RackZ),
+                stack.Attributes.GetFloat(ItemForgedWeapon.RackScaleAttr, WeaponPose.Cfg.RackScale),
+                stack.Attributes.GetFloat(ItemForgedWeapon.ShelfXAttr, WeaponPose.Cfg.ShelfX),
+                stack.Attributes.GetFloat(ItemForgedWeapon.ShelfYAttr, WeaponPose.Cfg.ShelfY),
+                stack.Attributes.GetFloat(ItemForgedWeapon.ShelfZAttr, WeaponPose.Cfg.ShelfZ),
+                stack.Attributes.GetFloat(ItemForgedWeapon.GroundXAttr, WeaponPose.Cfg.GroundX),
+                stack.Attributes.GetFloat(ItemForgedWeapon.GroundYAttr, WeaponPose.Cfg.GroundY),
+                stack.Attributes.GetFloat(ItemForgedWeapon.GroundZAttr, WeaponPose.Cfg.GroundZ),
+                stack.Attributes.GetFloat(ItemForgedWeapon.GroundOriginAttr, WeaponPose.Cfg.GroundOriginX),
+                stack.Attributes.GetFloat(ItemForgedWeapon.GroundRotXAttr, WeaponPose.Cfg.GroundRotX),
+                stack.Attributes.GetFloat(ItemForgedWeapon.GroundRotYAttr, WeaponPose.Cfg.GroundRotY),
+                stack.Attributes.GetFloat(ItemForgedWeapon.GroundRotZAttr, WeaponPose.Cfg.GroundRotZ));
+        }
+
+        // ---------------- 构建 ----------------
+
+        /// <summary>
+        /// 出网格：几何层给原始网格，这里补上"刀柄端落在握点、厚度宽度居中"的缩放与平移。
+        /// 返回的是可直接上传 / 克隆的原始网格，不带姿态。
+        /// </summary>
+        public static MeshData BuildRaw(ICoreClientAPI capi, ItemStack stack, byte[,,] voxels)
+            => BuildRaw(capi, stack, voxels, SizeFor(stack), true);
+
+        /// <param name="size">缩放（武器读 forgeSize，胚料固定 1）。</param>
+        /// <param name="anchorToHand">是否把刀柄端挪到握点；胚料保持原版坐标，挪了手上会偏。</param>
+        public static MeshData BuildRaw(ICoreClientAPI capi, ItemStack stack, byte[,,] voxels, float size, bool anchorToHand)
+        {
+            if (capi == null || stack == null || voxels == null) return null;
+
+            WeaponGeometry.Packed p = WeaponGeometry.Pack(voxels,
+                stack.Attributes.GetInt(ItemForgedWeapon.FlipAttr, 0), size);
+            if (!p.Valid) return null;
+
+            MeshData mesh = WeaponGeometry.Build(capi, stack, voxels, ModeOf(stack), size);
+            if (mesh == null) return null;
+
+            // ItemWorkItem.GenMesh 的坐标约定是死的：每个体素占 1/16 格，
+            //   x 从 0 起、z 从 0 起、y 从 0.625 起（y 是厚度方向）
+            // 所以不量包围盒，直接按体素下标算源范围。
+            float srcLen = p.Len / 16f;
+            if (srcLen <= 0.0001f) return null;
+
+            float s = size;
+            // Scale(f,f,f) 是绕网格 BlockCenter(0.5,0.5,0.5) 缩放的，必须显式指定绕原点缩放
+            mesh.Scale(new Vec3f(0f, 0f, 0f), s, s, s);
+            if (!anchorToHand)
+            {
+                // 胚料：保持原版坐标，只把"打包时被挪到 0"的那段补回来。
+                // 打包后长度轴、宽度轴都从 0 起，原版网格却是从 minX / minZ 起，
+                // 不补回来手持和物品栏图标就会整体偏移（0.4 的平滑网格同理）。
+                int[] b = WeaponGeometry.Bounds(voxels);
+                // 打包把长度轴固定到 x；原版网格用的是原始轴向
+                bool lengthZ = (b[5] - b[4]) >= (b[1] - b[0]);
+                float dx = (lengthZ ? b[4] : b[0]) / 16f;
+                float dz = (lengthZ ? b[0] : b[4]) / 16f;
+                mesh.Translate(dx, 0f, dz);
+                return mesh;
+            }
+
+            float sy0 = 0.625f + p.MinY / 16f;
+            float sy1 = 0.625f + (p.MaxY + 1) / 16f;
+            float sz0 = 0f;
+            float sz1 = p.Wid / 16f;
+
+            mesh.Translate(
+                TargetXMin,
+                TargetYC - (sy0 + sy1) * 0.5f * s,
+                TargetZC - (sz0 + sz1) * 0.5f * s);
+
+            return mesh;
+        }
+
+        /// <summary>手持/图标用：按 Key 缓存"未烘焙原始网格"，避免同造型重复算几何。</summary>
+        public static MeshData GetRaw(ICoreClientAPI capi, ItemStack stack, byte[,,] voxels)
+            => GetRaw(capi, stack, voxels, SizeFor(stack), true);
+
+        public static MeshData GetRaw(ICoreClientAPI capi, ItemStack stack, byte[,,] voxels, float size, bool anchorToHand)
+        {
+            string key = Key(stack, voxels, size);
+            if (key == null) return null;
+            return ObjectCacheUtil.GetOrCreate(capi, key + "-data",
+                () => BuildRaw(capi, stack, voxels, size, anchorToHand));
+        }
+
+        /// <summary>手持/图标用：上传成 GPU 网格并按 Key 缓存。</summary>
+        public static MultiTextureMeshRef GetRenderRef(ICoreClientAPI capi, ItemStack stack, byte[,,] voxels)
+            => GetRenderRef(capi, stack, voxels, SizeFor(stack), true);
+
+        public static MultiTextureMeshRef GetRenderRef(ICoreClientAPI capi, ItemStack stack, byte[,,] voxels, float size, bool anchorToHand)
+        {
+            string key = Key(stack, voxels, size);
+            if (key == null) return null;
+            return ObjectCacheUtil.GetOrCreate(capi, key + "-ref", () =>
+            {
+                MeshData data = BuildRaw(capi, stack, voxels, size, anchorToHand);
+                return data == null ? null : capi.Render.UploadMultiTextureMesh(data);
+            });
+        }
+
+        /// <summary>
+        /// 工具架 / 地面 / 书架用：克隆原始网格，补齐地形网格化需要的逐顶点数组，
+        /// 再按所在方块实体烘焙摆放姿态。
+        /// </summary>
+        public static MeshData BuildContained(ICoreClientAPI capi, ItemStack stack, byte[,,] voxels,
+            ITextureAtlasAPI targetAtlas, BlockPos atBlockPos)
+        {
+            if (capi == null || stack == null || voxels == null) return null;
+
+            MeshData cached = GetRaw(capi, stack, voxels);
+            if (cached == null) return null;
+
+            MeshData m = cached.Clone();
+
+            // 工具架 / 地面走的是地形网格化（JsonTesselator），它按面查 TextureIds[TextureIndices[面号]]；
+            // 胚料网格只塞了 TextureIds、没有逐面索引，必须补齐，而且用目标图集重新取一次贴图号
+            try
+            {
+                int id = -1;
+                string metal = stack.Collectible?.Variant?["metal"] ?? "iron";
+                TextureAtlasPosition tp = targetAtlas?[new AssetLocation("game:block/metal/ingot/" + metal)];
+                if (tp != null) id = tp.atlasTextureId;
+                else if (m.TextureIds != null && m.TextureIds.Length > 0) id = m.TextureIds[0];
+
+                if (id >= 0)
+                {
+                    m.TextureIds = new[] { id };
+                    m.TextureIndices = new byte[m.VerticesCount];
+                    m.TextureIndicesCount = m.VerticesCount;
+                }
+
+                // 地形网格化后面还要按面读这些逐顶点数组，胚料网格里没有，全部补齐
+                int n = m.VerticesCount;
+                if (m.ClimateColorMapIds == null || m.ClimateColorMapIds.Length < n) m.ClimateColorMapIds = new byte[n];
+                if (m.SeasonColorMapIds == null || m.SeasonColorMapIds.Length < n) m.SeasonColorMapIds = new byte[n];
+                if (m.FrostableBits == null || m.FrostableBits.Length < n) m.FrostableBits = new bool[n];
+                if (m.RenderPassesAndExtraBits == null || m.RenderPassesAndExtraBits.Length < n) m.RenderPassesAndExtraBits = new short[n];
+                if (m.Flags == null || m.Flags.Length < n) m.Flags = new int[n];
+                if (m.Rgba == null || m.Rgba.Length < n * 4) { m.Rgba = new byte[n * 4]; for (int i = 0; i < m.Rgba.Length; i++) m.Rgba[i] = 255; }
+
+                // 摆放姿态由我们自己烘进网格：物品模板上的四个变换键已经全部写成单位变换，
+                // 这样每把刀可以有自己的姿态，互不干扰，也不会碰到原版物品
+                WeaponPoseKind kind = ItemForgedWeapon.KindAt(capi.World, atBlockPos);
+                int len = LengthOf(stack, voxels);
+                m.ModelTransform(ItemForgedWeapon.PoseTransform(stack, kind, len));
+            }
+            catch (Exception e)
+            {
+                capi.Logger.Warning("[freeforge] 摆放网格补齐失败: " + e);
+            }
+            return m;
+        }
+    }
+}
