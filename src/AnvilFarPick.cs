@@ -26,25 +26,10 @@ namespace Freeforge
         public static ICoreClientAPI Api;
 
         private const float Pad = 0.004f; // 只补 1/250 格，纯数值容差，肉眼不可见
-        private static long lastPickLogMs;
         private static long lastErrorLogMs;
-        private static long lastNearLogMs;
-        private static bool firstRunLogged;
-        private static float lastMeshAngle;
-        private static string lastVanillaSel = "?";
-        // 诊断：最近一次 ScanNearest 的现场数据（给"没找到"的时候看原因）
-        private static int dbgAnvils, dbgBoxes, dbgFar;
-        private static double dbgMinDist, dbgMinAllowed, dbgMinScore = double.MaxValue;
-        private static bool dbgSawCandidate;
 
         public static void Refine()
         {
-            if (!firstRunLogged)
-            {
-                firstRunLogged = true;
-                try { Api?.Logger?.Debug("[freeforge] 砧外拾取补丁已执行，Api={0}", Api != null); } catch { }
-            }
-
             try
             {
                 RefineInner();
@@ -56,7 +41,7 @@ namespace Freeforge
                 if (t - lastErrorLogMs > 5000)
                 {
                     lastErrorLogMs = t;
-                    try { Api?.Logger?.Debug("[freeforge] 砧外拾取出错: " + e); } catch { }
+                    try { Api?.Logger?.Warning("[freeforge] 砧外拾取出错: " + e); } catch { }
                 }
             }
         }
@@ -76,9 +61,6 @@ namespace Freeforge
             bool hammer = held.Collectible is ItemHammer || held.Collectible.Tool == EnumTool.Hammer;
             if (!hammer) return;
 
-            BlockSelection cur = ent.BlockSelection;
-            lastVanillaSel = cur == null ? "null"
-                : (cur.Block?.Code?.ToString() ?? "?") + "#" + cur.SelectionBoxIndex;
             // 不再"原版选中了就让它去"：砧摆成 90 度时原版给的那个体素经常是错的，
             // 现在一律由我们按视线重新找最近的体素，保证指着工件就有响应
 
@@ -118,14 +100,6 @@ namespace Freeforge
                     DidOffset = false
                 };
 
-                // 诊断用：最多 1.5 秒一行，方便出问题时对着日志看补拾取到底有没有生效
-                long now = capi.ElapsedMilliseconds;
-                if (now - lastPickLogMs > 1500)
-                {
-                    lastPickLogMs = now;
-                    capi.Logger.Debug("[freeforge] 砧外拾取补正 pad={0:0.###} box={1} pos={2}",
-                        pad, hit.Index, hit.Pos);
-                }
                 return;
             }
 
@@ -145,13 +119,6 @@ namespace Freeforge
                 SelectionBoxIndex = near.Index,
                 DidOffset = false
             };
-
-            long now2 = capi.ElapsedMilliseconds;
-            if (now2 - lastPickLogMs > 1500)
-            {
-                lastPickLogMs = now2;
-                capi.Logger.Debug("[freeforge] 砧外就近吸附 box={0} pos={1}", near.Index, near.Pos);
-            }
         }
 
         /// <summary>
@@ -167,15 +134,6 @@ namespace Freeforge
             double occluderT = double.MaxValue;
             Hit best = null;
             double bestScore = 1.0;
-
-            // 自检用：记录"最近的一个砧外体素"的距离/容差，即使没选中也打出来，
-            // 这样点不中的时候日志里能看到到底差多少
-            bool sawCandidate = false;
-            double minDist = 0, minAllowed = 0, minScore = double.MaxValue;
-            int minIdx = 0;
-            int farCount = 0;
-            float maxExtent = 0f;
-            int longAnvils = 0;
 
             List<BlockEntityAnvil> anvils = new List<BlockEntityAnvil>();
             List<BlockPos> anvilPos = new List<BlockPos>();
@@ -259,26 +217,14 @@ namespace Freeforge
                 Block block = acc.GetBlock(apos);
                 if (block == null) continue;
 
-                longAnvils++;
-                int lx = be.Voxels.GetLength(0), lz = be.Voxels.GetLength(2);
-                maxExtent = Math.Max(maxExtent, Math.Max((float)lx / 16f, (float)lz / 16f));
-                for (int q = 1; q < boxes.Length; q++)
-                {
-                    Cuboidf cb = boxes[q];
-                    if (cb != null && (cb.X1 >= 1.0f || cb.Z1 >= 1.0f)) farCount++;
-                }
-
-                // 砧上工件由 AnvilWorkItemRenderer 绘制，那个 modelMatrix 只有位移、没有旋转，
-                // 所以体素框（raw 坐标系）和肉眼看到的工件是重合的，不能按 MeshAngle 去转射线。
-                lastMeshAngle = be.MeshAngle;
-                Vec3d o = eye, d = dir;
-
                 for (int i = 1; i < boxes.Length; i++)
                 {
                     Cuboidf c = boxes[i];
                     if (c == null) continue;
                     // 全部体素都参与：砧摆成 90 度时，原版连砧内那半截框都可能对不上，
                     // 只测"砧外"会漏掉一大片
+
+                    Vec3d o = eye, d = dir;
 
                     double bcx = apos.X + (c.X1 + c.X2) * 0.5;
                     double bcy = apos.Y + (c.Y1 + c.Y2) * 0.5;
@@ -309,9 +255,6 @@ namespace Freeforge
                     double allowed = Math.Min(0.45, Math.Max(0.08, tOnRay * Math.Tan(maxAngleRad)));
                     double score = dist / allowed;
 
-                    sawCandidate = true;
-                    if (score < minScore) { minScore = score; minDist = dist; minAllowed = allowed; minIdx = i; }
-
                     if (score >= bestScore) continue;
 
                     bestScore = score;
@@ -324,25 +267,6 @@ namespace Freeforge
                         Sign = 1,
                         X = qx, Y = qy, Z = qz
                     };
-                }
-            }
-
-            dbgAnvils = longAnvils;
-            dbgBoxes = farCount;
-            dbgFar = farCount;
-            dbgSawCandidate = sawCandidate;
-            dbgMinDist = minDist;
-            dbgMinAllowed = minAllowed;
-            dbgMinScore = minScore;
-
-            if (best == null && sawCandidate && Api != null)
-            {
-                long now = Environment.TickCount64;
-                if (now - lastNearLogMs > 2500)
-                {
-                    lastNearLogMs = now;
-                    Api.Logger.Debug("[freeforge] 最近砧外体素 box={0} 偏差={1:0.000} 允许={2:0.000} 倍数={3:0.00} 砧数={4} 外段框={5} 体素长={6:0.000} mesh角={7:0.00} 原版选中={8}",
-                        minIdx, minDist, minAllowed, minScore, longAnvils, farCount, maxExtent, lastMeshAngle, lastVanillaSel);
                 }
             }
 
@@ -407,7 +331,6 @@ namespace Freeforge
                 // 砧被放置时转过朝向的话，体素框是没转的；把射线转进砧自己的坐标系再测
                 // 砧上工件由 AnvilWorkItemRenderer 绘制，那个 modelMatrix 只有位移、没有旋转，
                 // 所以体素框（raw 坐标系）和肉眼看到的工件是重合的，不能按 MeshAngle 去转射线。
-                lastMeshAngle = be.MeshAngle;
                 Vec3d o = eye, d = dir;
 
                 for (int i = 1; i < boxes.Length; i++)
@@ -442,10 +365,6 @@ namespace Freeforge
         // 每帧改写选中只影响"高亮显示"，真正决定敲到哪一格的是按下之后动画帧回调里的
         // strikeAnvil：它在那一刻重新读 player.CurrentBlockSelection。这里在它读之前
         // 再算一次，保证"指着坯料敲下去就一定有反应"，不受高亮框有没有跟着变的影响。
-        private static string lastSetKey;
-        private static long lastSetMs;
-        private static long lastStrikeLogMs;
-
         public static void EnsureSelectionForStrike(EntityPlayer ent)
         {
             try
@@ -454,8 +373,6 @@ namespace Freeforge
                 if (capi == null || ent == null) return;
 
                 BlockSelection cur = ent.BlockSelection;
-                string curKey = cur == null ? "null"
-                    : (cur.Block?.Code?.ToString() ?? "?") + "#" + cur.SelectionBoxIndex;
                 if (cur?.Block is BlockAnvil && cur.SelectionBoxIndex > 0)
                 {
                     // 游戏自己已经选中了体素，交给原版
@@ -471,20 +388,7 @@ namespace Freeforge
 
                 // 按下这一刻窗口给得更宽：用户既然把锤子砸下去了，就是想打工件
                 Hit hit = ScanNearest(capi.World.BlockAccessor, eye, dir, reach, 0.30);
-                long now = Environment.TickCount64;
-
-                if (hit == null)
-                {
-                    if (now - lastStrikeLogMs > 1000)
-                    {
-                        lastStrikeLogMs = now;
-                        capi.Logger.Debug("[freeforge] 击打：没找到，游戏选中={0} 砧数={1} 候选={2} 最短偏差={3:0.000} 允许={4:0.000} 倍数={5:0.00} 外段框={6} 眼={7} 向={8}",
-                            curKey, dbgAnvils, dbgSawCandidate, dbgMinDist, dbgMinAllowed,
-                            dbgMinScore == double.MaxValue ? -1 : dbgMinScore, dbgBoxes,
-                            eye, new Vec3d(dir.X, dir.Y, dir.Z));
-                    }
-                    return;
-                }
+                if (hit == null) return;
 
                 ent.BlockSelection = new BlockSelection
                 {
@@ -495,15 +399,6 @@ namespace Freeforge
                     SelectionBoxIndex = hit.Index,
                     DidOffset = false
                 };
-                lastSetKey = hit.Pos + "#" + hit.Index;
-                lastSetMs = now;
-
-                if (now - lastStrikeLogMs > 500)
-                {
-                    lastStrikeLogMs = now;
-                    capi.Logger.Debug("[freeforge] 击打：选中改成工件体素 box={0} pos={1}（原为 {2}）",
-                        hit.Index, hit.Pos, curKey);
-                }
             }
             catch (Exception e)
             {
@@ -511,7 +406,7 @@ namespace Freeforge
                 if (t - lastErrorLogMs > 5000)
                 {
                     lastErrorLogMs = t;
-                    try { Api?.Logger?.Debug("[freeforge] 击打补正出错: " + e); } catch { }
+                    try { Api?.Logger?.Warning("[freeforge] 击打补正出错: " + e); } catch { }
                 }
             }
         }
