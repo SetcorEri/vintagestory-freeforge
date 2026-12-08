@@ -28,23 +28,44 @@ namespace Freeforge
 
             CairoFont font = CairoFont.WhiteSmallText();
 
-            SingleComposer = capi.Gui.CreateCompo("weaponpose", ElementStdBounds.AutosizedMainDialog.WithAlignment(EnumDialogArea.CenterMiddle))
+            int y = 26;
+            GuiComposer compo = capi.Gui.CreateCompo("weaponpose", ElementStdBounds.AutosizedMainDialog.WithAlignment(EnumDialogArea.CenterMiddle))
                 .AddShadedDialogBG(bgBounds, true, 5, 0.75f)
                 .AddDialogTitleBar(Title(), OnTitleBarCloseClicked)
-                .BeginChildElements(bgBounds)
-                .AddStaticText(Loc.L("ui-pose-hint", WeaponPose.Step.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)), font, ElementBounds.Fixed(0, 26, 280, 20))
-                .AddStaticText("X", font, ElementBounds.Fixed(0, 58, 22, 26))
-                .AddButton("−", () => Step(0, -1f), ElementBounds.Fixed(26, 54, 38, 28), EnumButtonStyle.Normal)
-                .AddButton("+", () => Step(0, 1f), ElementBounds.Fixed(68, 54, 38, 28), EnumButtonStyle.Normal)
-                .AddStaticText("Y", font, ElementBounds.Fixed(120, 58, 22, 26))
-                .AddButton("−", () => Step(1, -1f), ElementBounds.Fixed(146, 54, 38, 28), EnumButtonStyle.Normal)
-                .AddButton("+", () => Step(1, 1f), ElementBounds.Fixed(188, 54, 38, 28), EnumButtonStyle.Normal)
-                .AddStaticText("Z", font, ElementBounds.Fixed(0, 94, 22, 26))
-                .AddButton("−", () => Step(2, -1f), ElementBounds.Fixed(26, 90, 38, 28), EnumButtonStyle.Normal)
-                .AddButton("+", () => Step(2, 1f), ElementBounds.Fixed(68, 90, 38, 28), EnumButtonStyle.Normal)
-                .AddButton(Loc.L("btn-close"), OnClose, ElementBounds.Fixed(146, 90, 80, 28), EnumButtonStyle.Normal)
-                .EndChildElements()
-                .Compose();
+                .BeginChildElements(bgBounds);
+
+            compo.AddStaticText(
+                Loc.L("ui-pose-hint", WeaponPose.Step.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)),
+                font, ElementBounds.Fixed(0, y, 280, 20));
+            y += 30;
+
+            compo = AddRow(compo, "X", y, 0, font); y += 34;
+            compo = AddRow(compo, "Y", y, 1, font); y += 34;
+            compo = AddRow(compo, "Z", y, 2, font); y += 34;
+
+            // 地面倾斜：地面和手持这两个界面里都能调，写的是同一套「地面姿态」数值
+            if (kind == WeaponPoseKind.Ground || kind == WeaponPoseKind.Hand)
+            {
+                compo.AddStaticText(
+                    Loc.L("ui-pose-tilt-hint", WeaponPose.RotStep.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)),
+                    font, ElementBounds.Fixed(0, y, 280, 20));
+                y += 30;
+                compo = AddRow(compo, "RX", y, 3, font); y += 34;
+                compo = AddRow(compo, "RY", y, 4, font); y += 34;
+                compo = AddRow(compo, "RZ", y, 5, font); y += 34;
+            }
+
+            compo.AddButton(Loc.L("btn-close"), OnClose, ElementBounds.Fixed(146, y, 80, 28), EnumButtonStyle.Normal);
+
+            SingleComposer = compo.EndChildElements().Compose();
+        }
+
+        private GuiComposer AddRow(GuiComposer compo, string label, int y, int axis, CairoFont font)
+        {
+            return compo
+                .AddStaticText(label, font, ElementBounds.Fixed(0, y + 4, 40, 26))
+                .AddButton("−", () => Step(axis, -1f), ElementBounds.Fixed(44, y, 38, 28), EnumButtonStyle.Normal)
+                .AddButton("+", () => Step(axis, 1f), ElementBounds.Fixed(86, y, 38, 28), EnumButtonStyle.Normal);
         }
 
         private string Title()
@@ -66,7 +87,8 @@ namespace Freeforge
 
             if (stack?.Collectible == null || !(stack.Collectible is ItemForgedWeapon)) return true;
 
-            float next = WeaponPose.CurrentValue(stack, kind, axis) + WeaponPose.Step * dir;
+            float step = axis >= 3 ? WeaponPose.RotStep : WeaponPose.Step;
+            float next = WeaponPose.CurrentValue(stack, kind, axis) + step * dir;
 
             // 先在本地这份物品堆叠上写一遍，画面立刻跟手；服务端随后落盘并回传刷新
             WeaponPose.SetValue(stack, kind, axis, next);
@@ -154,9 +176,7 @@ namespace Freeforge
                 return false;
             }
 
-            capi.ShowChatMessage("[freeforge] " + Loc.L("ui-adjusting",
-                Loc.L("ui-pose-title-" + (kind.Value == WeaponPoseKind.Rack ? "rack" : kind.Value == WeaponPoseKind.Shelf ? "shelf" : "ground")),
-                be.GetType().Name));
+            capi.ShowChatMessage("[freeforge] " + Loc.L("ui-adjusting", Loc.L("ui-pose-title-" + (kind.Value == WeaponPoseKind.Rack ? "rack" : kind.Value == WeaponPoseKind.Shelf ? "shelf" : "ground")), be.GetType().Name));
             Open(capi, kind.Value, sel.Position, sel.SelectionBoxIndex);
             return true;
         }
