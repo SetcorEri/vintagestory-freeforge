@@ -53,8 +53,8 @@ namespace Freeforge
                     Temps[code] = new[] { (float)min, (float)max };
                 }
 
-                api.Logger.Notification("[freeforge] 读到原版淬火温度：{0} 种金属（另有 {1} 种走兜底 {2}~{3} 度）",
-                    Temps.Count, "其余", FallbackMin, FallbackMax);
+                api.Logger.Notification("[freeforge] 读到原版淬火温度：{0} 种金属（没读到的走兜底 {1}~{2} 度）",
+                    Temps.Count, FallbackMin, FallbackMax);
             }
             catch (Exception e)
             {
