@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
+using Vintagestory.API.Common.Entities;
+using Vintagestory.API.Datastructures;
 using Vintagestory.API.MathTools;
 using Vintagestory.API.Util;
 using Vintagestory.GameContent;
@@ -22,7 +24,12 @@ namespace Freeforge
 
         /// <summary>整体大小，用 /freeforge size 0.8 这类命令就地调，不用重编译。</summary>
         public const string SizeAttr = "forgeSize";
-        public const float DefaultSizeFactor = 0.6f;
+        /// <summary>
+        /// 整体大小。1 体素 = 1/16 格，锻多少格就多长，size 只是整体倍率。
+        /// 默认 1.5：满格（16 体素）锻出来的刀约 1.5 格，和原版短剑 1.53 格基本一致；
+        /// 锻得短的刀自然就短，不再被归一化拉成同一个长度。
+        /// </summary>
+        public const float DefaultSizeFactor = 1.5f;
 
         /// <summary>手持时额外的手部偏移（在手上空间里的位移），/freeforge hand 调。</summary>
         public const string HandXAttr = "handX";
@@ -44,6 +51,11 @@ namespace Freeforge
         public const string GroundZAttr = "groundZ";
         public const string GroundOriginAttr = "groundOx";
 
+        /// <summary>地面摆放的倾斜角（度），UI 里调，每把武器各自记。</summary>
+        public const string GroundRotXAttr = "groundRotX";
+        public const string GroundRotYAttr = "groundRotY";
+        public const string GroundRotZAttr = "groundRotZ";
+
         /// <summary>实测调好的手持偏移，作为新武器的默认值（在 /freeforge hand 基础上等于默认 0）。</summary>
         public const float DefaultHandX = -0.5f;
         public const float DefaultHandY = 0.3f;
@@ -55,27 +67,21 @@ namespace Freeforge
         public const string PivotZAttr = "pivotZ";
 
         // 原版短剑 arming.json 的包围盒（单位：格，像素坐标 /16）
-        private const float TargetXMin = -0.5f;       // 刀柄端
-        private const float TargetXMax = 1.03125f;    // 刀尖
+        private const float TargetXMin = -0.5f;       // 刀柄端（握点，长度从这里往 +X 长）
         private const float TargetYMin = -0.046875f;
         private const float TargetYMax = 0.115625f;
         private const float TargetZMin = -0.09375f;
         private const float TargetZMax = 0.34375f;
-        private const float TargetLen = TargetXMax - TargetXMin;
         private const float TargetYC = (TargetYMin + TargetYMax) * 0.5f;
         private const float TargetZC = (TargetZMin + TargetZMax) * 0.5f;
 
         /// <summary>客户端 API，供 IContainedMeshSource 使用（由 ForgeDemoClient 赋值）。</summary>
         public static ICoreClientAPI ClientApi;
 
-        private static readonly HashSet<string> loggedTargets = new HashSet<string>();
-
         public override void OnBeforeRender(ICoreClientAPI capi, ItemStack itemstack, EnumItemRenderTarget target, ref ItemRenderInfo renderinfo)
         {
             try
             {
-                LogTransformOnce(capi, itemstack, target, renderinfo);
-
                 if (target == EnumItemRenderTarget.HandTp)
                 {
                     // 手持姿态读这把武器自己的属性，没调过就用 WeaponPose 里的默认值
@@ -83,7 +89,7 @@ namespace Freeforge
                 }
                 else if (target == EnumItemRenderTarget.Gui)
                 {
-                    // 物品标图标：在原版 gui 变换上叠加 /freeforge gui 调的位移和缩放，
+                    // 物品栏图标：在原版 gui 变换上叠加 /freeforge gui 调的位移和缩放，
                     // 让整把武器在格子里居中（锻造网格比原版短剑短，原版数值会偏下）
                     ModelTransform g = renderinfo.Transform;
                     if (g != null)
@@ -101,15 +107,10 @@ namespace Freeforge
                     }
                 }
 
-                byte[,,] voxels = ItemWorkItem.GetVoxels(itemstack);
+                byte[,,] voxels = WeaponMeshBuilder.VoxelsOf(itemstack);
                 if (voxels != null)
                 {
-                    string key = MeshKey(itemstack, voxels);
-                    MultiTextureMeshRef meshRef = ObjectCacheUtil.GetOrCreate(capi, key + "-ref", () =>
-                    {
-                        MeshData data = BuildMesh(capi, itemstack, voxels);
-                        return data == null ? null : capi.Render.UploadMultiTextureMesh(data);
-                    });
+                    MultiTextureMeshRef meshRef = WeaponMeshBuilder.GetRenderRef(capi, itemstack, voxels);
                     if (meshRef != null) renderinfo.ModelRef = meshRef;
                 }
             }
@@ -138,30 +139,36 @@ namespace Freeforge
             return t;
         }
 
-        /// <summary>摆放变换：每把武器自己的属性优先，没有就回到全局默认值。</summary>
-        public static ModelTransform PoseTransform(ItemStack stack, WeaponPoseKind kind)
+        /// <summary>
+        /// 摆放变换：每把武器自己的属性优先，没有就回到全局默认值。
+        /// <paramref name="lenVoxels"/> 是这把刀的体素长度：超过分界的按"长武器"那一套默认，
+        /// 长刀摆地上要靠倾斜躲穿模，短刀用同一套会斜得不自然。
+        /// </summary>
+        public static ModelTransform PoseTransform(ItemStack stack, WeaponPoseKind kind, int lenVoxels = 0)
         {
             ModelTransform t = new ModelTransform().EnsureDefaultValues();
-            float scale = WeaponPose.Cfg.RackScale;
+            WeaponPoseConfig cfg = WeaponPose.Cfg;
+            bool isLong = lenVoxels > (cfg.LongLengthThreshold > 0 ? cfg.LongLengthThreshold : WeaponPose.LongLengthThresholdDefault);
+            float scale = cfg.RackScale;
 
             switch (kind)
             {
                 case WeaponPoseKind.Rack:
                     t.Translation.Set(
-                        stack.Attributes.GetFloat(RackXAttr, WeaponPose.Cfg.RackX),
-                        stack.Attributes.GetFloat(RackYAttr, WeaponPose.Cfg.RackY),
-                        stack.Attributes.GetFloat(RackZAttr, WeaponPose.Cfg.RackZ));
+                        stack.Attributes.GetFloat(RackXAttr, isLong ? cfg.RackLongX : cfg.RackX),
+                        stack.Attributes.GetFloat(RackYAttr, isLong ? cfg.RackLongY : cfg.RackY),
+                        stack.Attributes.GetFloat(RackZAttr, isLong ? cfg.RackLongZ : cfg.RackZ));
                     t.Rotation.Set(0f, 180f, 1f);
-                    scale = stack.Attributes.GetFloat(RackScaleAttr, WeaponPose.Cfg.RackScale);
+                    scale = stack.Attributes.GetFloat(RackScaleAttr, isLong ? cfg.RackLongScale : cfg.RackScale);
                     t.ScaleXYZ.Set(scale, scale, scale);
                     t.Origin.Set(0.5f, 0.5f, 0.5f);
                     break;
 
                 case WeaponPoseKind.Shelf:
                     t.Translation.Set(
-                        stack.Attributes.GetFloat(ShelfXAttr, WeaponPose.Cfg.ShelfX),
-                        stack.Attributes.GetFloat(ShelfYAttr, WeaponPose.Cfg.ShelfY),
-                        stack.Attributes.GetFloat(ShelfZAttr, WeaponPose.Cfg.ShelfZ));
+                        stack.Attributes.GetFloat(ShelfXAttr, isLong ? cfg.RackLongX : cfg.ShelfX),
+                        stack.Attributes.GetFloat(ShelfYAttr, isLong ? cfg.RackLongY : cfg.ShelfY),
+                        stack.Attributes.GetFloat(ShelfZAttr, isLong ? cfg.RackLongZ : cfg.ShelfZ));
                     t.Rotation.Set(0f, 180f, 1f);
                     t.ScaleXYZ.Set(scale, scale, scale);
                     t.Origin.Set(0.5f, 0.5f, 0.5f);
@@ -169,11 +176,14 @@ namespace Freeforge
 
                 default:
                     t.Translation.Set(
-                        stack.Attributes.GetFloat(GroundXAttr, WeaponPose.Cfg.GroundX),
-                        stack.Attributes.GetFloat(GroundYAttr, WeaponPose.Cfg.GroundY),
-                        stack.Attributes.GetFloat(GroundZAttr, WeaponPose.Cfg.GroundZ));
-                    t.Rotation.Set(41f, 90f, -87f);
-                    t.Origin.Set(stack.Attributes.GetFloat(GroundOriginAttr, WeaponPose.Cfg.GroundOriginX), 0f, 0.5f);
+                        stack.Attributes.GetFloat(GroundXAttr, isLong ? cfg.GroundLongX : cfg.GroundX),
+                        stack.Attributes.GetFloat(GroundYAttr, isLong ? cfg.GroundLongY : cfg.GroundY),
+                        stack.Attributes.GetFloat(GroundZAttr, isLong ? cfg.GroundLongZ : cfg.GroundZ));
+                    t.Rotation.Set(
+                        stack.Attributes.GetFloat(GroundRotXAttr, isLong ? cfg.GroundLongRotX : cfg.GroundRotX),
+                        stack.Attributes.GetFloat(GroundRotYAttr, isLong ? cfg.GroundLongRotY : cfg.GroundRotY),
+                        stack.Attributes.GetFloat(GroundRotZAttr, isLong ? cfg.GroundLongRotZ : cfg.GroundRotZ));
+                    t.Origin.Set(stack.Attributes.GetFloat(GroundOriginAttr, isLong ? cfg.GroundLongOriginX : cfg.GroundOriginX), 0f, 0.5f);
                     t.ScaleXYZ.Set(1f, 1f, 1f);
                     break;
             }
@@ -202,122 +212,25 @@ namespace Freeforge
             ICoreClientAPI capi = ClientApi;
             if (capi == null || slot?.Itemstack == null) return null;
 
-            byte[,,] voxels = ItemWorkItem.GetVoxels(slot.Itemstack);
+            byte[,,] voxels = WeaponMeshBuilder.VoxelsOf(slot.Itemstack);
             if (voxels == null) return null;
 
-            string key = MeshKey(slot.Itemstack, voxels);
-            MeshData cached = ObjectCacheUtil.GetOrCreate(capi, key + "-data", () => BuildMesh(capi, slot.Itemstack, voxels));
-            if (cached == null) return null;
-
-            MeshData m = cached.Clone();
-            // 工具架 / 地面走的是地形网格化（JsonTesselator），它按面查 TextureIds[TextureIndices[面号]]；
-            // 胚料网格只塞了 TextureIds、没有逐面索引，必须补齐，而且用目标图集重新取一次贴图号
-            try
-            {
-                int id = -1;
-                string metal = slot.Itemstack.Collectible.Variant?["metal"] ?? "iron";
-                TextureAtlasPosition tp = targetAtlas?[new AssetLocation("game:block/metal/ingot/" + metal)];
-                if (tp != null) id = tp.atlasTextureId;
-                else if (m.TextureIds != null && m.TextureIds.Length > 0) id = m.TextureIds[0];
-
-                if (id >= 0)
-                {
-                    m.TextureIds = new[] { id };
-                    m.TextureIndices = new byte[m.VerticesCount];
-                    m.TextureIndicesCount = m.VerticesCount;
-                }
-
-                // 地形网格化后面还要按面读这些逐顶点数组，胚料网格里没有，全部补齐
-                int n = m.VerticesCount;
-                if (m.ClimateColorMapIds == null || m.ClimateColorMapIds.Length < n) m.ClimateColorMapIds = new byte[n];
-                if (m.SeasonColorMapIds == null || m.SeasonColorMapIds.Length < n) m.SeasonColorMapIds = new byte[n];
-                if (m.FrostableBits == null || m.FrostableBits.Length < n) m.FrostableBits = new bool[n];
-                if (m.RenderPassesAndExtraBits == null || m.RenderPassesAndExtraBits.Length < n) m.RenderPassesAndExtraBits = new short[n];
-                if (m.Flags == null || m.Flags.Length < n) m.Flags = new int[n];
-                if (m.Rgba == null || m.Rgba.Length < n * 4) { m.Rgba = new byte[n * 4]; for (int i = 0; i < m.Rgba.Length; i++) m.Rgba[i] = 255; }
-
-                if (loggedTargets.Add("contained-" + key))
-                {
-                    ClientApi?.Logger.Debug("[freeforge] 摆放网格 {0} 顶点={1} 贴图号={2} 索引数组={3} 面数据={4} 气候色={5} 季节色={6} 霜={7}",
-                        key, m.VerticesCount, id, m.TextureIndices?.Length ?? -1, m.XyzFacesCount,
-                        m.ClimateColorMapIds?.Length ?? -1, m.SeasonColorMapIds?.Length ?? -1, m.FrostableBits?.Length ?? -1);
-                }
-
-                // 摆放姿态由我们自己烘进网格：物品模板上的四个变换键已经全部写成单位变换，
-                // 这样每把刀可以有自己的姿态，互不干扰，也不会碰到原版物品
-                WeaponPoseKind kind = KindAt(capi.World, atBlockPos);
-                if (DebugOn())
-                {
-                    string beName = "(无)";
-                    try
-                    {
-                        if (atBlockPos != null)
-                        {
-                            BlockEntity be = capi.World?.BlockAccessor?.GetBlockEntity(atBlockPos);
-                            beName = be == null ? "(空)" : be.GetType().Name;
-                        }
-                    }
-                    catch { }
-                    ClientApi?.Logger.Debug("[freeforge] 摆放网格 kind={0} pos={1} 方块实体={2}", kind, atBlockPos, beName);
-                }
-                m.ModelTransform(PoseTransform(slot.Itemstack, kind));
-            }
-            catch (Exception e)
-            {
-                ClientApi?.Logger.Warning("[freeforge] 工具架/地面贴图索引补齐失败: " + e.Message);
-            }
-            return m;
+            return WeaponMeshBuilder.BuildContained(capi, slot.Itemstack, voxels, targetAtlas, atBlockPos);
         }
 
         public string GetMeshCacheKey(ItemSlot slot)
         {
             if (slot?.Itemstack == null) return null;
-            byte[,,] voxels = ItemWorkItem.GetVoxels(slot.Itemstack);
+            byte[,,] voxels = WeaponMeshBuilder.VoxelsOf(slot.Itemstack);
             if (voxels == null) return null;
-            // 每把武器的姿态可能不一样，缓存键必须带上姿态数值，否则同一种金属的两把刀会共用一份网格
-            return MeshKey(slot.Itemstack, voxels) + "-" + PoseSig(slot.Itemstack);
-        }
-
-        private static string PoseSig(ItemStack stack)
-        {
-            return string.Format("r{0:0.###},{1:0.###},{2:0.###},{3:0.###}-s{4:0.###},{5:0.###},{6:0.###}-g{7:0.###},{8:0.###},{9:0.###},{10:0.###}",
-                stack.Attributes.GetFloat(RackXAttr, WeaponPose.Cfg.RackX),
-                stack.Attributes.GetFloat(RackYAttr, WeaponPose.Cfg.RackY),
-                stack.Attributes.GetFloat(RackZAttr, WeaponPose.Cfg.RackZ),
-                stack.Attributes.GetFloat(RackScaleAttr, WeaponPose.Cfg.RackScale),
-                stack.Attributes.GetFloat(ShelfXAttr, WeaponPose.Cfg.ShelfX),
-                stack.Attributes.GetFloat(ShelfYAttr, WeaponPose.Cfg.ShelfY),
-                stack.Attributes.GetFloat(ShelfZAttr, WeaponPose.Cfg.ShelfZ),
-                stack.Attributes.GetFloat(GroundXAttr, WeaponPose.Cfg.GroundX),
-                stack.Attributes.GetFloat(GroundYAttr, WeaponPose.Cfg.GroundY),
-                stack.Attributes.GetFloat(GroundZAttr, WeaponPose.Cfg.GroundZ),
-                stack.Attributes.GetFloat(GroundOriginAttr, WeaponPose.Cfg.GroundOriginX));
+            return WeaponMeshBuilder.ContainedKey(slot.Itemstack, voxels);
         }
 
         #endregion
 
-        private static string MeshKey(ItemStack stack, byte[,,] voxels)
-        {
-            string metal = stack.Collectible.Variant?["metal"] ?? "unknown";
-            int flip = stack.Attributes.GetInt(FlipAttr, 0);
-            float size = stack.Attributes.GetFloat(SizeAttr, DefaultSizeFactor);
-            return string.Format("freeforgeforgedblade-{0}-{1}-f{2}-s{3:0.###}", metal, VoxelHash(voxels), flip, size);
-        }
-
-        private static void LogTransformOnce(ICoreClientAPI capi, ItemStack stack, EnumItemRenderTarget target, ItemRenderInfo ri)
-        {
-            string tag = (stack.Collectible.Code?.ToString() ?? "?") + "-" + target;
-            if (!loggedTargets.Add(tag)) return;
-
-            ModelTransform t = ri.Transform;
-            if (t == null) { capi.Logger.Debug("[freeforge] {0} transform=null", tag); return; }
-            capi.Logger.Debug("[freeforge] {0} transform t={1},{2},{3} r={4},{5},{6} o={7},{8},{9} s={10}",
-                tag,
-                t.Translation.X, t.Translation.Y, t.Translation.Z,
-                t.Rotation.X, t.Rotation.Y, t.Rotation.Z,
-                t.Origin.X, t.Origin.Y, t.Origin.Z,
-                t.ScaleXYZ.X);
-        }
+        /// <summary>命令用：从物品属性里取体素（双端都能调）。</summary>
+        public static byte[,,] GetVoxelsForCommand(ItemStack stack)
+            => stack == null ? null : ItemWorkItem.GetVoxels(stack);
 
         private static int[] Bounds(byte[,,] v)
         {
@@ -361,136 +274,358 @@ namespace Freeforge
             return count;
         }
 
-        private static MeshData BuildMesh(ICoreClientAPI capi, ItemStack stack, byte[,,] voxels)
+
+        #region 数值属性（淬火时写入，读取时兼容老存档）
+
+        /// <summary>基础伤害，淬火时算好写进这一把自己的属性。</summary>
+        public const string AtkPowerAttr = "ffAtkPower";
+
+        /// <summary>攻击范围（格）。</summary>
+        public const string AtkRangeAttr = "ffAtkRange";
+
+        /// <summary>动画播放倍率，1.0 = 原版节奏。</summary>
+        public const string AnimSpeedAttr = "ffAnimSpeed";
+
+        /// <summary>长度（体素），只用于 /freeforge stats 核对，不参与战斗。</summary>
+        public const string BodyLenAttr = "ffLength";
+
+        /// <summary>体积（实心格数），同上。</summary>
+        public const string BodyVolAttr = "ffSolid";
+
+        private static string MetalOf(ItemStack stack)
         {
-            int[] b = Bounds(voxels);
-            int minX = b[0], maxX = b[1], minY = b[2], maxY = b[3], minZ = b[4], maxZ = b[5];
-            if (maxX < 0 || maxZ < 0 || maxY < 0) return null;
+            return stack?.Collectible?.Variant?["metal"] ?? "iron";
+        }
 
-            int dimY = voxels.GetLength(1);
-            int dimX = voxels.GetLength(0);
-            int dimZ = voxels.GetLength(2);
+        /// <summary>
+        /// 从体素重算三个数值并写进这一把自己的属性。
+        /// 淬火生成成品时调一次；以后精修、包钢、回炉改了几何，也要再调一次。
+        /// </summary>
+        public static void RecomputeStats(ItemStack stack)
+        {
+            if (stack?.Attributes == null) return;
 
-            // 长度轴：x / z 谁更长就用谁
-            bool lengthZ = (maxZ - minZ) >= (maxX - minX);
+            byte[,,] voxels = ItemWorkItem.GetVoxels(stack);
+            WeaponShape shape = WeaponFormulas.Measure(voxels);
+            if (shape.SolidVoxels <= 0f) return;
 
-            // 刀柄端：刀尖那头敲得薄，所以端面体素少的那头当刀柄
-            int wMin = EndWeight(voxels, lengthZ, false, minX, maxX, minZ, maxZ);
-            int wMax = EndWeight(voxels, lengthZ, true, minX, maxX, minZ, maxZ);
-            bool gripAtMaxEnd = wMax < wMin;
-            if (wMin == wMax) gripAtMaxEnd = false;
-            if (stack.Attributes.GetInt(FlipAttr, 0) != 0) gripAtMaxEnd = !gripAtMaxEnd;
+            string metal = MetalOf(stack);
 
-            // 重排体素：长度 -> x'（刀柄端落在 0），宽度 -> z'，厚度保持 y
-            byte[,,] packed = new byte[dimX, dimY, dimZ];
-            for (int x = 0; x < dimX; x++)
-            for (int y = 0; y < dimY; y++)
-            for (int z = 0; z < dimZ; z++)
+            stack.Attributes.SetInt(BodyLenAttr, shape.LengthVoxels);
+            stack.Attributes.SetFloat(BodyVolAttr, shape.SolidVoxels);
+            stack.Attributes.SetFloat(AtkPowerAttr, WeaponFormulas.BaseDamage(metal, shape.SolidVoxels));
+            stack.Attributes.SetFloat(AtkRangeAttr, WeaponFormulas.AttackRange(shape.LengthVoxels));
+            stack.Attributes.SetFloat(AnimSpeedAttr,
+                WeaponFormulas.AnimationSpeed(metal, shape.SolidVoxels, shape.LengthVoxels));
+        }
+
+        /// <summary>
+        /// 取三个数值。属性里有就直接读（淬火时写好的）；
+        /// 没有（0.2.0 及更早做的刀）就按当前体素现算，但不落盘。
+        /// 返回 false 表示连体素都没有，调用方应该退回原版行为。
+        /// </summary>
+        public static bool Stats(ItemStack stack, out float power, out float range, out float animSpeed)
+        {
+            power = 0f;
+            range = 0f;
+            animSpeed = 1f;
+
+            ITreeAttribute attrs = stack?.Attributes;
+            if (attrs != null && attrs.HasAttribute(AtkPowerAttr))
             {
-                if (voxels[x, y, z] == 0) continue;
-                if (lengthZ)
+                power = attrs.GetFloat(AtkPowerAttr);
+                range = attrs.GetFloat(AtkRangeAttr);
+                animSpeed = attrs.GetFloat(AnimSpeedAttr, 1f);
+                return true;
+            }
+
+            WeaponShape shape = WeaponFormulas.Measure(ItemWorkItem.GetVoxels(stack));
+            if (shape.SolidVoxels <= 0f) return false;
+
+            string metal = MetalOf(stack);
+            power = WeaponFormulas.BaseDamage(metal, shape.SolidVoxels);
+            range = WeaponFormulas.AttackRange(shape.LengthVoxels);
+            animSpeed = WeaponFormulas.AnimationSpeed(metal, shape.SolidVoxels, shape.LengthVoxels);
+            return true;
+        }
+
+        /// <summary>玩家自定义描述用的属性键。写这个键，物品面板就会多一行；不写就不显示。</summary>
+        public const string DescAttr = "ffDesc";
+
+        /// <summary>
+        /// 物品面板：原版那几行（耐久 / 攻击力 / 等级 / 范围）之后补一条攻击速度。
+        /// 描述不再写死在语言文件里，改读物品上的 ffDesc 属性，
+        /// 这样以后做"自定义描述"的界面或命令时，只写属性就行，不用动代码。
+        /// </summary>
+        public override void GetHeldItemInfo(ItemSlot inSlot, System.Text.StringBuilder dsc, IWorldAccessor world, bool withDebugInfo)
+        {
+            base.GetHeldItemInfo(inSlot, dsc, world, withDebugInfo);
+
+            if (Stats(inSlot?.Itemstack, out _, out _, out float anim))
+            {
+                string mul = anim.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+                dsc.AppendLine(Loc.L("info-attackspeed", mul));
+            }
+
+            string swing = SwingAnimationSets.CurrentName(inSlot?.Itemstack);
+            if (!string.IsNullOrEmpty(swing)) dsc.AppendLine(Loc.L("info-swingset", swing));
+
+            string custom = inSlot?.Itemstack?.Attributes?.GetString(DescAttr, null);
+            if (!string.IsNullOrEmpty(custom)) dsc.AppendLine(custom);
+        }
+
+        /// <summary>伤害：按这一把的几何算，不再用 itemtype 里的固定 attackpower。</summary>
+        public override float GetAttackPower(ItemStack itemstack)
+        {
+            return Stats(itemstack, out float power, out _, out _) ? power : base.GetAttackPower(itemstack);
+        }
+
+        /// <summary>攻击范围：同样按这一把的长度算。</summary>
+        public override float GetAttackRange(IItemStack withItemStack)
+        {
+            if (withItemStack is ItemStack stack && Stats(stack, out _, out float range, out _))
+            {
+                return range;
+            }
+            return base.GetAttackRange(withItemStack);
+        }
+
+        /// <summary>
+        /// 攻速靠动画播放倍率实现：原版没有攻速字段，挥砍节奏由动画片段长度决定。
+        /// 实测：原版在 OnHeldAttackStart 里并不起挥砍动画（差分永远是 0 条），
+        /// 动画要到后续帧才进 ActiveAnimationsByAnimCode，
+        /// 所以改为在 OnHeldAttackStep 里用"起手快照"做差分，抓到新起的动画再改速度。
+        /// 赋值而不是累乘：同一份元数据会被复用，累乘会一路放大。
+        /// </summary>
+        private sealed class SwingState
+        {
+            /// <summary>起手那一刻已经在播的动画（走路、待机等），这些不能动。</summary>
+            public HashSet<string> Before;
+
+            /// <summary>本次挥砍抓到的、已经被我们改过速度的动画代码。</summary>
+            public readonly List<string> Owned = new List<string>();
+
+            /// <summary>每条动画"原版自己带的速度"。实测挥砍是 2.00，不是 1.0，必须记下来做乘法基准。</summary>
+            public readonly Dictionary<string, float> BaseSpeed = new Dictionary<string, float>();
+        }
+
+        private static readonly Dictionary<long, SwingState> swings = new Dictionary<long, SwingState>();
+
+        /// <summary>异常留痕：只在出错时走 Warning，不是常规日志。</summary>
+        private static void LogWarn(string fmt, params object[] args)
+        {
+            ICoreAPI api = WeaponBalance.Api;
+            if (api != null) api.Logger.Warning(fmt, args);
+            else ClientApi?.Logger.Warning(fmt, args);
+        }
+
+        /// <summary>原版动画行为里的命中冻结字段（CollectibleBehaviorAnimationAuthoritative.HitFreezeMs，public int）。</summary>
+        private static System.Reflection.FieldInfo hitFreezeField;
+
+        /// <summary>冻结时间的原值，只记一次，之后都拿它当基准，避免越改越小。</summary>
+        private static int hitFreezeBase = -1;
+
+        /// <summary>明显不是挥砍的动画前缀，抓到了也不改，免得把飞行/走路/待机搞乱。</summary>
+        private static readonly string[] skipAnims =
+        {
+            "creative", "idle", "walk", "run", "sprint", "sneak", "swim", "climb", "sit", "sleep", "eat", "sleep"
+        };
+
+        private static bool IsSwingAnim(string code, ItemStack stack)
+        {
+            if (string.IsNullOrEmpty(code)) return false;
+
+            // 选过动作组：只认这套组里的片段（带 -fp 后缀也算），不再靠白名单猜
+            if (SwingAnimationSets.Get(stack) != null) return SwingAnimationSets.IsSwingAnim(stack, code);
+
+            // 没选：沿用原来的白名单排除，保持老存档手感
+            string lower = code.ToLowerInvariant();
+            for (int i = 0; i < skipAnims.Length; i++)
+            {
+                if (lower.StartsWith(skipAnims[i], StringComparison.Ordinal)) return false;
+            }
+            return true;
+        }
+
+        public override void OnHeldAttackStart(ItemSlot slot, EntityAgent byEntity, BlockSelection blockSel,
+            EntitySelection entitySel, ref EnumHandHandling handling)
+        {
+            IAnimationManager manager = byEntity?.AnimManager;
+
+            if (byEntity != null)
+            {
+                // 状态按实体复用：BaseSpeed 里记的是"原版自带速度"，跨挥砍保留，
+                // 否则第二刀会把已经被改过的值当成原值，越乘越离谱。
+                if (!swings.TryGetValue(byEntity.EntityId, out SwingState state) || state == null)
                 {
-                    packed[gripAtMaxEnd ? (maxZ - z) : (z - minZ), y, x - minX] = voxels[x, y, z];
+                    state = new SwingState();
+                    swings[byEntity.EntityId] = state;
                 }
-                else
+
+                if (manager?.ActiveAnimationsByAnimCode != null)
                 {
-                    packed[gripAtMaxEnd ? (maxX - x) : (x - minX), y, z - minZ] = voxels[x, y, z];
+                    state.Before = new HashSet<string>(manager.ActiveAnimationsByAnimCode.Keys);
+                }
+
+                // 上一刀残留的挥砍动画不能被当成"本来就在播"，否则连点时第二刀永远抓不到
+                if (state.Before != null)
+                {
+                    for (int i = 0; i < state.Owned.Count; i++) state.Before.Remove(state.Owned[i]);
                 }
             }
 
-            int len = lengthZ ? (maxZ - minZ + 1) : (maxX - minX + 1);
-            int wid = lengthZ ? (maxX - minX + 1) : (maxZ - minZ + 1);
-            int thk = maxY - minY + 1;
+            base.OnHeldAttackStart(slot, byEntity, blockSel, entitySel, ref handling);
 
-            MeshData mesh = ItemWorkItem.GenMesh(capi, stack, packed);
-            if (mesh == null) return null;
+            if (manager?.ActiveAnimationsByAnimCode == null) return;
+            if (!Stats(slot?.Itemstack, out _, out _, out float mul)) return;
 
-            // ItemWorkItem.GenMesh 的坐标约定是死的：每个体素占 1/16 格，
-            //   x 从 0 起、z 从 0 起、y 从 0.625 起（y 是厚度方向）
-            // 所以这里不量包围盒，直接按体素下标算源范围。
-            // 之前靠 GetXyz() 量包围盒，网格里混着构造时预分配的 (0,0,0) 顶点，
-            // 量出来的 y 最小值是 0（不是 0.625），"111" 这种厚坯就被顶偏了半格多，
-            // 手持/地面/工具架三态一起错位，挂工具架上还会被塞进方块里看不见。
-            float srcLen = len / 16f;
-            if (srcLen <= 0.0001f) return null;
-
-            float s = TargetLen / srcLen;
-            float size = stack.Attributes.GetFloat(SizeAttr, DefaultSizeFactor);
-            if (size < 0.3f) size = 0.3f;
-            if (size > 1.5f) size = 1.5f;
-            s *= size;
-            // Scale(f,f,f) 是绕网格 BlockCenter(0.5,0.5,0.5) 缩放的，必须显式指定绕原点缩放
-            mesh.Scale(new Vec3f(0f, 0f, 0f), s, s, s);
-
-            float sy0 = 0.625f + minY / 16f;
-            float sy1 = 0.625f + (maxY + 1) / 16f;
-            float sz0 = 0f;
-            float sz1 = wid / 16f;
-
-            mesh.Translate(
-                TargetXMin,
-                TargetYC - (sy0 + sy1) * 0.5f * s,
-                TargetZC - (sz0 + sz1) * 0.5f * s);
-
-            LogBounds(capi, string.Format("len={0} wid={1} thk={2} axis={3} gripAtMax={4} scale={5:0.###} 源=x[0,{6:0.###}] y[{7:0.###},{8:0.###}] z[0,{9:0.###}]",
-                len, wid, thk, lengthZ ? "z" : "x", gripAtMaxEnd, s, len / 16f, sy0, sy1, wid / 16f), mesh);
-            return mesh;
+            ScaleHitFreeze(mul);
         }
 
-        private static float[] BoundsOf(MeshData mesh)
+        public override bool OnHeldAttackStep(float secondsUsed, ItemSlot slot, EntityAgent byEntity,
+            BlockSelection blockSel, EntitySelection entitySel)
+        {
+            bool keep = base.OnHeldAttackStep(secondsUsed, slot, byEntity, blockSel, entitySel);
+            ApplySwingSpeed(slot?.Itemstack, byEntity);
+            return keep;
+        }
+
+        public override void OnHeldAttackStop(float secondsUsed, ItemSlot slot, EntityAgent byEntity,
+            BlockSelection blockSel, EntitySelection entitySel)
+        {
+            // 不清空 Owned：下一次起手要用它把"上一刀残留的挥砍动画"从快照里排除掉
+            base.OnHeldAttackStop(secondsUsed, slot, byEntity, blockSel, entitySel);
+        }
+
+        /// <summary>
+        /// 原版命中冻结（HitFreezeMs）是按真实时间算的，跟动画倍率无关。
+        /// 快刀一刀本身只有 0.1~0.2 秒，150ms 的冻结会把间隔硬拉回去；
+        /// 这里按倍率缩放冻结时长，下限 30ms，保留打击感。
+        /// </summary>
+        private void ScaleHitFreeze(float mul)
         {
             try
             {
-                float[] xyz = mesh.GetXyz();
-                if (xyz == null || xyz.Length < 3) return null;
-                float x0 = float.MaxValue, x1 = float.MinValue, y0 = float.MaxValue, y1 = float.MinValue, z0 = float.MaxValue, z1 = float.MinValue;
-                for (int i = 0; i + 2 < xyz.Length; i += 3)
-                {
-                    if (xyz[i] < x0) x0 = xyz[i]; if (xyz[i] > x1) x1 = xyz[i];
-                    if (xyz[i + 1] < y0) y0 = xyz[i + 1]; if (xyz[i + 1] > y1) y1 = xyz[i + 1];
-                    if (xyz[i + 2] < z0) z0 = xyz[i + 2]; if (xyz[i + 2] > z1) z1 = xyz[i + 2];
-                }
-                return new[] { x0, x1, y0, y1, z0, z1 };
-            }
-            catch
-            {
-                return null;
-            }
-        }
+                if (CollectibleBehaviors == null) return;
 
-        private static void LogBounds(ICoreClientAPI capi, string tag, MeshData mesh)
-        {
-            try
-            {
-                float[] xyz = mesh.GetXyz();
-                if (xyz == null || xyz.Length < 3) return;
-                float x0 = float.MaxValue, x1 = float.MinValue, y0 = float.MaxValue, y1 = float.MinValue, z0 = float.MaxValue, z1 = float.MinValue;
-                for (int i = 0; i + 2 < xyz.Length; i += 3)
+                foreach (CollectibleBehavior behavior in CollectibleBehaviors)
                 {
-                    if (xyz[i] < x0) x0 = xyz[i]; if (xyz[i] > x1) x1 = xyz[i];
-                    if (xyz[i + 1] < y0) y0 = xyz[i + 1]; if (xyz[i + 1] > y1) y1 = xyz[i + 1];
-                    if (xyz[i + 2] < z0) z0 = xyz[i + 2]; if (xyz[i + 2] > z1) z1 = xyz[i + 2];
+                    if (behavior == null) continue;
+
+                    Type t = behavior.GetType();
+                    if (hitFreezeField == null || hitFreezeField.DeclaringType != t)
+                    {
+                        hitFreezeField = t.GetField("HitFreezeMs",
+                            System.Reflection.BindingFlags.Public
+                            | System.Reflection.BindingFlags.NonPublic
+                            | System.Reflection.BindingFlags.Instance);
+                    }
+
+                    if (hitFreezeField == null || hitFreezeField.FieldType != typeof(int)) continue;
+
+                    int cur = (int)hitFreezeField.GetValue(behavior);
+                    if (hitFreezeBase < 0) hitFreezeBase = cur <= 0 ? 150 : cur;
+
+                    int want = (int)Math.Round(hitFreezeBase / Math.Max(1f, mul));
+                    if (want < 30) want = 30;
+                    if (cur != want) hitFreezeField.SetValue(behavior, want);
+                    return;
                 }
-                capi.Logger.Debug("[freeforge] forged blade mesh {0} => x[{1:0.###},{2:0.###}] y[{3:0.###},{4:0.###}] z[{5:0.###},{6:0.###}]",
-                    tag, x0, x1, y0, y1, z0, z1);
             }
             catch (Exception e)
             {
-                capi.Logger.Warning("[freeforge] 记录网格包围盒失败: " + e.Message);
+                LogWarn("[freeforge] 命中冻结缩放失败：{0}", e.Message);
             }
         }
 
-        private static long VoxelHash(byte[,,] voxels)
+        private static void ApplySwingSpeed(ItemStack stack, EntityAgent byEntity)
         {
-            long hash = 1469598103934665603L;
-            for (int x = 0; x < voxels.GetLength(0); x++)
-            for (int y = 0; y < voxels.GetLength(1); y++)
-            for (int z = 0; z < voxels.GetLength(2); z++)
+            if (byEntity == null) return;
+
+            IAnimationManager manager = byEntity.AnimManager;
+            if (manager?.ActiveAnimationsByAnimCode == null) return;
+            if (!Stats(stack, out _, out _, out float mul)) return;
+
+            if (!swings.TryGetValue(byEntity.EntityId, out SwingState state) || state == null)
             {
-                hash ^= voxels[x, y, z];
-                hash *= 1099511628211L;
+                state = new SwingState();
+                swings[byEntity.EntityId] = state;
             }
-            return hash;
+
+            // 起手那会儿拿不到 AnimManager 的情况下没有快照：这里补一张，
+            // 只记不碰，避免把走路/待机动画也一并加速。
+            if (state.Before == null)
+            {
+                state.Before = new HashSet<string>(manager.ActiveAnimationsByAnimCode.Keys);
+                return;
+            }
+
+            foreach (KeyValuePair<string, AnimationMetaData> kv in manager.ActiveAnimationsByAnimCode)
+            {
+                if (state.Before != null && state.Before.Contains(kv.Key)) continue;
+                if (kv.Value == null) continue;
+                if (!IsSwingAnim(kv.Key, stack)) continue;
+
+                // 第一次见到这条动画时记下原版自带的播放速度，之后永远拿它当乘法基准
+                if (!state.BaseSpeed.TryGetValue(kv.Key, out float baseSpeed) || baseSpeed <= 0f)
+                {
+                    baseSpeed = kv.Value.AnimationSpeed;
+                    if (baseSpeed <= 0f) baseSpeed = 1f;
+                    state.BaseSpeed[kv.Key] = baseSpeed;
+                }
+
+                if (!state.Owned.Contains(kv.Key)) state.Owned.Add(kv.Key);
+
+                // 只在值不对时才写：每帧无脑赋值会和动画系统抢同一个字段，快刀上会看出卡顿
+                float want = baseSpeed * mul;
+                if (Math.Abs(kv.Value.AnimationSpeed - want) > 0.001f) kv.Value.AnimationSpeed = want;
+            }
         }
+
+        /// <summary>
+        /// 命中前清掉目标的受击无敌帧。
+        /// 原版 EntityBehaviorHealth 每次受伤都会给生物挂 500ms 的 "invulnerable"，
+        /// 这期间 ReceiveDamage 直接 return false（连伤害数字都不出）；
+        /// 本方法在 ReceiveDamage 之前被调用，正好用来把这段窗口关掉。
+        /// 只对本 mod 的武器生效，普通原版武器不受影响。
+        /// </summary>
+        public override float GetDamageToEntity(float baseDamage, Entity entity, ItemStack itemStack, ref bool isCriticalHit)
+        {
+            float damage = base.GetDamageToEntity(baseDamage, entity, itemStack, ref isCriticalHit);
+
+            if (entity != null && WeaponBalance.Cfg?.combat != null && WeaponBalance.Cfg.combat.ignoreInvFrames)
+            {
+                try
+                {
+                    entity.SetActivityRunning("invulnerable", 0);
+                }
+                catch (Exception e)
+                {
+                    LogWarn("[freeforge] 清除无敌帧失败：{0}", e.Message);
+                }
+            }
+
+            return damage;
+        }
+
+        /// <summary>给 /freeforge stats 用的一行摘要。</summary>
+        public static string Describe(ItemStack stack)
+        {
+            WeaponShape shape = WeaponFormulas.Measure(ItemWorkItem.GetVoxels(stack));
+
+            if (!Stats(stack, out float power, out float range, out float anim))
+            {
+                return Loc.L("err-hold-weapon");
+            }
+
+            bool cached = stack?.Attributes?.HasAttribute(AtkPowerAttr) == true;
+
+            return Loc.L("msg-stats", shape.LengthVoxels, shape.SolidVoxels, MetalOf(stack), range, power, anim,
+                    shape.WidthVoxels, shape.ThicknessVoxels)
+                + " " + Loc.L(cached ? "msg-stats-cached" : "msg-stats-live");
+        }
+
+        #endregion
     }
 }
+

@@ -78,10 +78,33 @@ namespace Freeforge
         public float GroundY { get; set; } = WeaponPose.GroundYDefault;
         public float GroundZ { get; set; } = WeaponPose.GroundZDefault;
         public float GroundOriginX { get; set; } = WeaponPose.GroundOriginXDefault;
+        /// <summary>地面摆放的倾斜角（度），默认就是实测调好的 41 / 90 / -87。</summary>
+        public float GroundRotX { get; set; } = WeaponPose.GroundRotXDefault;
+        public float GroundRotY { get; set; } = WeaponPose.GroundRotYDefault;
+        public float GroundRotZ { get; set; } = WeaponPose.GroundRotZDefault;
 
         public float ShelfX { get; set; } = WeaponPose.ShelfXDefault;
         public float ShelfY { get; set; } = WeaponPose.ShelfYDefault;
         public float ShelfZ { get; set; } = WeaponPose.ShelfZDefault;
+
+        // ---- 长武器分段：长度超过 LongLengthThreshold 的武器另用一套摆放 ----------
+        // 长武器在架子和地上都要靠倾斜躲开穿模，短刀用同一套会斜得不自然。
+
+        /// <summary>长度分界（体素）：超过它就算长武器。</summary>
+        public int LongLengthThreshold { get; set; } = WeaponPose.LongLengthThresholdDefault;
+
+        public float RackLongX { get; set; } = WeaponPose.RackLongXDefault;
+        public float RackLongY { get; set; } = WeaponPose.RackLongYDefault;
+        public float RackLongZ { get; set; } = WeaponPose.RackLongZDefault;
+        public float RackLongScale { get; set; } = WeaponPose.RackLongScaleDefault;
+
+        public float GroundLongX { get; set; } = WeaponPose.GroundLongXDefault;
+        public float GroundLongY { get; set; } = WeaponPose.GroundLongYDefault;
+        public float GroundLongZ { get; set; } = WeaponPose.GroundLongZDefault;
+        public float GroundLongOriginX { get; set; } = WeaponPose.GroundLongOriginXDefault;
+        public float GroundLongRotX { get; set; } = WeaponPose.GroundLongRotXDefault;
+        public float GroundLongRotY { get; set; } = WeaponPose.GroundLongRotYDefault;
+        public float GroundLongRotZ { get; set; } = WeaponPose.GroundLongRotZDefault;
 
         /// <summary>物品栏图标（GUI）的额外位移与缩放，让整把武器在格子里居中。</summary>
         public float GuiX { get; set; } = WeaponPose.GuiXDefault;
@@ -112,6 +135,11 @@ namespace Freeforge
         public const float GroundZDefault = -0.6f;
         public const float GroundOriginXDefault = 1.25f;
 
+        // 地面摆放的倾斜角（度）
+        public const float GroundRotXDefault = 41f;
+        public const float GroundRotYDefault = 90f;
+        public const float GroundRotZDefault = -87f;
+
         // 物品栏图标：实测调好的位移与缩放（让整把武器在格子里居中）
         public const float GuiXDefault = -5f;
         public const float GuiYDefault = -33f;
@@ -123,7 +151,26 @@ namespace Freeforge
         public const float ShelfYDefault = RackYDefault;
         public const float ShelfZDefault = RackZDefault;
 
+        // ---- 长武器分段默认值（长度 > 16 体素）----
+        public const int LongLengthThresholdDefault = 16;
+        // 工具架：暂时沿用短武器那套，等实测数值确定后再覆盖
+        public const float RackLongXDefault = RackXDefault;
+        public const float RackLongYDefault = RackYDefault;
+        public const float RackLongZDefault = RackZDefault;
+        public const float RackLongScaleDefault = RackScaleDefault;
+        // 地面：2026-12-08 实测（长刀倾斜到 16/150/-77 才不穿模）
+        public const float GroundLongXDefault = -0.5f;
+        public const float GroundLongYDefault = 0.65f;
+        public const float GroundLongZDefault = -0.5f;
+        public const float GroundLongOriginXDefault = 1.25f;
+        public const float GroundLongRotXDefault = 16f;
+        public const float GroundLongRotYDefault = 150f;
+        public const float GroundLongRotZDefault = -77f;
+
         public const float Step = 0.05f;
+
+        /// <summary>角度调整的步长（度）。</summary>
+        public const float RotStep = 5f;
 
         private const string ConfigFile = "freeforge-weaponpose.json";
 
@@ -146,6 +193,14 @@ namespace Freeforge
         /// <summary>这一把武器在某一套姿态里，某个轴当前实际用的是多少（没有自己的值就取默认）。</summary>
         public static float CurrentValue(ItemStack stack, WeaponPoseKind kind, int axis)
         {
+            // 3/4/5 = 地面摆放的倾斜角（度），和位移一样只写在这一把武器自己的属性里
+            if (axis >= 3)
+            {
+                return axis == 3 ? A(stack, ItemForgedWeapon.GroundRotXAttr, Cfg.GroundRotX)
+                     : axis == 4 ? A(stack, ItemForgedWeapon.GroundRotYAttr, Cfg.GroundRotY)
+                     : A(stack, ItemForgedWeapon.GroundRotZAttr, Cfg.GroundRotZ);
+            }
+
             switch (kind)
             {
                 case WeaponPoseKind.Hand:
@@ -171,6 +226,14 @@ namespace Freeforge
         public static void SetValue(ItemStack stack, WeaponPoseKind kind, int axis, float value)
         {
             if (stack?.Attributes == null) return;
+
+            if (axis >= 3)
+            {
+                stack.Attributes.SetFloat(axis == 3 ? ItemForgedWeapon.GroundRotXAttr
+                    : axis == 4 ? ItemForgedWeapon.GroundRotYAttr
+                    : ItemForgedWeapon.GroundRotZAttr, value);
+                return;
+            }
 
             switch (kind)
             {
@@ -265,16 +328,27 @@ namespace Freeforge
         /// <summary>把这一套姿态的当前数值打印出来（优先看正对着的那把，其次手上那把）。</summary>
         public static void PrintValues(ICoreClientAPI capi)
         {
-            capi.ShowChatMessage("[freeforge] " + Loc.L("dbg-default",
+            string defLine = Loc.L("dbg-default",
                 F(Cfg.HandX), F(Cfg.HandY), F(Cfg.HandZ),
                 F(Cfg.RackX), F(Cfg.RackY), F(Cfg.RackZ), F(Cfg.RackScale),
                 F(Cfg.GroundX), F(Cfg.GroundY), F(Cfg.GroundZ), F(Cfg.GroundOriginX),
-                F(Cfg.ShelfX), F(Cfg.ShelfY), F(Cfg.ShelfZ)));
+                F(Cfg.ShelfX), F(Cfg.ShelfY), F(Cfg.ShelfZ));
+            capi.ShowChatMessage("[freeforge] " + defLine);
+            capi.Logger.Notification("[freeforge] 姿态默认 hand={0},{1},{2} rack={3},{4},{5},{6} ground={7},{8},{9},{10} shelf={11},{12},{13}",
+                F(Cfg.HandX), F(Cfg.HandY), F(Cfg.HandZ),
+                F(Cfg.RackX), F(Cfg.RackY), F(Cfg.RackZ), F(Cfg.RackScale),
+                F(Cfg.GroundX), F(Cfg.GroundY), F(Cfg.GroundZ), F(Cfg.GroundOriginX),
+                F(Cfg.ShelfX), F(Cfg.ShelfY), F(Cfg.ShelfZ));
+            capi.Logger.Notification("[freeforge] 长武器默认(>{0}) rack={1},{2},{3},{4} ground={5},{6},{7},{8} rot={9},{10},{11}",
+                Cfg.LongLengthThreshold,
+                F(Cfg.RackLongX), F(Cfg.RackLongY), F(Cfg.RackLongZ), F(Cfg.RackLongScale),
+                F(Cfg.GroundLongX), F(Cfg.GroundLongY), F(Cfg.GroundLongZ), F(Cfg.GroundLongOriginX),
+                F(Cfg.GroundLongRotX), F(Cfg.GroundLongRotY), F(Cfg.GroundLongRotZ));
 
             ItemStack stack = LookedAtWeapon(capi) ?? capi.World.Player?.InventoryManager?.ActiveHotbarSlot?.Itemstack;
             if (stack?.Collectible is ItemForgedWeapon)
             {
-                capi.ShowChatMessage("[freeforge] " + Loc.L("dbg-this",
+                string thisLine = Loc.L("dbg-this",
                     F(stack.Attributes.GetFloat(ItemForgedWeapon.HandXAttr, Cfg.HandX)),
                     F(stack.Attributes.GetFloat(ItemForgedWeapon.HandYAttr, Cfg.HandY)),
                     F(stack.Attributes.GetFloat(ItemForgedWeapon.HandZAttr, Cfg.HandZ)),
@@ -288,7 +362,34 @@ namespace Freeforge
                     F(stack.Attributes.GetFloat(ItemForgedWeapon.GroundOriginAttr, Cfg.GroundOriginX)),
                     F(stack.Attributes.GetFloat(ItemForgedWeapon.ShelfXAttr, Cfg.ShelfX)),
                     F(stack.Attributes.GetFloat(ItemForgedWeapon.ShelfYAttr, Cfg.ShelfY)),
-                    F(stack.Attributes.GetFloat(ItemForgedWeapon.ShelfZAttr, Cfg.ShelfZ))));
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.ShelfZAttr, Cfg.ShelfZ)));
+                capi.ShowChatMessage("[freeforge] " + thisLine);
+
+                capi.Logger.Notification("[freeforge] 姿态这把 hand={0},{1},{2} rack={3},{4},{5},{6} ground={7},{8},{9},{10} rot={11},{12},{13} shelf={14},{15},{16} pivot={17},{18},{19}",
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.HandXAttr, Cfg.HandX)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.HandYAttr, Cfg.HandY)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.HandZAttr, Cfg.HandZ)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.RackXAttr, Cfg.RackX)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.RackYAttr, Cfg.RackY)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.RackZAttr, Cfg.RackZ)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.RackScaleAttr, Cfg.RackScale)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.GroundXAttr, Cfg.GroundX)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.GroundYAttr, Cfg.GroundY)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.GroundZAttr, Cfg.GroundZ)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.GroundOriginAttr, Cfg.GroundOriginX)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.GroundRotXAttr, Cfg.GroundRotX)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.GroundRotYAttr, Cfg.GroundRotY)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.GroundRotZAttr, Cfg.GroundRotZ)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.ShelfXAttr, Cfg.ShelfX)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.ShelfYAttr, Cfg.ShelfY)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.ShelfZAttr, Cfg.ShelfZ)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.PivotXAttr, 0f)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.PivotYAttr, 0f)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.PivotZAttr, 0f)));
+            }
+            else
+            {
+                capi.Logger.Notification("[freeforge] 姿态这把：准星没对着武器，手上也没有");
             }
         }
 
@@ -307,7 +408,8 @@ namespace Freeforge
             }
             else if (be is Vintagestory.GameContent.BlockEntityToolrack)
             {
-                var inv = be.GetType().GetField("inventory", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(be) as IInventory;
+                // 工具架的背包是 public 字段，反射查找要同时带上 Public 与 NonPublic
+                var inv = be.GetType().GetField("inventory", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)?.GetValue(be) as IInventory;
                 if (inv != null)
                 {
                     foreach (ItemSlot slot in inv)
@@ -331,7 +433,7 @@ namespace Freeforge
             }
             else if (be is Vintagestory.GameContent.BlockEntityToolrack)
             {
-                var field = be.GetType().GetField("meshesDirty", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                var field = be.GetType().GetField("meshesDirty", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
                 field?.SetValue(be, true);
                 capi.World.BlockAccessor.MarkBlockDirty(pos);
             }

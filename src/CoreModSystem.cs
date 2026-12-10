@@ -7,8 +7,8 @@ using Vintagestory.API.Server;
 namespace Freeforge
 {
     /// <summary>
-    /// 核心系统：只负责注册自检命令，用来确认 mod 被正常加载。
-    /// 每个功能各自一个文件/ModSystem，不写在这里。
+    /// 核心系统：负责物品类注册、把各功能的初始化挂上去，以及 freeforge 命令表。
+    /// 每个功能的实现各自一个文件，不写在这里。
     /// </summary>
     public class CoreModSystem : ModSystem
     {
@@ -18,10 +18,22 @@ namespace Freeforge
         {
             // 成品武器有自己的物品类：体素外观 + 原版剑的坐标约定
             api.RegisterItemClass("ItemForgedWeapon", typeof(ItemForgedWeapon));
+
+            // 数值表不在这里读：Start() 阶段不允许碰 assets（会报 "must not get assets before AssetsLoaded stage"），
+            // 改由下面的 AssetsLoaded() 处理。
+
             LocalizeModInfo(api);
 
             // 客户端补拾取需要 api 句柄，这里就先拿好（StartClientSide 不一定先于补丁触发）
             if (api is ICoreClientAPI capi) AnvilFarPick.Api = capi;
+        }
+
+        /// <summary>
+        /// 数值表在这里读：assets 到这一阶段才可用，双端都会调，保证两端算出同一份范围/伤害/攻速。
+        /// </summary>
+        public override void AssetsLoaded(ICoreAPI api)
+        {
+            WeaponBalance.Load(api);
         }
 
         /// <summary>
@@ -63,14 +75,6 @@ namespace Freeforge
 
             ForgeDemo.InitServer(api);
             LoadedFeatures.Add("feature-demo");
-
-            // 自检：确认胚料物品真的注册上了
-            foreach (string metal in new[] { "copper", "tinbronze", "iron", "steel" })
-            {
-                Item item = api.World.GetItem(new AssetLocation("freeforge:" + AnvilFreeforge.BilletPrefix + metal));
-                api.Logger.Notification("[freeforge] {0}{1} => {2}",
-                    AnvilFreeforge.BilletPrefix, metal, item == null ? "缺失" : item.GetType().Name);
-            }
 
             api.ChatCommands.Create("freeforge")
                 .WithDescription(Loc.L("cmd-desc"))
@@ -143,6 +147,45 @@ namespace Freeforge
                     .RequiresPlayer()
                     .HandleWith(OnReset)
                 .EndSubCommand()
+                .BeginSubCommand("stats")
+                    .WithDescription(Loc.L("cmd-stats-desc"))
+                    .WithAdditionalInformation(Loc.L("cmd-stats-info"))
+                    .RequiresPlayer()
+                    .HandleWith(OnStats)
+                .EndSubCommand()
+                .BeginSubCommand("recalc")
+                    .WithDescription(Loc.L("cmd-recalc-desc"))
+                    .WithAdditionalInformation(Loc.L("cmd-recalc-info"))
+                    .RequiresPlayer()
+                    .HandleWith(OnRecalc)
+                .EndSubCommand()
+                .BeginSubCommand("geom")
+                    .WithDescription(Loc.L("cmd-geom-desc"))
+                    .WithAdditionalInformation(Loc.L("cmd-geom-info"))
+                    .RequiresPlayer()
+                    .WithArgs(api.ChatCommands.Parsers.OptionalWord("mode"))
+                    .HandleWith(OnGeom)
+                .EndSubCommand()
+                .BeginSubCommand("pose")
+                    .WithDescription(Loc.L("cmd-pose-desc"))
+                    .WithAdditionalInformation(Loc.L("cmd-pose-info"))
+                    .RequiresPlayer()
+                    .HandleWith(OnPose)
+                .EndSubCommand()
+                .BeginSubCommand("refine")
+                    .WithDescription(Loc.L("cmd-refine-desc"))
+                    .WithAdditionalInformation(Loc.L("cmd-refine-info"))
+                    .RequiresPlayer()
+                    .WithArgs(api.ChatCommands.Parsers.OptionalWord("points"))
+                    .HandleWith(OnRefine)
+                .EndSubCommand()
+                .BeginSubCommand("anim")
+                    .WithDescription(Loc.L("cmd-anim-desc"))
+                    .WithAdditionalInformation(Loc.L("cmd-anim-info"))
+                    .RequiresPlayer()
+                    .WithArgs(api.ChatCommands.Parsers.OptionalWord(Loc.L("arg-animset")))
+                    .HandleWith(OnAnim)
+                .EndSubCommand()
                 .HandleWith(OnStatus);
         }
 
@@ -154,6 +197,20 @@ namespace Freeforge
             if (slot?.Itemstack?.Collectible == null || !(slot.Itemstack.Collectible is ItemForgedWeapon))
             {
                 error = TextCommandResult.Error(Loc.L("err-hold-weapon"));
+                return null;
+            }
+            return slot;
+        }
+
+        /// <summary>几何相关的命令要用这个：成品武器和胚料都吃同一套网格链。</summary>
+        private static ItemSlot HeldForgeItem(TextCommandCallingArgs args, out TextCommandResult error)
+        {
+            error = null;
+            IServerPlayer player = args.Caller.Player as IServerPlayer;
+            ItemSlot slot = player?.InventoryManager?.ActiveHotbarSlot;
+            if (slot?.Itemstack?.Collectible == null || !WeaponMeshBuilder.IsForgeItem(slot.Itemstack))
+            {
+                error = TextCommandResult.Error(Loc.L("err-hold-geom"));
                 return null;
             }
             return slot;
@@ -176,6 +233,21 @@ namespace Freeforge
         private TextCommandResult OnHand(TextCommandCallingArgs args) => SetHeldPose(args, WeaponPoseKind.Hand);
 
         private TextCommandResult OnShelf(TextCommandCallingArgs args) => SetHeldPose(args, WeaponPoseKind.Shelf);
+
+        /// <summary>
+        /// 打印姿态数值：准星对着架子/地面上的武器执行，会同时打印"全局默认"和"这一把的属性值"，
+        /// 客户端聊天栏和 client-main.log 各一份（日志那份方便直接抄进默认配置）。
+        /// </summary>
+        private TextCommandResult OnPose(TextCommandCallingArgs args)
+        {
+            IServerPlayer player = args.Caller.Player as IServerPlayer;
+            if (player == null) return TextCommandResult.Error(Loc.L("err-ingame-only"));
+
+            ForgeDemo.ServerApi.Network.GetChannel(ForgeDemo.ChannelName).SendPacket(
+                new WeaponPoseMessage { Target = 3 },
+                player);
+            return TextCommandResult.Success();
+        }
 
         private TextCommandResult OnUi(TextCommandCallingArgs args)
         {
@@ -235,8 +307,7 @@ namespace Freeforge
             return TextCommandResult.Success(Loc.L("msg-reset"));
         }
 
-        private TextCommandResult OnDebug(TextCommandCallingArgs args)
-        {
+        private TextCommandResult OnDebug(TextCommandCallingArgs args)        {
             IServerPlayer player = args.Caller.Player as IServerPlayer;
             if (player == null) return TextCommandResult.Error(Loc.L("err-ingame-only"));
 
@@ -312,6 +383,177 @@ namespace Freeforge
             return TextCommandResult.Success(Loc.L("msg-flip"));
         }
 
+        /// <summary>按当前数值表把手上这把的三个数值重算一遍，覆盖掉旧的快照。</summary>
+        private TextCommandResult OnRecalc(TextCommandCallingArgs args)
+        {
+            ItemSlot slot = HeldWeapon(args, out TextCommandResult err);
+            if (err != null) return err;
+
+            ItemForgedWeapon.RecomputeStats(slot.Itemstack);
+            slot.MarkDirty();
+
+            return TextCommandResult.Success(ItemForgedWeapon.Describe(slot.Itemstack));
+        }
+
+        /// <summary>打印手上这把武器的三个数值，用来核对数值表跑通没有。</summary>
+        private TextCommandResult OnStats(TextCommandCallingArgs args)
+        {
+            ItemSlot slot = HeldWeapon(args, out TextCommandResult err);
+            if (err != null) return err;
+
+            return TextCommandResult.Success(ItemForgedWeapon.Describe(slot.Itemstack));
+        }
+
+        /// <summary>
+        /// 几何层查看 / 切换：
+        ///   /freeforge geom            打印这一把的尺寸、体素数、1/64 掩码覆盖率、哈希与当前模式
+        ///   /freeforge geom smooth     这一把改用平滑网格
+        ///   /freeforge geom voxel      这一把退回方块网格
+        /// 只写这一把的属性，不动全局配置。
+        /// </summary>
+        private TextCommandResult OnGeom(TextCommandCallingArgs args)
+        {
+            ItemSlot slot = HeldForgeItem(args, out TextCommandResult err);
+            if (err != null) return err;
+
+            string mode = args[0] as string;
+            if (!string.IsNullOrEmpty(mode))
+            {
+                mode = mode.ToLowerInvariant();
+                if (mode != WeaponGeometry.ModeVoxel && mode != WeaponGeometry.ModeSmooth)
+                {
+                    return TextCommandResult.Error(Loc.L("err-geom-mode"));
+                }
+                slot.Itemstack.Attributes.SetString(WeaponGeometry.RenderModeAttr, mode);
+                slot.MarkDirty();
+                return TextCommandResult.Success(Loc.L("msg-geom-mode", mode));
+            }
+
+            byte[,,] voxels = WeaponMeshBuilder.VoxelsOf(slot.Itemstack);
+            if (voxels == null) return TextCommandResult.Error(Loc.L("err-hold-geom"));
+
+            WeaponGeometry.Packed p = WeaponGeometry.Pack(voxels,
+                slot.Itemstack.Attributes.GetInt(ItemForgedWeapon.FlipAttr, 0),
+                WeaponMeshBuilder.SizeFor(slot.Itemstack));
+            if (!p.Valid) return TextCommandResult.Error(Loc.L("err-hold-geom"));
+
+            WeaponGeometry.Mask2D mask = WeaponGeometry.Mask2D.FromPacked(p);
+            string cur = slot.Itemstack.Attributes.GetString(WeaponGeometry.RenderModeAttr, null)
+                ?? WeaponBalance.Cfg?.geometry?.renderMode
+                ?? WeaponGeometry.ModeVoxel;
+
+            return TextCommandResult.Success(Loc.L("msg-geom",
+                p.Len, p.Wid, p.Thk, p.VoxelCount, mask.Count,
+                p.Len * WeaponGeometry.SubDiv, p.Wid * WeaponGeometry.SubDiv,
+                WeaponGeometry.Hash(p, cur), cur, WeaponMeshBuilder.RevOf(slot.Itemstack)));
+        }
+
+        /// <summary>
+        /// 挥砍动作组：不带参数弹选择框；带 id 直接写（sword/axe/club/knife/spear/falx/default）。
+        /// </summary>
+        private TextCommandResult OnAnim(TextCommandCallingArgs args)
+        {
+            IServerPlayer player = args.Caller.Player as IServerPlayer;
+            if (player == null) return TextCommandResult.Error(Loc.L("err-ingame-only"));
+
+            ItemSlot slot = HeldWeapon(args, out TextCommandResult err);
+            if (err != null) return err;
+
+            string id = args[0] is string s ? s.Trim() : null;
+            if (string.IsNullOrEmpty(id))
+            {
+                ForgeDemo.ServerApi.Network.GetChannel(ForgeDemo.ChannelName).SendPacket(
+                    new OpenSwingPickerMessage(), player);
+                return TextCommandResult.Success();
+            }
+
+            string displayName;
+            if (!SwingAnimationSets.Apply(slot, id, out displayName))
+            {
+                return TextCommandResult.Error(Loc.L("err-anim-set"));
+            }
+            return TextCommandResult.Success(Loc.L("msg-anim-set", displayName));
+        }
+
+        /// <summary>
+        /// 精修（第一期只有命令入口，面板在 0.7.0）：
+        ///   /freeforge refine                     打印这套料的网格尺寸、体积与剩余可磨量
+        ///   /freeforge refine keep;点;点;点...     提交一条折线，1/64 网格坐标，"x,z" 一对
+        /// 第一段是保留侧（光标所在的格子），后面是折线顶点（至少三个），首尾自动闭合。
+        /// </summary>
+        private TextCommandResult OnRefine(TextCommandCallingArgs args)
+        {
+            ItemSlot slot = HeldForgeItem(args, out TextCommandResult err);
+            if (err != null) return err;
+            ItemStack stack = slot.Itemstack;
+
+            string spec = args[0] as string;
+            if (string.IsNullOrEmpty(spec))
+            {
+                WeaponRefine.Outcome m = WeaponRefine.Measure(stack);
+                if (!m.Ok) return TextCommandResult.Error(Loc.L(m.ErrorKey));
+
+                byte[,,] voxels = WeaponMeshBuilder.VoxelsOf(stack);
+                WeaponGeometry.Packed p = WeaponGeometry.Pack(voxels,
+                    stack.Attributes.GetInt(ItemForgedWeapon.FlipAttr, 0),
+                    WeaponMeshBuilder.SizeFor(stack));
+
+                int baseline = stack.Attributes.GetInt(WeaponRefine.BaseSubAttr, 0);
+                if (baseline <= 0) baseline = m.BeforeSub;
+
+                return TextCommandResult.Success(Loc.L("msg-refine-info",
+                    p.Len, p.Wid, m.GridW, m.GridH,
+                    m.BeforeVoxels, m.BeforeSub, baseline, m.AllowanceSub));
+            }
+
+            string[] parts = spec.Split(';');
+            if (parts.Length < 4) return TextCommandResult.Error(Loc.L("err-refine-points"));
+
+            int keepX, keepZ;
+            if (!TryPoint(parts[0], out keepX, out keepZ)) return TextCommandResult.Error(Loc.L("err-refine-points"));
+
+            int n = parts.Length - 1;
+            int[] xs = new int[n], zs = new int[n];
+            for (int i = 0; i < n; i++)
+            {
+                if (!TryPoint(parts[i + 1], out xs[i], out zs[i])) return TextCommandResult.Error(Loc.L("err-refine-points"));
+            }
+
+            WeaponRefine.Outcome o = WeaponRefine.Apply(stack, xs, zs, keepX, keepZ);
+            if (!o.Ok)
+            {
+                if (o.ErrorKey == "err-refine-limit")
+                {
+                    slot.MarkDirty();
+                    return TextCommandResult.Error(Loc.L("err-refine-limit", o.AllowanceSub));
+                }
+                return TextCommandResult.Error(Loc.L(o.ErrorKey, o.GridW, o.GridH));
+            }
+
+            slot.MarkDirty();
+            ForgeDemo.ServerApi?.Logger?.Notification("[freeforge] 精修写完：磨掉 {0} 子格，掩码已写入物品属性（网格 {1}×{2}）",
+                o.RemovedSub, o.GridW, o.GridH);
+
+            // 槽位标脏在本项目里没能让客户端手上那一份跟着变，
+            // 所以再把整棵属性直接推过去一份，客户端拿到就替换并重建网格。
+            if (args.Caller.Player is IServerPlayer sp && ForgeDemo.ServerApi != null)
+            {
+                byte[] data = ((Vintagestory.API.Datastructures.TreeAttribute)stack.Attributes).ToBytes();
+                ForgeDemo.ServerApi.Network.GetChannel(ForgeDemo.ChannelName)
+                    .SendPacket(new RefineSyncMessage { Data = data }, sp);
+            }
+            return TextCommandResult.Success(Loc.L("msg-refine",
+                o.RemovedSub, ((float)o.RemovedSub / WeaponGeometry.SubDiv).ToString("0.##"),
+                o.BeforeSub, o.AfterSub, o.AllowanceSub));
+        }
+
+        private static bool TryPoint(string text, out int x, out int z)
+        {
+            x = z = 0;
+            string[] pair = text.Trim().Split(',');
+            return pair.Length == 2 && int.TryParse(pair[0], out x) && int.TryParse(pair[1], out z);
+        }
+
         private TextCommandResult OnStatus(TextCommandCallingArgs args)
         {
             string features;
@@ -332,3 +574,5 @@ namespace Freeforge
         }
     }
 }
+
+

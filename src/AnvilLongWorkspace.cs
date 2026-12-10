@@ -12,7 +12,7 @@ namespace Freeforge
     /// <summary>
     /// 武器砧的加长工作台。
     /// 原版 BlockEntityAnvil 的 Voxels 是写死的 16×6×16（长度轴 16 体素 = 1 格），
-    /// 所有锤击/延展/序列化/网格都按这个尺寸来，所以一块锰再怎么打也只有一格长。
+    /// 所有锤击/延展/序列化/网格都按这个尺寸来，所以一块锭再怎么打也只有一格长。
     /// 这里只对武器砧（anvil-beakhorn-*）把长度轴扩到 32 体素（2 格）：
     ///   - 工件仍然落在铁砧正上方（下标 0..15 一格），空的 16..31 是往 +x 长的空间；
     ///   - 锤击 / 切断 / 延展 / 旋转 / 体素序列化 / 网格全部改成按实际尺寸走；
@@ -484,6 +484,16 @@ namespace Freeforge
 
         static bool Prefix(AnvilWorkItemRenderer __instance, bool[,,] recipeToOutlineVoxels, byte[,,] voxels)
         {
+            // 自由锻造配方不约束形状：整块不画，省得一片红/绿误导
+            if (AnvilFreeforge.SuppressOutline)
+            {
+                if (OutlineField == null) return true;
+                MeshRef none = OutlineField.GetValue(__instance) as MeshRef;
+                none?.Dispose();
+                OutlineField.SetValue(__instance, null);
+                return false;
+            }
+
             if (!AnvilLong.IsLong(voxels)) return true;
             if (ApiField == null || OutlineField == null) return true;
 

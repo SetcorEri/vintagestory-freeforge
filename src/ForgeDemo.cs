@@ -2,6 +2,7 @@ using System;
 using HarmonyLib;
 using Vintagestory.API.Common;
 using Vintagestory.API.Common.Entities;
+using Vintagestory.API.Config;
 using Vintagestory.API.Datastructures;
 using Vintagestory.API.MathTools;
 using Vintagestory.API.Server;
@@ -37,12 +38,13 @@ namespace Freeforge
         /// <summary>这次淬火是否在有效温度区间内开始的，冷却到水温才换武器。</summary>
         public const string KQuenchArm = "forgeQuenchArmed";
 
-        // 阶段
-        public const int StageRaw = 0;      // 未开刃
-        public const int StageSharp = 1;    // 已开刃，缺手柄
-        public const int StageHandled = 2;  // 已装柄，缺名字
-        public const int StageNamed = 3;    // 已命名，缺淬火
-        public const int StageDone = 4;     // 已是武器（不会再出现在胚料上）
+        // 阶段：打造 → 取下冷却 → 精修外形 → 开刃打磨 → 淬火 → 装柄 → 取名成型
+        public const int StageRaw = 0;       // 刚打造出来，还没修型
+        public const int StageShaped = 1;    // 已修型（至少修过一刀）
+        public const int StageSharp = 2;     // 已开刃
+        public const int StageQuenched = 3;  // 已淬火，缺手柄
+        public const int StageHandled = 4;   // 已装柄，缺名字
+        public const int StageDone = 5;      // 已是武器（不会再出现在胚料上）
 
         internal static ICoreServerAPI ServerApi;
         /// <summary>当前这一侧的 API，冷却介质要拿它取 World。</summary>
@@ -203,6 +205,11 @@ namespace Freeforge
             }
 
             int stage = GetStage(stack);
+            if (stage < StageShaped)
+            {
+                if (api.Side == EnumAppSide.Server) Tell(player, Loc.L("demo-need-first", Loc.L("demo-step-shape")));
+                return true;
+            }
             if (stage >= StageSharp)
             {
                 if (api.Side == EnumAppSide.Server) Tell(player, Loc.L("demo-already-sharp"));
@@ -243,7 +250,7 @@ namespace Freeforge
         {
             int stage = GetStage(stack);
 
-            if (stage == StageSharp)
+            if (stage == StageQuenched)
             {
                 ItemSlot off = player.InventoryManager?.OffhandHotbarSlot;
                 ItemStack offStack = off?.Itemstack;
@@ -279,21 +286,12 @@ namespace Freeforge
                 return true;
             }
 
-            if (stage == StageNamed)
-            {
-                if (api.Side == EnumAppSide.Server)
-                {
-                    string metal = AnvilFreeforge.GetMetal(stack);
-                    float min, max;
-                    MetalQuenchTable.Get(api, metal, out min, out max);
-                    Tell(player, Loc.L("demo-named-next", min, max, Loc.Metal(metal)));
-                }
-                return true;
-            }
-
             if (api.Side == EnumAppSide.Server)
             {
-                Tell(player, Loc.L("demo-not-sharp"));
+                string need = stage < StageShaped ? Loc.L("demo-step-shape")
+                    : stage == StageShaped ? Loc.L("demo-step-grind")
+                    : Loc.L("demo-step-quench");
+                Tell(player, Loc.L("demo-need-first", need));
             }
             return true;
         }
@@ -307,13 +305,20 @@ namespace Freeforge
         {
             int stage = GetStage(stack);
 
-            if (stage < StageNamed)
+            if (stage >= StageQuenched)
             {
                 if (api.Side == EnumAppSide.Server)
                 {
-                    string need = stage == StageRaw ? Loc.L("demo-step-sharp")
-                        : stage == StageSharp ? Loc.L("demo-step-handle")
-                        : Loc.L("demo-step-name");
+                    Tell(player, Loc.L("demo-already-quenched"));
+                }
+                return true;
+            }
+
+            if (stage < StageSharp)
+            {
+                if (api.Side == EnumAppSide.Server)
+                {
+                    string need = stage < StageShaped ? Loc.L("demo-step-shape") : Loc.L("demo-step-grind");
                     Tell(player, Loc.L("demo-need-first", need));
                 }
                 return true;
@@ -412,6 +417,14 @@ namespace Freeforge
             byte[] voxels = billet.Attributes.GetBytes("voxels", null);
             if (voxels != null && voxels.Length > 0) weapon.Attributes.SetBytes("voxels", voxels);
 
+            // 外形是靠矢量刀口剪出来的，这些必须跟着走到武器上，否则成型的刃口会退回方块
+            foreach (string key in new[] { WeaponRefine.CutHistAttr, WeaponRefine.CutPtsAttr,
+                                           WeaponRefine.MaskAttr, WeaponRefine.BaseSubAttr })
+            {
+                IAttribute attr = billet.Attributes[key];
+                if (attr != null) weapon.Attributes[key] = attr.Clone();
+            }
+
             string name = billet.Attributes.GetString(KName, null);
             if (!string.IsNullOrEmpty(name)) weapon.Attributes.SetString("customName", name);
 
@@ -419,7 +432,93 @@ namespace Freeforge
             weapon.Attributes.SetInt("quenched", 1);
 
             item.SetTemperature(world, weapon, 20f, true);
+
+            // 淬火成型这一刻把数值算好写进这一把自己：伤害 / 范围 / 攻速倍率
+            ItemForgedWeapon.RecomputeStats(weapon);
+
             return weapon;
+        }
+
+        /// <summary>把服务端这一份物品属性打包推给客户端（精修后客户端那份不会自己跟着变）。</summary>
+        public static void SendRefineSync(IServerPlayer player, ItemStack stack)
+        {
+            if (player == null || stack?.Attributes == null || ServerApi == null) return;
+            byte[] data = ((TreeAttribute)stack.Attributes).ToBytes();
+            ServerApi.Network.GetChannel(ChannelName).SendPacket(new RefineSyncMessage { Data = data }, player);
+        }
+
+        /// <summary>
+        /// 面板提交的一刀：先核对面板看到的体素哈希，再走与命令完全相同的 Apply。
+        /// </summary>
+        private static void OnRefineStrokeMessage(IServerPlayer player, RefineStrokeMessage msg)
+        {
+            if (player == null || msg?.Xs == null || msg.Zs == null) return;
+
+            ItemSlot slot = player.InventoryManager?.ActiveHotbarSlot;
+            ItemStack stack = slot?.Itemstack;
+            if (stack == null || !WeaponMeshBuilder.IsBillet(stack))
+            {
+                Reply(player, Loc.L("err-refine-billet"));
+                return;
+            }
+
+            byte[,,] voxels = WeaponMeshBuilder.VoxelsOf(stack);
+            if (voxels == null)
+            {
+                Reply(player, Loc.L("err-refine-novoxels"));
+                return;
+            }
+
+            if (WeaponMeshBuilder.Hash(voxels) != msg.ExpectHash)
+            {
+                // 面板画的时候和服务端现在的状态不一致：拒收，并把最新的推回去让面板重开
+                Reply(player, Loc.L("err-refine-stale"));
+                SendRefineSync(player, stack);
+                return;
+            }
+
+            WeaponRefine.Outcome o;
+            if (msg.Line)
+            {
+                if (msg.Xs.Length < 2 || msg.Zs.Length < 2)
+                {
+                    Reply(player, Loc.L("err-refine-line"));
+                    return;
+                }
+                o = WeaponRefine.ApplyCut(stack, msg.Xs, msg.Zs, msg.Side, msg.Extend);
+            }
+            else if (msg.Brush)
+            {
+                o = WeaponRefine.ApplyBrush(stack, msg.Xs, msg.Zs);
+            }
+            else
+            {
+                o = WeaponRefine.Apply(stack, msg.Xs, msg.Zs, msg.KeepX, msg.KeepZ, msg.Closed);
+            }
+            if (!o.Ok)
+            {
+                string err = o.ErrorKey == "err-refine-limit"
+                    ? Loc.L("err-refine-limit", o.PercentRemain)
+                    : (o.ErrorKey == "err-refine-empty-paint" || o.ErrorKey == "err-refine-line"
+                        ? Loc.L(o.ErrorKey)
+                        : Loc.L(o.ErrorKey, o.GridW, o.GridH));
+
+                // 屏幕正中弹红字，别再往聊天栏刷
+                ServerApi?.SendIngameError(player, o.ErrorKey, err);
+                SendRefineSync(player, stack);
+                return;
+            }
+
+            slot.MarkDirty();
+            SendRefineSync(player, stack);
+            Reply(player, Loc.L("msg-refine", o.RemovedSub,
+                ((float)o.RemovedSub / WeaponGeometry.SubDiv).ToString("0.##"),
+                o.BeforeSub, o.AfterSub, o.AllowanceSub));
+        }
+
+        private static void Reply(IServerPlayer player, string text)
+        {
+            ServerApi?.SendMessage(player, GlobalConstants.GeneralChatGroup, text, EnumChatType.Notification);
         }
 
         public static void InitServer(ICoreServerAPI api)
@@ -430,7 +529,13 @@ namespace Freeforge
                 .RegisterMessageType(typeof(WeaponNameMessage))
                 .RegisterMessageType(typeof(WeaponPoseMessage))
                 .RegisterMessageType(typeof(WeaponPoseAdjustMessage))
+                .RegisterMessageType(typeof(RefineSyncMessage))
+                .RegisterMessageType(typeof(RefineStrokeMessage))
+                .RegisterMessageType(typeof(WeaponSwingMessage))
+                .RegisterMessageType(typeof(OpenSwingPickerMessage))
                 .SetMessageHandler<WeaponNameMessage>(OnNameMessage)
+                .SetMessageHandler<RefineStrokeMessage>(OnRefineStrokeMessage)
+                .SetMessageHandler<WeaponSwingMessage>(OnSwingMessage)
                 .SetMessageHandler<WeaponPoseAdjustMessage>(OnPoseAdjustMessage);
 
             // 不管用的是水方块、水桶还是水缸，只要凉到 20 度就把胚料换成武器
@@ -474,7 +579,8 @@ namespace Freeforge
             else
             {
                 // 工具架的背包是私有的，反射拿一下
-                inv = be.GetType().GetField("inventory", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(be) as IInventory;
+                // 工具架的背包是 public 字段，反射查找要同时带上 Public 与 NonPublic
+                inv = be.GetType().GetField("inventory", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)?.GetValue(be) as IInventory;
             }
             if (inv == null) return null;
 
@@ -497,30 +603,27 @@ namespace Freeforge
             foreach (IPlayer player in ServerApi.World.AllOnlinePlayers)
             {
                 if (player?.InventoryManager == null) continue;
-                TryFinishQuench(player.InventoryManager.ActiveHotbarSlot);
-                TryFinishQuench(player.InventoryManager.OffhandHotbarSlot);
+                TryFinishQuench(player, player.InventoryManager.ActiveHotbarSlot);
+                TryFinishQuench(player, player.InventoryManager.OffhandHotbarSlot);
             }
         }
 
-        private static void TryFinishQuench(ItemSlot slot)
+        private static void TryFinishQuench(IPlayer player, ItemSlot slot)
         {
             ItemStack stack = slot?.Itemstack;
             if (!IsBillet(stack)) return;
             if (stack.Attributes.GetInt(KQuenchArm, 0) <= 0) return;
-            if (GetStage(stack) < StageNamed) return;
+            if (GetStage(stack) != StageSharp) return;
             if (stack.Collectible.GetTemperature(ServerApi.World, stack) > 21f) return;
 
-            ItemStack weapon = CreateWeapon(ServerApi.World, stack);
-            if (weapon == null)
-            {
-                ServerApi.Logger.Warning("[freeforge] 淬火完成但换武器失败：金属={0} 阶段={1}",
-                    AnvilFreeforge.GetMetal(stack), GetStage(stack));
-                return;
-            }
-
-            slot.Itemstack = weapon;
+            stack.Attributes.SetInt(KQuenchArm, 0);
+            SetStage(stack, StageQuenched);
             slot.MarkDirty();
-            ServerApi.Logger.Notification("[freeforge] 淬火成型：{0}", weapon.Collectible.Code);
+            ServerApi.Logger.Notification("[freeforge] 淬火完成：{0} 金属={1}",
+                stack.Collectible.Code, AnvilFreeforge.GetMetal(stack));
+
+            if (player is IServerPlayer sp)
+                ServerApi.SendIngameError(sp, "freeforge-forge", Loc.L("demo-quench-done"));
         }
 
         private static void OnNameMessage(IServerPlayer player, WeaponNameMessage msg)
@@ -536,10 +639,37 @@ namespace Freeforge
             if (name.Length > 24) name = name.Substring(0, 24);
 
             stack.Attributes.SetString(KName, name);
-            SetStage(stack, StageNamed);
+
+            ItemStack weapon = CreateWeapon(ServerApi.World, stack);
+            if (weapon == null)
+            {
+                ServerApi.Logger.Warning("[freeforge] 取名后换武器失败：金属={0}", AnvilFreeforge.GetMetal(stack));
+                slot.MarkDirty();
+                return;
+            }
+
+            weapon.Attributes.SetString(KName, name);
+            slot.Itemstack = weapon;
             slot.MarkDirty();
 
-            Tell(player, Loc.L("demo-named", name));
+            Tell(player, Loc.L("demo-named-done", name));
+
+            // 刚生成成品就弹一次挥砍动作选择；玩家不选就保持武器自带动作
+            ServerApi.Network.GetChannel(ChannelName).SendPacket(new OpenSwingPickerMessage(), player);
+        }
+
+        /// <summary>客户端选完动作组：只写手上这一把的属性。</summary>
+        private static void OnSwingMessage(IServerPlayer player, WeaponSwingMessage msg)
+        {
+            if (player?.InventoryManager == null) return;
+
+            string displayName;
+            if (!SwingAnimationSets.Apply(player.InventoryManager.ActiveHotbarSlot, msg?.Set, out displayName))
+            {
+                Reply(player, Loc.L("err-anim-set"));
+                return;
+            }
+            Reply(player, Loc.L("msg-anim-set", displayName));
         }
     }
 
@@ -557,9 +687,6 @@ namespace Freeforge
 
             ICoreAPI api = byEntity.World?.Api;
             if (api == null) return true;
-
-            api.Logger.Debug("[freeforge] 手持胚料右键：方块={0} 侧={1}",
-                blockSel?.Block?.Code?.Path ?? "(无)", api.Side);
 
             if (ForgeDemo.OnInteractStart(api, slot, byEntity, blockSel))
             {
@@ -623,8 +750,6 @@ namespace Freeforge
 
             result = ForgeDemo.OnInteractStart(api, byPlayer.InventoryManager.ActiveHotbarSlot, agent, sel);
 
-            api.Logger.Debug("[freeforge] 胚料右键：方块={0} 侧={1} 接管={2} 阶段={3}",
-                block.Code?.Path, api.Side, result, ForgeDemo.GetStage(held));
             // 没接管就把这次右键还给原版
             return !result;
         }

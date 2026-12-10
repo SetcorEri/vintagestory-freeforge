@@ -144,7 +144,7 @@ namespace Freeforge
 
         /// <summary>摆放缓存键：同键的刀姿态可能不同，必须再带上姿态数值。</summary>
         public static string ContainedKey(ItemStack stack, byte[,,] voxels)
-            => Key(stack, voxels, SizeFor(stack)) is string k ? k + "-" + PoseKey(stack) : null;
+            => Key(stack, voxels) is string k ? k + "-" + PoseKey(stack) : null;
 
         public static long Hash(byte[,,] voxels)
         {

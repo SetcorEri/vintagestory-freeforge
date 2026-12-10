@@ -140,7 +140,7 @@ namespace Freeforge
         }
     }
 
-    // ---- 记录“这块工件被锤过”，避免把刚放上去的整块锰直接当武器拿走 ----
+    // ---- 记录“这块工件被锤过”，避免把刚放上去的整块锭直接当武器拿走 ----
 
     [HarmonyPatch(typeof(BlockEntityAnvil), "OnHit")]
     public class PatchAnvilOnHit

@@ -55,6 +55,12 @@ namespace Freeforge
             EntityPlayer ent = plr?.Entity;
             if (ent == null) return;
 
+            // 1.23 的砧座/砧面要用锤子敲着组装：ItemHammer.strikeAnvil 直接读
+            // player.CurrentBlockSelection，目标是 BlockEntityAnvilPart。这时候不能把选中
+            // 抢到旁边的武器砧上，否则部件合不上。用方块路径判断，避免硬引用类型。
+            BlockSelection cur = ent.BlockSelection;
+            if (cur?.Block?.Code?.Path?.StartsWith("anvilpart", StringComparison.Ordinal) == true) return;
+
             // 只在锻造时接管：手里是锤子才补拾取，避免影响建造、放置、右键交互
             ItemStack held = plr.InventoryManager?.ActiveHotbarSlot?.Itemstack;
             if (held?.Collectible == null) return;
@@ -373,6 +379,8 @@ namespace Freeforge
                 if (capi == null || ent == null) return;
 
                 BlockSelection cur = ent.BlockSelection;
+                // 砧部件（砧座/砧面）靠锤子敲着组装，落锤瞬间也不能被抢到武器砧上
+                if (cur?.Block?.Code?.Path?.StartsWith("anvilpart", StringComparison.Ordinal) == true) return;
                 if (cur?.Block is BlockAnvil && cur.SelectionBoxIndex > 0)
                 {
                     // 游戏自己已经选中了体素，交给原版
