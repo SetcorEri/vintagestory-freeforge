@@ -3,7 +3,7 @@
 #        pwsh -File build.ps1 -Install   （打包并复制到存档数据目录的 Mods）
 
 param(
-    [string]$GameDir = "E:\复古物语\1.23.bata",
+    [string]$GameDir = "E:\复古物语\1.23.bata-pre.3",
     [string]$DataDir = "E:\复古物语\1.23",
     [switch]$Install
 )

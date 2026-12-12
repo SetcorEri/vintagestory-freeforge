@@ -65,11 +65,20 @@
 		"_note": "maxRemovedFraction = 一张胚料最多磨掉自身体积的比例（按第一次精修时的体积为基线），默认 0.30：磨太多就变成铁块磨成刀了。minStrokeMs = 一笔最少按住多少毫秒才算数，服务端校验。edgeBevelSub = 刃口圆弧的宽度（1/64 格），0 关掉；edgeMinHalfSub = 收薄下限半厚（1/64 格），1 = 刃口总厚 0.5 体素。这两个只影响带精修掩码的外观。",
 		"maxRemovedFraction": 0.30,
 		"minStrokeMs": 300,
-		"edgeBevelSub": 14.0,
+		"edgeBevelSub": 6.0,
 		"edgeMinHalfSub": 0.5,
 		"smoothBandSub": 16.0,
 		"_smoothNote": "smoothBandSub = 局部平滑带宽度（1/64 格），只有离磨掉区域这么近的地方才磨成曲面，更远的方块棱角保持原样；sharpCapSub = 切口两端保留尖锐的半径（1/64 格）；sharpFadeSub = 从尖角过渡到平滑的宽度（1/64 格）。",
 		"sharpCapSub": 3.0,
-		"sharpFadeSub": 8.0
+		"sharpFadeSub": 8.0,
+		"_edgeNote": "刃口段：edgeFeatherSub = 刃线影响宽度（1/64 格），离刃线超过这个距离就算没开刃；edgeBluntTaper = 没开刃部位保留的收薄比例，1 = 整圈都收成刃（旧行为），0.22 = 只留一点倒角当厚背；edgeWedgeSub = 开刃段的斜面宽度，越大刃面越长越平越像真刃，越小越窄越陡（看着厚）；edgeApexSub = 刃尖半厚，0.5 = 1 子格厚（再薄会掉到采样精度以下）。edgeFeatherSub 必须比 edgeWedgeSub 大，否则斜面没走完就被衰减回去了。",
+		"edgeFeatherSub": 8.0,
+		"edgeBluntTaper": 0.35,
+		"edgeWedgeSub": 7.0,
+		"edgeApexSub": 0.25,
+		"edgeWedgePow": 2.0
 	}
 }
+
+
+
