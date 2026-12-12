@@ -1,79 +1,90 @@
 using System;
 using System.Collections.Generic;
+using Newtonsoft.Json;
 using Vintagestory.API.Common;
 using Vintagestory.API.Datastructures;
 
-namespace Freeforge
+namespace Freeforge;
+
+public static class MetalQuenchTable
 {
-    /// <summary>
-    /// 原版淬火温度表：assets/survival/worldproperties/block/metal.json。
-    /// 里面只有 iron / meteoriciron / steel / stainlesssteel 定义了
-    /// quenchMinTemp = 815、quenchMaxTemp = 1050（temperMinTemp = 550、temperMaxTemp = 700）。
-    /// 其它金属原版没给淬火区间，demo 用兜底值，并在日志里标明。
-    /// </summary>
-    public static class MetalQuenchTable
-    {
-        /// <summary>原版没定义淬火区间的金属用的兜底下限。</summary>
-        public const float FallbackMin = 500f;
-        /// <summary>原版没定义淬火区间的金属用的兜底上限。</summary>
-        public const float FallbackMax = 1050f;
+	/// <summary>原版没定义淬火区间的金属用的兜底下限。</summary>
+	public const float FallbackMin = 500f;
 
-        private static readonly Dictionary<string, float[]> Temps = new Dictionary<string, float[]>(StringComparer.OrdinalIgnoreCase);
-        private static bool loaded;
+	/// <summary>原版没定义淬火区间的金属用的兜底上限。</summary>
+	public const float FallbackMax = 1050f;
 
-        public static void Load(ICoreAPI api)
-        {
-            if (loaded || api?.Assets == null) return;
-            loaded = true;
+	private static readonly Dictionary<string, float[]> Temps = new Dictionary<string, float[]>(StringComparer.OrdinalIgnoreCase);
 
-            try
-            {
-                IAsset asset = api.Assets.TryGet(new AssetLocation("game:worldproperties/block/metal.json"), true)
-                               ?? api.Assets.TryGet(new AssetLocation("survival:worldproperties/block/metal.json"), true);
-                if (asset == null)
-                {
-                    api.Logger.Warning("[freeforge] 找不到 metal.json，淬火温度全部用兜底值");
-                    return;
-                }
+	private static bool loaded;
 
-                JsonObject root = asset.ToObject<JsonObject>();
-                JsonObject[] variants = root?["variants"]?.AsArray();
-                if (variants == null)
-                {
-                    api.Logger.Warning("[freeforge] metal.json 里没有 variants");
-                    return;
-                }
+	public static void Load(ICoreAPI api)
+	{
+		//IL_0027: Unknown result type (might be due to invalid IL or missing references)
+		//IL_0032: Expected Obj, but got Unknown
+		//IL_0041: Unknown result type (might be due to invalid IL or missing references)
+		//IL_004c: Expected Obj, but got Unknown
+		if (loaded || ((api != null) ? api.Assets : null) == null)
+		{
+			return;
+		}
+		loaded = true;
+		try
+		{
+			IAsset val = api.Assets.TryGet(new AssetLocation("game:worldproperties/block/metal.json"), true) ?? api.Assets.TryGet(new AssetLocation("survival:worldproperties/block/metal.json"), true);
+			if (val == null)
+			{
+				api.Logger.Warning("[freeforge] 找不到 metal.json，淬火温度全部用兜底值");
+				return;
+			}
+			JsonObject val2 = val.ToObject<JsonObject>((JsonSerializerSettings)null);
+			object obj;
+			if (val2 == null)
+			{
+				obj = null;
+			}
+			else
+			{
+				JsonObject val3 = val2["variants"];
+				obj = ((val3 != null) ? val3.AsArray() : null);
+			}
+			JsonObject[] array = (JsonObject[])obj;
+			if (array == null)
+			{
+				api.Logger.Warning("[freeforge] metal.json 里没有 variants");
+				return;
+			}
+			JsonObject[] array2 = array;
+			foreach (JsonObject obj2 in array2)
+			{
+				string text = obj2["code"].AsString((string)null);
+				int num = obj2["quenchMinTemp"].AsInt(0);
+				int num2 = obj2["quenchMaxTemp"].AsInt(0);
+				if (!string.IsNullOrEmpty(text) && num > 0 && num2 > 0)
+				{
+					Temps[text] = new float[2] { num, num2 };
+				}
+			}
+			api.Logger.Notification("[freeforge] 读到原版淬火温度：{0} 种金属（没读到的走兜底 {1}~{2} 度）", new object[3] { Temps.Count, 500f, 1050f });
+		}
+		catch (Exception ex)
+		{
+			api.Logger.Warning("[freeforge] 读 metal.json 失败：{0}", new object[1] { ex.Message });
+		}
+	}
 
-                foreach (JsonObject variant in variants)
-                {
-                    string code = variant["code"].AsString();
-                    int min = variant["quenchMinTemp"].AsInt(0);
-                    int max = variant["quenchMaxTemp"].AsInt(0);
-                    if (string.IsNullOrEmpty(code) || min <= 0 || max <= 0) continue;
-                    Temps[code] = new[] { (float)min, (float)max };
-                }
-
-                api.Logger.Notification("[freeforge] 读到原版淬火温度：{0} 种金属（没读到的走兜底 {1}~{2} 度）",
-                    Temps.Count, FallbackMin, FallbackMax);
-            }
-            catch (Exception e)
-            {
-                api.Logger.Warning("[freeforge] 读 metal.json 失败：{0}", e.Message);
-            }
-        }
-
-        public static void Get(ICoreAPI api, string metal, out float min, out float max)
-        {
-            Load(api);
-            float[] range;
-            if (!string.IsNullOrEmpty(metal) && Temps.TryGetValue(metal, out range))
-            {
-                min = range[0];
-                max = range[1];
-                return;
-            }
-            min = FallbackMin;
-            max = FallbackMax;
-        }
-    }
+	public static void Get(ICoreAPI api, string metal, out float min, out float max)
+	{
+		Load(api);
+		if (!string.IsNullOrEmpty(metal) && Temps.TryGetValue(metal, out var value))
+		{
+			min = value[0];
+			max = value[1];
+		}
+		else
+		{
+			min = 500f;
+			max = 1050f;
+		}
+	}
 }
