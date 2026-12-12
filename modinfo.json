@@ -1,13 +1,13 @@
 {
-  "type": "code",
-  "modid": "freeforge",
-  "name": "自由锻造",
-  "description": "在武器砧上自由锻打，胚料形状就是你敲出来的形状；打磨开刃、组装手柄、命名、淬火成刀。成品保留体素外形，可挂工具架、摆地面、上书架。",
-  "authors": [
-    "KitamuraEri"
-  ],
-  "version": "0.6.47",
-  "side": "Universal",
-  "requiredOnClient": true,
-  "requiredOnServer": true
+	"type": "code",
+	"modid": "freeforge",
+	"name": "自由锻造",
+	"description": "在武器砧上自由锻打，胚料形状就是你敲出来的形状；打磨开刃、组装手柄、命名、淬火成刀。成品保留体素外形，可挂工具架、摆地面、上书架。",
+	"authors": [
+		"KitamuraEri"
+	],
+	"version": "0.7.15",
+	"side": "Universal",
+	"requiredOnClient": true,
+	"requiredOnServer": true
 }
