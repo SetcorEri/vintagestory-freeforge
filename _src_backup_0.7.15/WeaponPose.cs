@@ -1,0 +1,594 @@
+using System.Globalization;
+using System.Collections.Generic;
+using Newtonsoft.Json.Linq;
+using ProtoBuf;
+using Vintagestory.API.Client;
+using Vintagestory.API.Common;
+using Vintagestory.API.MathTools;
+using Vintagestory.API.Server;
+
+namespace Freeforge
+{
+    /// <summary>服务端 → 客户端的姿态数值 / 刷新指令。Target：0 工具架，1 地面，2 手持，3 打印数值，4 书架，5 开 UI，6 刷新某个方块。</summary>
+    [ProtoContract]
+    public class WeaponPoseMessage : INetworkMessage
+    {
+        [ProtoMember(1)]
+        public int Target { get; set; }
+
+        [ProtoMember(2)]
+        public float X { get; set; }
+
+        [ProtoMember(3)]
+        public float Y { get; set; }
+
+        [ProtoMember(4)]
+        public float Z { get; set; }
+
+        [ProtoMember(5)]
+        public float A { get; set; }
+    }
+
+    /// <summary>UI 的一次按键：调哪套、哪个轴、目标绝对值，以及对着哪个方块的哪个格子。</summary>
+    [ProtoContract]
+    public class WeaponPoseAdjustMessage : INetworkMessage
+    {
+        [ProtoMember(1)]
+        public int Kind { get; set; }
+
+        [ProtoMember(2)]
+        public int Axis { get; set; }
+
+        [ProtoMember(3)]
+        public float Value { get; set; }
+
+        [ProtoMember(4)]
+        public int Bx { get; set; }
+
+        [ProtoMember(5)]
+        public int By { get; set; }
+
+        [ProtoMember(6)]
+        public int Bz { get; set; }
+
+        [ProtoMember(7)]
+        public int SelIndex { get; set; }
+    }
+
+    public enum WeaponPoseKind
+    {
+        Rack = 0,
+        Ground = 1,
+        Shelf = 4,
+        Hand = 2,
+        /// <summary>钳子夹持：副手持钳子 + 手上工件烧红时，原版渲染器用物品属性 onTongTransform 摆位置。</summary>
+        Tong = 3
+    }
+
+    /// <summary>全局默认值，存在 ModConfig 目录。单把武器的微调不写这里，只写那把武器自己的属性。</summary>
+    public class WeaponPoseConfig
+    {
+        public float HandX { get; set; } = WeaponPose.HandXDefault;
+        public float HandY { get; set; } = WeaponPose.HandYDefault;
+        public float HandZ { get; set; } = WeaponPose.HandZDefault;
+        /// <summary>手持的额外旋转（度），0 就是原来那个 90° 躺平姿态。</summary>
+        public float HandRotX { get; set; } = WeaponPose.HandRotXDefault;
+        public float HandRotY { get; set; } = WeaponPose.HandRotYDefault;
+        public float HandRotZ { get; set; } = WeaponPose.HandRotZDefault;
+
+        // 钳子夹持姿态：原版渲染器读物品属性 onTongTransform，所以这套是全局的，不分哪一把
+        public float TongX { get; set; } = WeaponPose.TongXDefault;
+        public float TongY { get; set; } = WeaponPose.TongYDefault;
+        public float TongZ { get; set; } = WeaponPose.TongZDefault;
+        public float TongRotX { get; set; } = WeaponPose.TongRotXDefault;
+        public float TongRotY { get; set; } = WeaponPose.TongRotYDefault;
+        public float TongRotZ { get; set; } = WeaponPose.TongRotZDefault;
+        /// <summary>调过钳子姿态才写进物品模板，没调过就保持模板 JSON 里的原值。</summary>
+        public bool TongCustom { get; set; } = false;
+        /// <summary>
+        /// 钳子夹持接管开关。关掉就完全退回 0.6.54 的渲染路径（工件照样飘，但绝不会崩），
+        /// 用来在出问题时一眼排除钳口分支。
+        /// </summary>
+        public bool TongPose { get; set; } = true;
+
+        public float RackX { get; set; } = WeaponPose.RackXDefault;
+        public float RackY { get; set; } = WeaponPose.RackYDefault;
+        public float RackZ { get; set; } = WeaponPose.RackZDefault;
+        public float RackScale { get; set; } = WeaponPose.RackScaleDefault;
+
+        public float GroundX { get; set; } = WeaponPose.GroundXDefault;
+        public float GroundY { get; set; } = WeaponPose.GroundYDefault;
+        public float GroundZ { get; set; } = WeaponPose.GroundZDefault;
+        public float GroundOriginX { get; set; } = WeaponPose.GroundOriginXDefault;
+        /// <summary>地面摆放的倾斜角（度），默认就是实测调好的 41 / 90 / -87。</summary>
+        public float GroundRotX { get; set; } = WeaponPose.GroundRotXDefault;
+        public float GroundRotY { get; set; } = WeaponPose.GroundRotYDefault;
+        public float GroundRotZ { get; set; } = WeaponPose.GroundRotZDefault;
+
+        public float ShelfX { get; set; } = WeaponPose.ShelfXDefault;
+        public float ShelfY { get; set; } = WeaponPose.ShelfYDefault;
+        public float ShelfZ { get; set; } = WeaponPose.ShelfZDefault;
+
+        // ---- 长武器分段：长度超过 LongLengthThreshold 的武器另用一套摆放 ----------
+        // 长武器在架子和地上都要靠倾斜躲开穿模，短刀用同一套会斜得不自然。
+
+        /// <summary>长度分界（体素）：超过它就算长武器。</summary>
+        public int LongLengthThreshold { get; set; } = WeaponPose.LongLengthThresholdDefault;
+
+        public float RackLongX { get; set; } = WeaponPose.RackLongXDefault;
+        public float RackLongY { get; set; } = WeaponPose.RackLongYDefault;
+        public float RackLongZ { get; set; } = WeaponPose.RackLongZDefault;
+        public float RackLongScale { get; set; } = WeaponPose.RackLongScaleDefault;
+
+        public float GroundLongX { get; set; } = WeaponPose.GroundLongXDefault;
+        public float GroundLongY { get; set; } = WeaponPose.GroundLongYDefault;
+        public float GroundLongZ { get; set; } = WeaponPose.GroundLongZDefault;
+        public float GroundLongOriginX { get; set; } = WeaponPose.GroundLongOriginXDefault;
+        public float GroundLongRotX { get; set; } = WeaponPose.GroundLongRotXDefault;
+        public float GroundLongRotY { get; set; } = WeaponPose.GroundLongRotYDefault;
+        public float GroundLongRotZ { get; set; } = WeaponPose.GroundLongRotZDefault;
+
+        /// <summary>物品栏图标（GUI）的额外位移与缩放，让整把武器在格子里居中。</summary>
+        public float GuiX { get; set; } = WeaponPose.GuiXDefault;
+        public float GuiY { get; set; } = WeaponPose.GuiYDefault;
+        public float GuiZ { get; set; } = WeaponPose.GuiZDefault;
+        public float GuiScale { get; set; } = WeaponPose.GuiScaleDefault;
+
+        /// <summary>调试模式：开着的时候每次按 UI 都会把数值打到聊天栏。</summary>
+        public bool Debug { get; set; } = false;
+    }
+
+    public static class WeaponPose
+    {
+        // 手持：实测调出来的值，也是新武器的默认值
+        public const float HandXDefault = -0.5f;
+        public const float HandYDefault = 0.3f;
+        public const float HandZDefault = -0.04f;
+
+        // 手持的额外旋转（度）：0 = 原来的 90° 躺平姿态
+        public const float HandRotXDefault = 0f;
+        public const float HandRotYDefault = 0f;
+        public const float HandRotZDefault = 0f;
+
+        // 钳子夹持：先用原版工件模板里那套数值（钳口位置就是照它做的）
+        public const float TongXDefault = -0.9f;
+        public const float TongYDefault = -0.74f;
+        public const float TongZDefault = -0.39f;
+        public const float TongRotXDefault = -102f;
+        public const float TongRotYDefault = -109f;
+        public const float TongRotZDefault = 16f;
+
+        // 工具架：实测调好的值
+        public const float RackXDefault = -1.5f;
+        public const float RackYDefault = 0.8f;
+        public const float RackZDefault = -0.65f;
+        public const float RackScaleDefault = 1.66f;
+
+        // 地面：按实测调好的数值
+        public const float GroundXDefault = -0.8f;
+        public const float GroundYDefault = 0.2f;
+        public const float GroundZDefault = -0.6f;
+        public const float GroundOriginXDefault = 1.25f;
+
+        // 地面摆放的倾斜角（度）
+        public const float GroundRotXDefault = 41f;
+        public const float GroundRotYDefault = 90f;
+        public const float GroundRotZDefault = -87f;
+
+        // 物品栏图标：实测调好的位移与缩放（让整把武器在格子里居中）
+        public const float GuiXDefault = -5f;
+        public const float GuiYDefault = -33f;
+        public const float GuiZDefault = 0f;
+        public const float GuiScaleDefault = 1.5f;
+
+        // 书架：先跟工具架一致
+        public const float ShelfXDefault = RackXDefault;
+        public const float ShelfYDefault = RackYDefault;
+        public const float ShelfZDefault = RackZDefault;
+
+        // ---- 长武器分段默认值（长度 > 16 体素）----
+        public const int LongLengthThresholdDefault = 16;
+        // 工具架：暂时沿用短武器那套，等实测数值确定后再覆盖
+        public const float RackLongXDefault = RackXDefault;
+        public const float RackLongYDefault = RackYDefault;
+        public const float RackLongZDefault = RackZDefault;
+        public const float RackLongScaleDefault = RackScaleDefault;
+        // 地面：2026-12-08 实测（长刀倾斜到 16/150/-77 才不穿模）
+        public const float GroundLongXDefault = -0.5f;
+        public const float GroundLongYDefault = 0.65f;
+        public const float GroundLongZDefault = -0.5f;
+        public const float GroundLongOriginXDefault = 1.25f;
+        public const float GroundLongRotXDefault = 16f;
+        public const float GroundLongRotYDefault = 150f;
+        public const float GroundLongRotZDefault = -77f;
+
+        public const float Step = 0.05f;
+
+        /// <summary>角度调整的步长（度）。</summary>
+        public const float RotStep = 5f;
+
+        private const string ConfigFile = "freeforge-weaponpose.json";
+
+        public static WeaponPoseConfig Cfg = new WeaponPoseConfig();
+
+        private static bool defaultsWritten = false;
+
+        public static void Load(ICoreClientAPI capi)
+        {
+            WeaponPoseConfig loaded = capi.LoadModConfig<WeaponPoseConfig>(ConfigFile);
+            if (loaded != null) Cfg = loaded;
+            defaultsWritten = false;
+        }
+
+        public static void Save(ICoreClientAPI capi)
+        {
+            capi.StoreModConfig(Cfg, ConfigFile);
+        }
+
+        /// <summary>这一把武器在某一套姿态里，某个轴当前实际用的是多少（没有自己的值就取默认）。</summary>
+        public static float CurrentValue(ItemStack stack, WeaponPoseKind kind, int axis)
+        {
+            // 钳子姿态是全局的（写在物品模板上），不分哪一把
+            if (kind == WeaponPoseKind.Tong)
+            {
+                return axis switch
+                {
+                    0 => Cfg.TongX,
+                    1 => Cfg.TongY,
+                    2 => Cfg.TongZ,
+                    3 => Cfg.TongRotX,
+                    4 => Cfg.TongRotY,
+                    _ => Cfg.TongRotZ
+                };
+            }
+
+            // 3/4/5 = 旋转角（度）：手持调的是手持旋转，地面调的是地面倾斜角，
+            // 各自只写在这一把武器自己的属性里
+            if (axis >= 3)
+            {
+                if (kind == WeaponPoseKind.Hand)
+                {
+                    return axis == 3 ? A(stack, ItemForgedWeapon.HandRotXAttr, Cfg.HandRotX)
+                         : axis == 4 ? A(stack, ItemForgedWeapon.HandRotYAttr, Cfg.HandRotY)
+                         : A(stack, ItemForgedWeapon.HandRotZAttr, Cfg.HandRotZ);
+                }
+                return axis == 3 ? A(stack, ItemForgedWeapon.GroundRotXAttr, Cfg.GroundRotX)
+                     : axis == 4 ? A(stack, ItemForgedWeapon.GroundRotYAttr, Cfg.GroundRotY)
+                     : A(stack, ItemForgedWeapon.GroundRotZAttr, Cfg.GroundRotZ);
+            }
+
+            switch (kind)
+            {
+                case WeaponPoseKind.Hand:
+                    return axis == 0 ? A(stack, ItemForgedWeapon.HandXAttr, Cfg.HandX)
+                         : axis == 1 ? A(stack, ItemForgedWeapon.HandYAttr, Cfg.HandY)
+                         : A(stack, ItemForgedWeapon.HandZAttr, Cfg.HandZ);
+                case WeaponPoseKind.Rack:
+                    return axis == 0 ? A(stack, ItemForgedWeapon.RackXAttr, Cfg.RackX)
+                         : axis == 1 ? A(stack, ItemForgedWeapon.RackYAttr, Cfg.RackY)
+                         : A(stack, ItemForgedWeapon.RackZAttr, Cfg.RackZ);
+                case WeaponPoseKind.Shelf:
+                    return axis == 0 ? A(stack, ItemForgedWeapon.ShelfXAttr, Cfg.ShelfX)
+                         : axis == 1 ? A(stack, ItemForgedWeapon.ShelfYAttr, Cfg.ShelfY)
+                         : A(stack, ItemForgedWeapon.ShelfZAttr, Cfg.ShelfZ);
+                default:
+                    return axis == 0 ? A(stack, ItemForgedWeapon.GroundXAttr, Cfg.GroundX)
+                         : axis == 1 ? A(stack, ItemForgedWeapon.GroundYAttr, Cfg.GroundY)
+                         : A(stack, ItemForgedWeapon.GroundZAttr, Cfg.GroundZ);
+            }
+        }
+
+        /// <summary>把某个轴的数值写进这一把武器自己的属性里（只影响这一个物品堆叠）。</summary>
+        public static void SetValue(ItemStack stack, WeaponPoseKind kind, int axis, float value)
+        {
+            if (kind == WeaponPoseKind.Tong)
+            {
+                // 钳子姿态没有"哪一把"，只改全局配置，随后由 ApplyTongToAll 写回物品模板
+                switch (axis)
+                {
+                    case 0: Cfg.TongX = value; break;
+                    case 1: Cfg.TongY = value; break;
+                    case 2: Cfg.TongZ = value; break;
+                    case 3: Cfg.TongRotX = value; break;
+                    case 4: Cfg.TongRotY = value; break;
+                    default: Cfg.TongRotZ = value; break;
+                }
+                Cfg.TongCustom = true;
+                return;
+            }
+
+            if (stack?.Attributes == null) return;
+
+            if (axis >= 3)
+            {
+                if (kind == WeaponPoseKind.Hand)
+                {
+                    stack.Attributes.SetFloat(axis == 3 ? ItemForgedWeapon.HandRotXAttr
+                        : axis == 4 ? ItemForgedWeapon.HandRotYAttr
+                        : ItemForgedWeapon.HandRotZAttr, value);
+                    return;
+                }
+                stack.Attributes.SetFloat(axis == 3 ? ItemForgedWeapon.GroundRotXAttr
+                    : axis == 4 ? ItemForgedWeapon.GroundRotYAttr
+                    : ItemForgedWeapon.GroundRotZAttr, value);
+                return;
+            }
+
+            switch (kind)
+            {
+                case WeaponPoseKind.Hand:
+                    stack.Attributes.SetFloat(axis == 0 ? ItemForgedWeapon.HandXAttr : axis == 1 ? ItemForgedWeapon.HandYAttr : ItemForgedWeapon.HandZAttr, value);
+                    break;
+                case WeaponPoseKind.Rack:
+                    stack.Attributes.SetFloat(axis == 0 ? ItemForgedWeapon.RackXAttr : axis == 1 ? ItemForgedWeapon.RackYAttr : ItemForgedWeapon.RackZAttr, value);
+                    break;
+                case WeaponPoseKind.Shelf:
+                    stack.Attributes.SetFloat(axis == 0 ? ItemForgedWeapon.ShelfXAttr : axis == 1 ? ItemForgedWeapon.ShelfYAttr : ItemForgedWeapon.ShelfZAttr, value);
+                    break;
+                default:
+                    stack.Attributes.SetFloat(axis == 0 ? ItemForgedWeapon.GroundXAttr : axis == 1 ? ItemForgedWeapon.GroundYAttr : ItemForgedWeapon.GroundZAttr, value);
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// 钳子夹持的变换：原版渲染器在渲染被钳子夹着的东西时，会直接用
+        /// 物品模板属性里的 onTongTransform 覆盖 renderinfo.Transform（我们改 renderinfo 没用），
+        /// 所以只能把调好的数值写回模板属性。
+        /// </summary>
+        public static void EnsureTongTransform(ItemStack stack)
+        {
+            if (!Cfg.TongCustom) return;
+            CollectibleObject c = stack?.Collectible;
+            string code = c?.Code?.ToString();
+            if (code == null) return;
+            if (!tongApplied.Add(code)) return;
+            ApplyTongTo(c);
+        }
+
+        /// <summary>调过钳子姿态后，把所有锻造物品模板都刷一遍（清掉"已写"标记）。</summary>
+        public static void ApplyTongToAll(ICoreClientAPI capi)
+        {
+            tongApplied.Clear();
+            if (capi?.World?.Items == null) return;
+            foreach (CollectibleObject obj in capi.World.Items)
+            {
+                string path = obj?.Code?.Path;
+                if (path == null || obj.Code.Domain != "freeforge") continue;
+                if (!(obj is ItemForgedWeapon) && !path.StartsWith("rawweapon") && !path.StartsWith("workitem-billet")) continue;
+                ApplyTongTo(obj);
+                tongApplied.Add(obj.Code.ToString());
+            }
+        }
+
+        private static void ApplyTongTo(CollectibleObject obj)
+        {
+            if (!(obj?.Attributes?.Token is JObject a)) return;
+            // origin / scale 跟模板里的默认值保持一致（模板没写 origin 就是 0.5,0.5,0.5、scale 1），
+            // 否则第一次调数值时工件会先跳一下，玩家会以为是调错了
+            string json = "{"
+                + "\"translation\":{\"x\":" + F(Cfg.TongX) + ",\"y\":" + F(Cfg.TongY) + ",\"z\":" + F(Cfg.TongZ) + "},"
+                + "\"rotation\":{\"x\":" + F(Cfg.TongRotX) + ",\"y\":" + F(Cfg.TongRotY) + ",\"z\":" + F(Cfg.TongRotZ) + "},"
+                + "\"origin\":{\"x\":0.5,\"y\":0.5,\"z\":0.5},"
+                + "\"scale\":1}";
+            JToken t = JToken.Parse(json);
+            a["onTongTransform"] = t;
+            // 金属钳子在原版里读的是 onMetalTongTransform（钳子自己的 transformCode），
+            // 一份数值两把钳子都覆盖，免得换把钳子姿态就变回原版
+            a["onMetalTongTransform"] = t.DeepClone();
+        }
+
+        private static readonly HashSet<string> tongApplied = new HashSet<string>();
+
+        private static float A(ItemStack stack, string key, float fallback)
+        {
+            return stack?.Attributes == null ? fallback : stack.Attributes.GetFloat(key, fallback);
+        }
+
+        /// <summary>
+        /// 物品模板上的四个摆放变换键全部改写成单位变换：具体姿态改成在网格里烘进去，
+        /// 这样每把武器各管各的，模板层面不再有任何共享数值，原版物品更不会被牵动。
+        /// </summary>
+        public static void Apply(ICoreClientAPI capi)
+        {
+            if (defaultsWritten) return;
+            defaultsWritten = true;
+
+            string identity = "{"
+                + "\"translation\":{\"x\":0,\"y\":0,\"z\":0},"
+                + "\"rotation\":{\"x\":0,\"y\":0,\"z\":0},"
+                + "\"origin\":{\"x\":0.5,\"y\":0.5,\"z\":0.5},"
+                + "\"scaleXYZ\":{\"x\":1,\"y\":1,\"z\":1}}";
+
+            int count = 0;
+            foreach (CollectibleObject obj in capi.World.Items)
+            {
+                if (obj?.Code == null || !(obj is ItemForgedWeapon)) continue;
+                if (!(obj.Attributes?.Token is JObject attributes)) continue;
+
+                attributes["toolrackTransform"] = JToken.Parse(identity);
+                attributes["onshelfTransform"] = JToken.Parse(identity);
+                attributes["groundStorageTransform"] = JToken.Parse(identity);
+                attributes["onDisplayTransform"] = JToken.Parse(identity);
+                count++;
+            }
+
+            if (count > 0) capi.Logger.Notification("[freeforge] 摆放变换已改为单位变换，姿态由每把武器自身决定（{0} 个物品）", count);
+            else capi.Logger.Warning("[freeforge] 没找到成品武器物品");
+            capi.Logger.Notification("[freeforge] 诊断·apply：姿态默认值已应用完毕");
+        }
+
+        public static void OnMessage(ICoreClientAPI capi, WeaponPoseMessage msg)
+        {
+            switch (msg.Target)
+            {
+                case 3:
+                    PrintValues(capi);
+                    break;
+                case 5:
+                    WeaponPoseClient.OpenForLooking(capi);
+                    break;
+                case 6:
+                    RefreshAt(capi, new BlockPos((int)msg.X, (int)msg.Y, (int)msg.Z));
+                    break;
+                case 7:
+                    // 0 = 切换，1 = 开，2 = 关
+                    if (msg.X == 1f) Cfg.Debug = true;
+                    else if (msg.X == 2f) Cfg.Debug = false;
+                    else Cfg.Debug = !Cfg.Debug;
+                    Save(capi);
+                    capi.ShowChatMessage("[freeforge] " + Loc.L("dbg-debug", Loc.L(Cfg.Debug ? "state-on" : "state-off")));
+                    if (Cfg.Debug) PrintValues(capi);
+                    break;
+                case 8:
+                    Cfg.GuiX = msg.X;
+                    Cfg.GuiY = msg.Y;
+                    Cfg.GuiZ = msg.Z;
+                    Cfg.GuiScale = msg.A;
+                    Save(capi);
+                    capi.ShowChatMessage("[freeforge] " + Loc.L("msg-icon-values", F(Cfg.GuiX), F(Cfg.GuiY), F(Cfg.GuiZ), F(Cfg.GuiScale)));
+                    break;
+                case 9:
+                    capi.ShowChatMessage("[freeforge] " + Loc.L("msg-icon-values", F(Cfg.GuiX), F(Cfg.GuiY), F(Cfg.GuiZ), F(Cfg.GuiScale)));
+                    break;
+                case 10:
+                    // 把手上这一件（武器或胚料）当前的手持数值存成新物品的默认值
+                    ItemStack held = capi.World.Player?.InventoryManager?.ActiveHotbarSlot?.Itemstack;
+                    if (held == null || !WeaponMeshBuilder.IsForgeItem(held))
+                    {
+                        capi.ShowChatMessage("[freeforge] " + Loc.L("err-hold-geom"));
+                        break;
+                    }
+                    Cfg.HandX = held.Attributes.GetFloat(ItemForgedWeapon.HandXAttr, Cfg.HandX);
+                    Cfg.HandY = held.Attributes.GetFloat(ItemForgedWeapon.HandYAttr, Cfg.HandY);
+                    Cfg.HandZ = held.Attributes.GetFloat(ItemForgedWeapon.HandZAttr, Cfg.HandZ);
+                    Cfg.HandRotX = held.Attributes.GetFloat(ItemForgedWeapon.HandRotXAttr, Cfg.HandRotX);
+                    Cfg.HandRotY = held.Attributes.GetFloat(ItemForgedWeapon.HandRotYAttr, Cfg.HandRotY);
+                    Cfg.HandRotZ = held.Attributes.GetFloat(ItemForgedWeapon.HandRotZAttr, Cfg.HandRotZ);
+                    Save(capi);
+                    capi.ShowChatMessage("[freeforge] " + Loc.L("msg-posedef",
+                        F(Cfg.HandX), F(Cfg.HandY), F(Cfg.HandZ), F(Cfg.HandRotX), F(Cfg.HandRotY), F(Cfg.HandRotZ)));
+                    break;
+            }
+        }
+
+        /// <summary>把这一套姿态的当前数值打印出来（优先看正对着的那把，其次手上那把）。</summary>
+        public static void PrintValues(ICoreClientAPI capi)
+        {
+            string defLine = Loc.L("dbg-default",
+                F(Cfg.HandX), F(Cfg.HandY), F(Cfg.HandZ),
+                F(Cfg.RackX), F(Cfg.RackY), F(Cfg.RackZ), F(Cfg.RackScale),
+                F(Cfg.GroundX), F(Cfg.GroundY), F(Cfg.GroundZ), F(Cfg.GroundOriginX),
+                F(Cfg.ShelfX), F(Cfg.ShelfY), F(Cfg.ShelfZ));
+            capi.ShowChatMessage("[freeforge] " + defLine);
+            capi.Logger.Notification("[freeforge] 姿态默认 hand={0},{1},{2} rack={3},{4},{5},{6} ground={7},{8},{9},{10} shelf={11},{12},{13}",
+                F(Cfg.HandX), F(Cfg.HandY), F(Cfg.HandZ),
+                F(Cfg.RackX), F(Cfg.RackY), F(Cfg.RackZ), F(Cfg.RackScale),
+                F(Cfg.GroundX), F(Cfg.GroundY), F(Cfg.GroundZ), F(Cfg.GroundOriginX),
+                F(Cfg.ShelfX), F(Cfg.ShelfY), F(Cfg.ShelfZ));
+            capi.Logger.Notification("[freeforge] 长武器默认(>{0}) rack={1},{2},{3},{4} ground={5},{6},{7},{8} rot={9},{10},{11}",
+                Cfg.LongLengthThreshold,
+                F(Cfg.RackLongX), F(Cfg.RackLongY), F(Cfg.RackLongZ), F(Cfg.RackLongScale),
+                F(Cfg.GroundLongX), F(Cfg.GroundLongY), F(Cfg.GroundLongZ), F(Cfg.GroundLongOriginX),
+                F(Cfg.GroundLongRotX), F(Cfg.GroundLongRotY), F(Cfg.GroundLongRotZ));
+
+            ItemStack stack = LookedAtWeapon(capi) ?? capi.World.Player?.InventoryManager?.ActiveHotbarSlot?.Itemstack;
+            if (stack != null && WeaponMeshBuilder.IsForgeItem(stack))
+            {
+                string thisLine = Loc.L("dbg-this",
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.HandXAttr, Cfg.HandX)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.HandYAttr, Cfg.HandY)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.HandZAttr, Cfg.HandZ)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.RackXAttr, Cfg.RackX)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.RackYAttr, Cfg.RackY)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.RackZAttr, Cfg.RackZ)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.RackScaleAttr, Cfg.RackScale)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.GroundXAttr, Cfg.GroundX)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.GroundYAttr, Cfg.GroundY)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.GroundZAttr, Cfg.GroundZ)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.GroundOriginAttr, Cfg.GroundOriginX)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.ShelfXAttr, Cfg.ShelfX)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.ShelfYAttr, Cfg.ShelfY)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.ShelfZAttr, Cfg.ShelfZ)));
+                capi.ShowChatMessage("[freeforge] " + thisLine);
+
+                capi.Logger.Notification("[freeforge] 姿态这把 hand={0},{1},{2} rack={3},{4},{5},{6} ground={7},{8},{9},{10} rot={11},{12},{13} shelf={14},{15},{16} pivot={17},{18},{19}",
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.HandXAttr, Cfg.HandX)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.HandYAttr, Cfg.HandY)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.HandZAttr, Cfg.HandZ)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.RackXAttr, Cfg.RackX)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.RackYAttr, Cfg.RackY)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.RackZAttr, Cfg.RackZ)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.RackScaleAttr, Cfg.RackScale)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.GroundXAttr, Cfg.GroundX)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.GroundYAttr, Cfg.GroundY)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.GroundZAttr, Cfg.GroundZ)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.GroundOriginAttr, Cfg.GroundOriginX)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.GroundRotXAttr, Cfg.GroundRotX)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.GroundRotYAttr, Cfg.GroundRotY)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.GroundRotZAttr, Cfg.GroundRotZ)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.ShelfXAttr, Cfg.ShelfX)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.ShelfYAttr, Cfg.ShelfY)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.ShelfZAttr, Cfg.ShelfZ)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.PivotXAttr, 0f)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.PivotYAttr, 0f)),
+                    F(stack.Attributes.GetFloat(ItemForgedWeapon.PivotZAttr, 0f)));
+            }
+            else
+            {
+                capi.Logger.Notification("[freeforge] 姿态这把：准星没对着武器，手上也没有");
+            }
+        }
+
+        public static ItemStack LookedAtWeapon(ICoreClientAPI capi)
+        {
+            BlockSelection sel = capi.World.Player?.CurrentBlockSelection;
+            if (sel == null) return null;
+
+            BlockEntity be = capi.World.BlockAccessor.GetBlockEntity(sel.Position);
+            if (be is Vintagestory.GameContent.BlockEntityDisplay display)
+            {
+                foreach (ItemSlot slot in display.Inventory)
+                {
+                    if (slot?.Itemstack?.Collectible is ItemForgedWeapon) return slot.Itemstack;
+                }
+            }
+            else if (be is Vintagestory.GameContent.BlockEntityToolrack)
+            {
+                // 工具架的背包是 public 字段，反射查找要同时带上 Public 与 NonPublic
+                var inv = be.GetType().GetField("inventory", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)?.GetValue(be) as IInventory;
+                if (inv != null)
+                {
+                    foreach (ItemSlot slot in inv)
+                    {
+                        if (slot?.Itemstack?.Collectible is ItemForgedWeapon) return slot.Itemstack;
+                    }
+                }
+            }
+            return null;
+        }
+
+        /// <summary>调完立刻让眼前这个方块重新生成网格，不然看到的是缓存的老姿态。</summary>
+        public static void RefreshAt(ICoreClientAPI capi, BlockPos pos)
+        {
+            if (pos == null) return;
+
+            BlockEntity be = capi.World.BlockAccessor.GetBlockEntity(pos);
+            if (be is Vintagestory.GameContent.BlockEntityDisplay display)
+            {
+                display.MarkMeshesDirty();
+            }
+            else if (be is Vintagestory.GameContent.BlockEntityToolrack)
+            {
+                var field = be.GetType().GetField("meshesDirty", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+                field?.SetValue(be, true);
+                capi.World.BlockAccessor.MarkBlockDirty(pos);
+            }
+        }
+
+        private static string F(float v)
+        {
+            return v.ToString("0.###", CultureInfo.InvariantCulture);
+        }
+    }
+}
