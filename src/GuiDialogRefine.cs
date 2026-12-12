@@ -1,695 +1,776 @@
+/// <summary>精修面板的外壳：标签页、按钮、状态行，把画布/预览两个元素拼起来。</summary>
+
 using System;
 using System.Collections.Generic;
 using Vintagestory.API.Client;
-using Vintagestory.API.MathTools;
 using Vintagestory.API.Common;
-using Vintagestory.API.Config;
 
-namespace Freeforge
+namespace Freeforge;
+
+public class GuiDialogRefine : GuiDialog
 {
-    /// <summary>
-    /// 精修面板：俯视图放大到 1/64 子格。
-    ///   左键依次点出刃口：两点直线，三点过三点的圆弧，四点以上平滑曲线；
-    ///   面板实时把"会被磨掉"的格子刷成红色，右键提交。
-    ///
-    /// 判定规则（服务端算同一套 WeaponRefine.ComputeCut）：
-    ///   线就是最终的刃口边缘；线所在的那一侧整片磨掉（可在面板上选磨下方还是上方），
-    ///   磨除范围左右止于首末点，不会越过玩家点的端点。
-    /// </summary>
-    public class GuiDialogRefine : GuiDialog
-    {
-        public override string ToggleKeyCombinationCode => null;
-
-        private readonly ItemStack stack;
-        private readonly int gridW, gridH;
-        private readonly bool[] solid;
-        private readonly long hash;
-        private GuiElementRefineCanvas canvas;
-        private GuiComposer compo;
-        private GuiElementDynamicText statText;
-
-        public GuiDialogRefine(ICoreClientAPI capi, ItemStack stack) : base(capi)
-        {
-            this.stack = stack;
-            byte[,,] voxels = WeaponMeshBuilder.VoxelsOf(stack);
-            int flip = stack.Attributes != null ? stack.Attributes.GetInt(ItemForgedWeapon.FlipAttr, 0) : 0;
-            WeaponGeometry.Packed p = WeaponGeometry.Pack(voxels, flip, WeaponMeshBuilder.SizeFor(stack));
-
-            gridW = p.Len * WeaponGeometry.SubDiv;
-            gridH = p.Wid * WeaponGeometry.SubDiv;
-            solid = new bool[gridW * gridH];
-
-            WeaponGeometry.Mask2D mask = WeaponGeometry.Mask2D.FromPacked(p);
-            WeaponGeometry.Mask2D refined = WeaponRefine.LoadMask(stack, voxels, p);
-            if (refined != null)
-            {
-                for (int z = 0; z < gridH; z++)
-                for (int x = 0; x < gridW; x++)
-                    if (!refined.Get(x, z)) mask.Set(x, z, false);
-            }
-            for (int z = 0; z < gridH; z++)
-            for (int x = 0; x < gridW; x++)
-                solid[z * gridW + x] = mask.Get(x, z);
-
-            bool[] raw = new bool[solid.Length];
-            Array.Copy(solid, raw, solid.Length);
-
-            // 之前的每一刀都是矢量刀口（体素没被擦除），这里要按刀口削一遍，
-            // 否则再次打开面板看到的还是一整块新料。
-            System.Collections.Generic.List<WeaponRefine.CutRec> cuts = WeaponRefine.LoadCuts(stack);
-            if (cuts != null && cuts.Count > 0)
-            {
-                for (int z = 0; z < gridH; z++)
-                for (int x = 0; x < gridW; x++)
-                {
-                    int ci = z * gridW + x;
-                    if (!solid[ci]) continue;
-                    for (int k = 0; k < cuts.Count; k++)
-                    {
-                        if (WeaponRefine.CutSignedDist(cuts[k], x + 0.5f, z + 0.5f) <= 0f)
-                        {
-                            solid[ci] = false;
-                            break;
-                        }
-                    }
-                }
-            }
-
-            hash = WeaponMeshBuilder.Hash(voxels);
-
-            // 画布按料的长宽比自适应：长条胚料也能看清单格，不会被压成一条缝
-            int canvasW = Math.Min(1000, Math.Max(320, gridW * 10));
-            int canvasH = Math.Min(640, Math.Max(200, gridH * 10));
-
-            ElementBounds bg = ElementStdBounds.DialogBackground()
-                .WithFixedPadding(GuiStyle.ElementToDialogPadding, GuiStyle.ElementToDialogPadding);
-            ElementBounds drawBounds = ElementBounds.Fixed(0, 30, canvasW, canvasH);
-            CairoFont smallFont = CairoFont.WhiteSmallText();
-
-            statText = new GuiElementDynamicText(capi, " ", smallFont,
-                ElementBounds.Fixed(0, 30 + canvasH + 4, canvasW, 24));
-
-            int halfW = (canvasW - 10) / 2;
-
-            compo = capi.Gui.CreateCompo("refineui",
-                    ElementStdBounds.AutosizedMainDialog.WithAlignment(EnumDialogArea.CenterMiddle))
-                .AddShadedDialogBG(bg, true, 5, 0.75f)
-                .AddDialogTitleBar(Loc.L("ui-refine-title"), OnTitleBarClose)
-                .BeginChildElements(bg)
-                .AddInteractiveElement(canvas = new GuiElementRefineCanvas(capi, drawBounds,
-                    gridW, gridH, raw, solid, cuts), "canvas")
-                .AddStaticElement(statText)
-                .AddSmallButton(Loc.L("ui-refine-mode-erase"), OnToggleErase,
-                    ElementBounds.Fixed((canvasW - 240) / 2, 30 + canvasH + 32, 240, 26),
-                    EnumButtonStyle.Normal, "modeBtn")
-                .AddStaticText(Loc.L("ui-refine-hint"), smallFont,
-                    ElementBounds.Fixed(0, 30 + canvasH + 64, canvasW, 40))
-                .EndChildElements()
-                .Compose();
-
-            SingleComposer = compo;
-            canvas.OnSubmit = Submit;
-            canvas.OnPreviewChanged = UpdateStat;
-
-            int solidCount = 0;
-            for (int i = 0; i < solid.Length; i++) if (solid[i]) solidCount++;
-            canvas.AllowanceSub = WeaponRefine.Allowance(stack, solidCount);
-            canvas.BaselineSub = stack.Attributes.GetInt(WeaponRefine.BaseSubAttr, 0);
-            if (canvas.BaselineSub <= 0) canvas.BaselineSub = solidCount;
-        }
-
-        /// <summary>打开后再刷一次状态行：动态文本要在合成、挂到界面上之后才能安全改字。</summary>
-        public void RefreshStat()
-        {
-            try { UpdateStat(); }
-            catch (Exception e) { capi.Logger.Warning("[freeforge] 面板状态行刷新失败: " + e.Message); }
-        }
-
-        private void OnSideToggled(int index)
-        {
-            canvas.Side = index == 1 ? -1 : 1;
-            canvas.RebuildPreviewPublic();
-            UpdateStat();
-        }
-
-        private bool OnToggleErase()
-        {
-            canvas.EraseMode = !canvas.EraseMode;
-            canvas.RebuildPreviewPublic();
-            UpdateStat();
-            return true;
-        }
-
-        private void UpdateStat()
-        {
-            try
-            {
-                if (statText == null || !IsOpened()) return;
-                string s;
-                int b = Math.Max(1, canvas.BaselineSub);
-                if (canvas.EraseMode)
-                    s = Loc.L("ui-refine-stat-erase",
-                        WeaponRefine.PercentRemain(canvas.EraseCount, b),
-                        WeaponRefine.PercentRemain(canvas.AllowanceSub, b));
-                else if (!canvas.HasLine)
-                    s = Loc.L("ui-refine-stat-none", canvas.SideName());
-                else if (canvas.RemovedCount > canvas.AllowanceSub)
-                    s = Loc.L("ui-refine-stat-over",
-                        WeaponRefine.PercentRemain(canvas.RemovedCount, b),
-                        WeaponRefine.PercentRemain(canvas.AllowanceSub, b),
-                        canvas.SideName());
-                else
-                    s = Loc.L("ui-refine-stat",
-                        WeaponRefine.PercentRemain(canvas.RemovedCount, b),
-                        WeaponRefine.PercentRemain(canvas.AllowanceSub, b),
-                        canvas.SideName());
-                statText.SetNewText(s);
-            }
-            catch (Exception e)
-            {
-                capi.Logger.Debug("[freeforge] 状态行: " + e.Message);
-            }
-        }
-
-        private void Submit()
-        {
-            if (canvas.EraseMode)
-            {
-                int[] cis = canvas.EraseCis();
-                if (cis.Length == 0)
-                {
-                    capi.ShowChatMessage(Loc.L("err-refine-empty-paint"));
-                    return;
-                }
-
-                int[] exs = new int[cis.Length];
-                int[] ezs = new int[cis.Length];
-                for (int i = 0; i < cis.Length; i++)
-                {
-                    exs[i] = cis[i] % gridW;
-                    ezs[i] = cis[i] / gridW;
-                }
-
-                capi.Network.GetChannel(ForgeDemo.ChannelName).SendPacket(new RefineStrokeMessage
-                {
-                    Xs = exs,
-                    Zs = ezs,
-                    ExpectHash = hash,
-                    Brush = true,
-                    Line = false,
-                    Side = canvas.Side
-                });
-
-                TryClose();
-                return;
-            }
-
-            if (!canvas.HasLine)
-            {
-                capi.ShowChatMessage(Loc.L("err-refine-line"));
-                return;
-            }
-
-            // 本地先拦一次超上限：直接弹屏幕正中的红字，不等服务端回话
-            if (canvas.RemovedCount > canvas.AllowanceSub)
-            {
-                capi.TriggerIngameError(this, "err-refine-limit", Loc.L("err-refine-limit",
-                    WeaponRefine.PercentRemain(canvas.AllowanceSub, Math.Max(1, canvas.BaselineSub))));
-                return;
-            }
-
-            int[] xs = canvas.PointXs();
-            int[] zs = canvas.PointZs();
-
-            capi.Network.GetChannel(ForgeDemo.ChannelName).SendPacket(new RefineStrokeMessage
-            {
-                Xs = xs,
-                Zs = zs,
-                KeepX = 0,
-                KeepZ = 0,
-                ExpectHash = hash,
-                Closed = false,
-                Brush = false,
-                Line = true,
-                Side = canvas.Side
-            });
-
-            TryClose();
-        }
-
-        public override void OnKeyDown(KeyEvent args)
-        {
-            base.OnKeyDown(args);
-            if (args.KeyCode == (int)GlKeys.Back)   // 退格键：删掉最后一个点（没有了就清空）
-            {
-                canvas.RemoveLastPoint();
-                args.Handled = true;
-            }
-            else if (args.KeyCode == (int)GlKeys.Escape)
-            {
-                TryClose();
-                args.Handled = true;
-            }
-        }
-
-        private void OnTitleBarClose()
-        {
-            TryClose();
-        }
-    }
-
-    /// <summary>
-    /// 面板画布：点出的点连成直线或平滑曲线，实时把会被磨掉的一侧标红。
-    /// 不用 Cairo 纹理，避免每改一笔都重建一张大图。
-    /// </summary>
-    public class GuiElementRefineCanvas : GuiElement
-    {
-        public Action OnSubmit;
-        public Action OnPreviewChanged;
-
-        private readonly int gw, gh;
-        private readonly bool[] solid;      // 按已有刀口削过的料（统计用）
-        private readonly bool[] raw;        // 原始轮廓（按弧线连续裁剪显示用）
-        private readonly bool[] remove;     // 预览：会被磨掉的格子
-        private readonly List<WeaponRefine.CutRec> cuts;   // 之前的刀口（用来按弧线裁显示）
-        private readonly List<int> px = new List<int>();
-        private readonly List<int> pz = new List<int>();
-        private float[] curve;              // 采样后的线（子格坐标，x/z 交替）
-        private int curX, curZ;
-
-        private int side = 1;               // +1 = 屏幕下方（刃口侧），-1 = 屏幕上方（刀背侧）
-
-        private readonly List<int> eraseCells = new List<int>();
-
-        /// <summary>true = 单格擦除（点哪格去掉哪格），false = 划线裁剪。</summary>
-        public bool EraseMode { get; set; }
-
-        public int EraseCount => eraseCells.Count;
-
-        public void ClearErase() { eraseCells.Clear(); BuildPreview(); }
-
-        public int[] EraseCis() => eraseCells.ToArray();
-
-        private const int MaxPoints = 16;
-
-        public int RemovedCount { get; private set; }
-        public int AllowanceSub { get; set; }
-        public int BaselineSub { get; set; } = 1;
-
-        public int Side
-        {
-            get { return side; }
-            set { side = value >= 0 ? 1 : -1; }
-        }
-
-        public string SideName() => Loc.L(side >= 0 ? "ui-refine-side-down" : "ui-refine-side-up");
-
-        public GuiElementRefineCanvas(ICoreClientAPI capi, ElementBounds bounds,
-            int gw, int gh, bool[] raw, bool[] solid, List<WeaponRefine.CutRec> cuts) : base(capi, bounds)
-        {
-            this.gw = gw;
-            this.gh = gh;
-            this.raw = raw;
-            this.solid = solid;
-            this.cuts = cuts;
-            remove = new bool[gw * gh];
-            curX = gw / 2;
-            curZ = gh / 2;
-        }
-
-        public bool HasLine => px.Count >= 2;
-
-        public int[] PointXs() => px.ToArray();
-        public int[] PointZs() => pz.ToArray();
-
-        public void RemoveLastPoint()
-        {
-            if (px.Count > 0)
-            {
-                px.RemoveAt(px.Count - 1);
-                pz.RemoveAt(pz.Count - 1);
-            }
-            RebuildCurve();
-        }
-
-        private void RebuildCurve()
-        {
-            curve = HasLine ? WeaponRefine.SampleCurve(px.ToArray(), pz.ToArray()) : null;
-            BuildPreview();
-        }
-
-        public void RebuildPreviewPublic()
-        {
-            BuildPreview();
-        }
-
-        public override void RenderInteractiveElements(float deltaTime)
-        {
-            double rx = Bounds.renderX, ry = Bounds.renderY;
-            ToGrid(out double ox, out double oy, out double cw);
-
-            api.Render.RenderRectangle((float)rx, (float)ry, 60f,
-                (float)Bounds.OuterWidth, (float)Bounds.OuterHeight, unchecked((int)0xFF20242A));
-            api.Render.RenderRectangle((float)ox, (float)oy, 60.5f, (float)(cw * gw), (float)(cw * gh),
-                unchecked((int)0xFF101214));
-
-            // 按弧线裁显示：每一列算出"留下的上界/下界"，用连续高度画，
-            // 不再是一格一格的台阶；同时把跟主体不相连的孤立料一起去掉。
-            bool[] empty = new bool[gw];
-            double[] zTopArr = new double[gw], zBotArr = new double[gw];
-            bool haveStroke = curve != null && px.Count >= 2 && curve.Length >= 4;
-            float strokeMinX = 0f, strokeMaxX = 0f;
-            if (px.Count >= 2)
-            {
-                strokeMinX = Math.Min(px[0], px[px.Count - 1]);
-                strokeMaxX = Math.Max(px[0], px[px.Count - 1]);
-            }
-
-            for (int x = 0; x < gw; x++)
-            {
-                int lo = -1, hi = -1;
-                for (int z = 0; z < gh; z++)
-                    if (raw[z * gw + x]) { if (lo < 0) lo = z; hi = z; }
-
-                if (lo < 0) { empty[x] = true; continue; }
-
-                double zTop = hi + 1.0, zBot = lo;
-                float zc;
-
-                for (int k = 0; k < cuts.Count; k++)
-                {
-                    WeaponRefine.CutRec c = cuts[k];
-                    if (!c.Extend && (x + 0.5f < c.MinX || x + 0.5f > c.MaxX)) continue;
-                    bool ok = c.Extend
-                        ? WeaponRefine.ZAtXExt(c.Pts, x + 0.5f, out zc, out _)
-                        : WeaponRefine.ZAtX(c.Pts, x + 0.5f, out zc);
-                    if (!ok) continue;
-                    if (c.Side > 0) { if (zc > zBot) zBot = zc; }
-                    else { if (zc < zTop) zTop = zc; }
-                }
-
-                if (haveStroke)
-                {
-                    float zs2 = 0f;
-                    bool ok = x + 0.5f >= strokeMinX && x + 0.5f <= strokeMaxX
-                              && WeaponRefine.ZAtX(curve, x + 0.5f, out zs2);
-
-                    if (ok)
-                    {
-                        if (side > 0) { if (zs2 > zBot) zBot = zs2; }
-                        else { if (zs2 < zTop) zTop = zs2; }
-                    }
-                }
-
-                if (zTop <= zBot) { empty[x] = true; continue; }
-                zTopArr[x] = zTop;
-                zBotArr[x] = zBot;
-            }
-
-            // 孤立料：按格子把量程填成占位，取和主体相连的最大一块，其余当作不存在
-            {
-                bool[] occ = new bool[gw * gh];
-                for (int x = 0; x < gw; x++)
-                {
-                    if (empty[x]) continue;
-                    int z0 = (int)Math.Floor(zBotArr[x]), z1 = (int)Math.Ceiling(zTopArr[x]);
-                    if (z0 < 0) z0 = 0;
-                    if (z1 > gh) z1 = gh;
-                    for (int z = z0; z < z1; z++)
-                        if (raw[z * gw + x]) occ[z * gw + x] = true;
-                }
-
-                if (WeaponRefine.CullIslands(occ, gw, gh))
-                {
-                    for (int x = 0; x < gw; x++)
-                    {
-                        if (empty[x]) continue;
-                        int lo = -1, hi = -1;
-                        for (int z = 0; z < gh; z++)
-                            if (occ[z * gw + x]) { if (lo < 0) lo = z; hi = z; }
-                        if (lo < 0) { empty[x] = true; continue; }
-                        if (zTopArr[x] > hi + 1) zTopArr[x] = hi + 1;
-                        if (zBotArr[x] < lo) zBotArr[x] = lo;
-                        if (zTopArr[x] <= zBotArr[x]) empty[x] = true;
-                    }
-                }
-            }
-
-            for (int x = 0; x < gw; x++)
-            {
-                if (empty[x]) continue;
-                double pxx = ox + x * cw;
-                double yTop = oy + (gh - zTopArr[x]) * cw;
-                double yBot = oy + (gh - zBotArr[x]) * cw;
-                int col = ((x / 4) % 2 == 0) ? unchecked((int)0xFF9A9A96) : unchecked((int)0xFF8C8C88);
-                api.Render.RenderRectangle((float)pxx, (float)yTop, 61f,
-                    (float)Math.Ceiling(cw) + 1f, (float)(yBot - yTop), col);
-            }
-
-            // 单格擦除选中的格子：直接挖成背景色，看起来就是已经没了
-            for (int z = 0; z < gh; z++)
-            for (int x = 0; x < gw; x++)
-            {
-                if (!remove[z * gw + x]) continue;
-                double pxx = ox + x * cw, pyy = oy + (gh - z - 1) * cw;
-                api.Render.RenderRectangle((float)pxx, (float)pyy, 61.3f,
-                    (float)Math.Ceiling(cw) + 1f, (float)Math.Ceiling(cw) + 1f,
-                    unchecked((int)0xFF101214));
-            }
-
-            // 淡网格：竖线整幅画，横线只画在料上，用来对齐格子
-            {
-                int colLine = unchecked((int)0x55202428);
-                for (int x = 0; x <= gw; x++)
-                    api.Render.RenderRectangle((float)(ox + x * cw), (float)oy, 61.5f, 1f,
-                        (float)(gh * cw), colLine);
-                for (int z = 0; z <= gh; z++)
-                    api.Render.RenderRectangle((float)ox, (float)(oy + z * cw), 61.5f,
-                        (float)(gw * cw), 1f, colLine);
-            }
-
-            // 正中间的加粗十字线：画对称轮廓时对着它下点（画在料面之上、点之下）
-            {
-                double mx = ox + gw * cw * 0.5;
-                double my = oy + gh * cw * 0.5;
-                float thick = (float)Math.Max(2.0, cw * 0.6);
-                int colCross = unchecked((int)0x9C8FD3FF);
-                api.Render.RenderRectangle((float)(mx - thick * 0.5), (float)oy, 61.5f,
-                    thick, (float)(gh * cw), colCross);
-                api.Render.RenderRectangle((float)ox, (float)(my - thick * 0.5), 61.5f,
-                    (float)(gw * cw), thick, colCross);
-            }
-
-            for (int i = 0; i < px.Count; i++)
-                Dot(ox, oy, cw, px[i], pz[i]);
-
-            if (curve != null)
-            {
-                int m = curve.Length / 2;
-                for (int i = 0; i < m - 1; i++)
-                    DrawSeg(curve[i * 2], curve[i * 2 + 1], curve[(i + 1) * 2], curve[(i + 1) * 2 + 1], ox, oy, cw);
-            }
-
-            double cxp = ox + curX * cw, cyp = oy + (gh - curZ - 1) * cw;
-            api.Render.RenderRectangle((float)cxp, (float)cyp, 63f, (float)cw, (float)cw,
-                unchecked((int)0x8052C7FF));
-        }
-
-        private void Dot(double ox, double oy, double cw, int x, int z)
-        {
-            double px2 = ox + x * cw, py2 = oy + (gh - z - 1) * cw;
-            api.Render.RenderRectangle((float)px2, (float)py2, 62f, (float)cw, (float)cw,
-                unchecked((int)0xFFFFD24A));
-        }
-
-        private void DrawSeg(float x0, float z0, float x1, float z1, double ox, double oy, double cw)
-        {
-            int steps = (int)Math.Ceiling(Math.Max(Math.Abs(x1 - x0), Math.Abs(z1 - z0)) * 2f) + 1;
-            for (int s = 0; s < steps; s++)
-            {
-                float t = (float)s / Math.Max(1, steps - 1);
-                float x = x0 + (x1 - x0) * t, z = z0 + (z1 - z0) * t;
-                double px2 = ox + x * cw, py2 = oy + (gh - z - 1) * cw;
-                api.Render.RenderRectangle((float)px2, (float)py2, 62f,
-                    (float)Math.Ceiling(cw * 0.3), (float)Math.Ceiling(cw * 0.3),
-                    unchecked((int)0xFFFFD24A));
-            }
-        }
-
-        private void ToGrid(out double ox, out double oy, out double cw)
-        {
-            double w = Bounds.OuterWidth, h = Bounds.OuterHeight;
-            cw = Math.Min(w / gw, h / gh);
-            ox = Bounds.renderX + (w - cw * gw) * 0.5;
-            oy = Bounds.renderY + (h - cw * gh) * 0.5;
-        }
-
-        private bool ToCell(int mouseX, int mouseY, out int cx, out int cz)
-        {
-            ToGrid(out double ox, out double oy, out double cw);
-            double lx = mouseX - ox;
-            double ly = mouseY - oy;
-            cx = (int)Math.Floor(lx / cw);
-            cz = gh - 1 - (int)Math.Floor(ly / cw);
-            if (cx < 0) cx = 0; if (cx >= gw) cx = gw - 1;
-            if (cz < 0) cz = 0; if (cz >= gh) cz = gh - 1;
-            return lx >= 0 && lx <= cw * gw && ly >= 0 && ly <= cw * gh;
-        }
-
-        public override void OnMouseMove(ICoreClientAPI api, MouseEvent args)
-        {
-            if (!ToCell(args.X, args.Y, out int cx, out int cz)) return;
-            curX = cx;
-            curZ = cz;
-
-            // 磨哪一侧跟着鼠标走：鼠标落在线的哪边，就磨掉哪边
-            if (!EraseMode && curve != null && curve.Length >= 4 && px.Count >= 2)
-            {
-                float zc;
-                if (cx >= Math.Min(px[0], px[px.Count - 1]) && cx <= Math.Max(px[0], px[px.Count - 1])
-                    && WeaponRefine.ZAtX(curve, cx + 0.5f, out zc))
-                {
-                    int want = (cz + 0.5f) < zc ? 1 : -1;
-                    if (want != side)
-                    {
-                        side = want;
-                        BuildPreview();
-                    }
-                }
-            }
-        }
-
-        public override void OnMouseDownOnElement(ICoreClientAPI api, MouseEvent args)
-        {
-            if (!ToCell(args.X, args.Y, out int cx, out int cz)) return;
-
-            if (args.Button == EnumMouseButton.Left)
-            {
-                if (EraseMode)
-                {
-                    int ci = cz * gw + cx;
-                    if (solid[ci])
-                    {
-                        // 同一格再点一次就是取消
-                        int at = eraseCells.FindIndex(i => i == ci);
-                        if (at >= 0) eraseCells.RemoveAt(at);
-                        else eraseCells.Add(ci);
-                        BuildPreview();
-                    }
-                }
-                else if (px.Count < MaxPoints)
-                {
-                    px.Add(cx);
-                    pz.Add(cz);
-                    RebuildCurve();
-                }
-                args.Handled = true;
-            }
-            else if (args.Button == EnumMouseButton.Right)
-            {
-                OnSubmit?.Invoke();
-                args.Handled = true;
-            }
-        }
-
-        /// <summary>
-        /// 预览：线所在的那一侧整片磨掉（左右止于首末点），保留侧再做一次连通裁剪。
-        /// 判定完全复用服务端 WeaponRefine.ComputeCut，所以红格就是提交后真正会被磨掉的格子。
-        /// </summary>
-        private void BuildPreview()
-        {
-            Array.Clear(remove, 0, remove.Length);
-            RemovedCount = 0;
-
-            if (EraseMode)
-            {
-                for (int i = 0; i < eraseCells.Count; i++) remove[eraseCells[i]] = true;
-                RemovedCount = eraseCells.Count;
-                OnPreviewChanged?.Invoke();
-                return;
-            }
-
-            if (curve != null && curve.Length >= 4 && px.Count >= 2)
-            {
-                bool[] cut = WeaponRefine.ComputeCut(solid, gw, gh, curve,
-                    px.ToArray(), pz.ToArray(), side, false);
-
-                var kept = new bool[gw * gh];
-                for (int i = 0; i < kept.Length; i++)
-                    if (solid[i] && !cut[i]) kept[i] = true;
-
-                KeepMainBody(kept, out bool[] mainBody);
-
-                for (int i = 0; i < remove.Length; i++)
-                    if (solid[i] && !mainBody[i]) remove[i] = true;
-
-                for (int i = 0; i < remove.Length; i++)
-                    if (remove[i]) RemovedCount++;
-            }
-
-            OnPreviewChanged?.Invoke();
-        }
-
-        private static float DistToCurve(float[] c, float px2, float pz2)
-        {
-            int m = c.Length / 2;
-            float best = float.MaxValue;
-            for (int i = 0; i < m - 1; i++)
-            {
-                float d = SegDist(px2, pz2, c[i * 2], c[i * 2 + 1], c[(i + 1) * 2], c[(i + 1) * 2 + 1]);
-                if (d < best) best = d;
-            }
-            return best;
-        }
-
-        private static float SegDist(float px2, float pz2, float ax, float az, float bx, float bz)
-        {
-            float vx = bx - ax, vz = bz - az;
-            float len2 = vx * vx + vz * vz;
-            float t = len2 <= 1e-6f ? 0f : ((px2 - ax) * vx + (pz2 - az) * vz) / len2;
-            if (t < 0f) t = 0f; else if (t > 1f) t = 1f;
-            float dx = px2 - (ax + vx * t), dz = pz2 - (az + vz * t);
-            return (float)Math.Sqrt(dx * dx + dz * dz);
-        }
-
-        private void KeepMainBody(bool[] kept, out bool[] mainBody)
-        {
-            mainBody = new bool[gw * gh];
-            var label = new int[gw * gh];
-            for (int i = 0; i < label.Length; i++) label[i] = -1;
-
-            int best = -1, bestCount = 0, wave = 0;
-            var queue = new int[gw * gh];
-            for (int i = 0; i < kept.Length; i++)
-            {
-                if (!kept[i] || label[i] >= 0) continue;
-                int head = 0, tail = 0, count = 0;
-                queue[tail++] = i;
-                label[i] = wave;
-                while (head < tail)
-                {
-                    int cur = queue[head++];
-                    count++;
-                    int x = cur % gw, z = cur / gw;
-                    if (x > 0) Try(cur - 1, wave, label, kept, queue, ref tail);
-                    if (x + 1 < gw) Try(cur + 1, wave, label, kept, queue, ref tail);
-                    if (z > 0) Try(cur - gw, wave, label, kept, queue, ref tail);
-                    if (z + 1 < gh) Try(cur + gw, wave, label, kept, queue, ref tail);
-                }
-                if (count > bestCount) { bestCount = count; best = wave; }
-                wave++;
-            }
-
-            if (best < 0) return;
-            for (int i = 0; i < kept.Length; i++)
-                if (kept[i] && label[i] == best) mainBody[i] = true;
-        }
-
-        private void Try(int i, int tag, int[] label, bool[] kept, int[] queue, ref int tail)
-        {
-            if (!kept[i] || label[i] >= 0) return;
-            label[i] = tag;
-            queue[tail++] = i;
-        }
-    }
+	private const int TopY = 30;
+
+	private const int PanelH = 396;
+
+	private const int CanvasX = 0;
+
+	private const int TotalW = 936;
+
+	private const int TabsY = 436;
+
+	private const int TabH = 30;
+
+	private const int TabW = 156;
+
+	private const int TabGap = 6;
+
+	private const int UndoX = 650;
+
+	private const int ClearX = 746;
+
+	private const int ApplyX = 842;
+
+	private const int ActW = 90;
+
+	private const int StatY = 476;
+
+	private const int HintY = 500;
+
+	private readonly ItemStack stack;
+
+	private readonly long hash;
+
+	private readonly bool shapeLocked;
+
+	/// <summary>当前工作方式。Erase = 单格擦除，Edge = 画刃线，Cut = 划线裁剪，Section = 分区。</summary>
+	private RefineMode mode;
+
+	private static RefineMode lastMode;
+
+	private GuiElementRefineCanvas canvas;
+
+	private GuiElementRefinePreview preview;
+
+	private GuiElementRefineOverlay overlay;
+
+	private GuiComposer compo;
+
+	private GuiElementDynamicText statText;
+
+	private GuiElementDynamicText hintText;
+
+	private GuiElementDynamicText viewText;
+
+	private GuiElementTextButton btnCut;
+
+	private GuiElementTextButton btnErase;
+
+	private GuiElementTextButton btnEdge;
+
+	private GuiElementTextButton btnSection;
+
+	private GuiElementTextButton btnClear;
+
+	private GuiElementTextButton btnSubmit;
+
+	private GuiElementTextButton btnUndo;
+
+	private string lblCut;
+
+	private string lblErase;
+
+	private string lblEdge;
+
+	private string lblSection;
+
+	private string lastCutText;
+
+	private string lastEraseText;
+
+	private string lastEdgeText;
+
+	private string lastSectionText;
+
+	public override string ToggleKeyCombinationCode => null;
+
+	public GuiDialogRefine(ICoreClientAPI capi, ItemStack stack)
+		: base(capi)
+	{
+		//IL_03b2: Unknown result type (might be due to invalid IL or missing references)
+		//IL_03bc: Expected Obj, but got Unknown
+		//IL_03ee: Unknown result type (might be due to invalid IL or missing references)
+		//IL_03f8: Expected Obj, but got Unknown
+		//IL_0434: Unknown result type (might be due to invalid IL or missing references)
+		//IL_043e: Expected Obj, but got Unknown
+		//IL_0587: Unknown result type (might be due to invalid IL or missing references)
+		//IL_05c0: Expected Obj, but got Unknown
+		//IL_05cd: Unknown result type (might be due to invalid IL or missing references)
+		//IL_0606: Expected Obj, but got Unknown
+		//IL_0613: Unknown result type (might be due to invalid IL or missing references)
+		//IL_064c: Expected Obj, but got Unknown
+		//IL_0659: Unknown result type (might be due to invalid IL or missing references)
+		//IL_0692: Expected Obj, but got Unknown
+		//IL_06a8: Unknown result type (might be due to invalid IL or missing references)
+		//IL_06e1: Expected Obj, but got Unknown
+		//IL_06f7: Unknown result type (might be due to invalid IL or missing references)
+		//IL_0730: Expected Obj, but got Unknown
+		//IL_0746: Unknown result type (might be due to invalid IL or missing references)
+		//IL_077f: Expected Obj, but got Unknown
+		this.stack = stack;
+		shapeLocked = ForgeDemo.GetStage(stack) >= 2;
+		if (shapeLocked)
+		{
+			mode = RefineMode.Edge;
+		}
+		else if (lastMode != RefineMode.None)
+		{
+			mode = lastMode;
+		}
+		GuiElementRefineCanvas.BindOwner(stack);
+		byte[,,] voxels = WeaponMeshBuilder.VoxelsOf(stack);
+		int flip = ((stack.Attributes != null) ? stack.Attributes.GetInt("forgeFlip", 0) : 0);
+		WeaponGeometry.Packed p = WeaponGeometry.Pack(voxels, flip, WeaponMeshBuilder.SizeFor(stack));
+		if (!p.Valid)
+		{
+			throw new InvalidOperationException(Loc.L("err-refine-novoxels"));
+		}
+		int num = p.Len * 4;
+		int num2 = p.Wid * 4;
+		int len = p.Len;
+		int wid = p.Wid;
+		int[] array = new int[len * wid];
+		int[] array2 = new int[len * wid];
+		int num3 = int.MaxValue;
+		int num4 = -1;
+		for (int i = 0; i < wid; i++)
+		{
+			for (int j = 0; j < len; j++)
+			{
+				int num5 = -1;
+				int num6 = -1;
+				for (int k = 0; k < p.DimY; k++)
+				{
+					if (p.Voxels[j, k, i] != 0)
+					{
+						if (num5 < 0)
+						{
+							num5 = k;
+						}
+						num6 = k;
+					}
+				}
+				array[i * len + j] = num5;
+				array2[i * len + j] = num6;
+				if (num5 >= 0)
+				{
+					if (num5 < num3)
+					{
+						num3 = num5;
+					}
+					if (num6 > num4)
+					{
+						num4 = num6;
+					}
+				}
+			}
+		}
+		if (num3 == int.MaxValue)
+		{
+			num3 = 0;
+			num4 = 0;
+		}
+		int thkSub = Math.Max(1, (num4 - num3 + 1) * 4);
+		bool[] array3 = new bool[num * num2];
+		WeaponGeometry.Mask2D mask2D = WeaponGeometry.Mask2D.FromPacked(p);
+		WeaponGeometry.Mask2D mask2D2 = WeaponRefine.LoadMask(stack, voxels, p);
+		if (mask2D2 != null)
+		{
+			for (int l = 0; l < num2; l++)
+			{
+				for (int m = 0; m < num; m++)
+				{
+					if (!mask2D2.Get(m, l))
+					{
+						mask2D.Set(m, l, v: false);
+					}
+				}
+			}
+		}
+		for (int n = 0; n < num2; n++)
+		{
+			for (int num7 = 0; num7 < num; num7++)
+			{
+				array3[n * num + num7] = mask2D.Get(num7, n);
+			}
+		}
+		bool[] array4 = new bool[array3.Length];
+		Array.Copy(array3, array4, array3.Length);
+		List<WeaponRefine.CutRec> list = WeaponRefine.LoadCuts(stack);
+		if (list != null && list.Count > 0)
+		{
+			for (int num8 = 0; num8 < num2; num8++)
+			{
+				for (int num9 = 0; num9 < num; num9++)
+				{
+					int num10 = num8 * num + num9;
+					if (!array3[num10])
+					{
+						continue;
+					}
+					for (int num11 = 0; num11 < list.Count; num11++)
+					{
+						if (WeaponRefine.CutSignedDist(list[num11], (float)num9 + 0.5f, (float)num8 + 0.5f) <= 0f)
+						{
+							array3[num10] = false;
+							break;
+						}
+					}
+				}
+			}
+			WeaponRefine.CullIslands(array3, num, num2);
+		}
+		hash = WeaponMeshBuilder.Hash(voxels);
+		CairoFont val = CairoFont.WhiteSmallText();
+		canvas = new GuiElementRefineCanvas(capi, ElementBounds.Fixed(0.0, 30.0, 936.0, 396.0), num, num2, array4, array3, list, WeaponRefine.LoadEdges(stack, voxels, p), WeaponSections.Load(stack), array, array2, len, wid, num3, thkSub);
+		preview = new GuiElementRefinePreview(capi, ElementBounds.Fixed(0.0, 30.0, 936.0, 396.0), canvas);
+		statText = new GuiElementDynamicText(capi, " ", val, ElementBounds.Fixed(0.0, 476.0, 936.0, 22.0));
+		hintText = new GuiElementDynamicText(capi, " ", val, ElementBounds.Fixed(0.0, 500.0, 936.0, 22.0));
+		viewText = new GuiElementDynamicText(capi, Loc.L("ui-refine-hint-view"), val, ElementBounds.Fixed(0.0, 522.0, 936.0, 22.0));
+		lblCut = Loc.L("ui-refine-mode-line");
+		lblErase = Loc.L("ui-refine-mode-erase");
+		lblEdge = Loc.L("ui-refine-mode-edge");
+		lblSection = Loc.L("ui-refine-mode-section");
+		overlay = new GuiElementRefineOverlay(capi, ElementBounds.Fixed(0.0, 436.0, 936.0, 30.0), 4);
+		ElementBounds val2 = ElementStdBounds.DialogBackground().WithFixedPadding(GuiStyle.ElementToDialogPadding, GuiStyle.ElementToDialogPadding);
+		compo = GuiComposerHelpers.AddSmallButton(GuiComposerHelpers.AddSmallButton(GuiComposerHelpers.AddSmallButton(GuiComposerHelpers.AddSmallButton(GuiComposerHelpers.AddSmallButton(GuiComposerHelpers.AddSmallButton(GuiComposerHelpers.AddSmallButton(GuiComposerHelpers.AddDialogTitleBar(GuiComposerHelpers.AddShadedDialogBG(capi.Gui.CreateCompo("refineui", ElementStdBounds.AutosizedMainDialog.WithAlignment((EnumDialogArea)6)), val2, true, 5.0, 0.75f), Loc.L("ui-refine-title"), (Action)OnTitleBarClose, (CairoFont)null, (ElementBounds)null, (string)null).BeginChildElements(val2).AddInteractiveElement((GuiElement)(object)preview, "preview")
+			.AddInteractiveElement((GuiElement)(object)statText, "statText")
+			.AddInteractiveElement((GuiElement)(object)hintText, "hintText")
+			.AddInteractiveElement((GuiElement)(object)viewText, "viewText"), lblCut, (ActionConsumable)(() => SetMode(RefineMode.Cut)), ElementBounds.Fixed(0.0, 436.0, 156.0, 30.0), (EnumButtonStyle)2, "btnCut"), lblErase, (ActionConsumable)(() => SetMode(RefineMode.Erase)), ElementBounds.Fixed(162.0, 436.0, 156.0, 30.0), (EnumButtonStyle)2, "btnErase"), lblEdge, (ActionConsumable)(() => SetMode(RefineMode.Edge)), ElementBounds.Fixed(324.0, 436.0, 156.0, 30.0), (EnumButtonStyle)2, "btnEdge"), lblSection, (ActionConsumable)(() => SetMode(RefineMode.Section)), ElementBounds.Fixed(486.0, 436.0, 156.0, 30.0), (EnumButtonStyle)2, "btnSection"), Loc.L("ui-refine-undo"), (ActionConsumable)OnUndoButton, ElementBounds.Fixed(650.0, 436.0, 90.0, 30.0), (EnumButtonStyle)2, "btnUndo"), Loc.L("ui-refine-clear"), (ActionConsumable)OnClearCurrent, ElementBounds.Fixed(746.0, 436.0, 90.0, 30.0), (EnumButtonStyle)2, "btnClear"), Loc.L("ui-refine-apply"), (ActionConsumable)OnApplyButton, ElementBounds.Fixed(842.0, 436.0, 90.0, 30.0), (EnumButtonStyle)2, "btnSubmit").AddInteractiveElement((GuiElement)(object)overlay, "overlay").EndChildElements()
+			.Compose(true);
+		try
+		{
+			GuiElement element = compo.GetElement("btnCut");
+			btnCut = (GuiElementTextButton)(object)((element is GuiElementTextButton) ? element : null);
+			GuiElement element2 = compo.GetElement("btnErase");
+			btnErase = (GuiElementTextButton)(object)((element2 is GuiElementTextButton) ? element2 : null);
+			GuiElement element3 = compo.GetElement("btnEdge");
+			btnEdge = (GuiElementTextButton)(object)((element3 is GuiElementTextButton) ? element3 : null);
+			GuiElement element4 = compo.GetElement("btnSection");
+			btnSection = (GuiElementTextButton)(object)((element4 is GuiElementTextButton) ? element4 : null);
+			GuiElement element5 = compo.GetElement("btnClear");
+			btnClear = (GuiElementTextButton)(object)((element5 is GuiElementTextButton) ? element5 : null);
+			GuiElement element6 = compo.GetElement("btnUndo");
+			btnUndo = (GuiElementTextButton)(object)((element6 is GuiElementTextButton) ? element6 : null);
+			GuiElement element7 = compo.GetElement("btnSubmit");
+			btnSubmit = (GuiElementTextButton)(object)((element7 is GuiElementTextButton) ? element7 : null);
+			overlay.Tabs = new GuiElementTextButton[4] { btnCut, btnErase, btnEdge, btnSection };
+		}
+		catch (Exception ex)
+		{
+			((ICoreAPI)capi).Logger.Warning("[freeforge] 面板按钮引用失败（选中反馈改为纯绘制，不影响使用）: " + ex.Message);
+		}
+		((GuiDialog)this).SingleComposer = compo;
+		try
+		{
+			statText.SetNewText(" ", false, false, false);
+			hintText.SetNewText(" ", false, false, false);
+			viewText.SetNewText(Loc.L("ui-refine-hint-view"), false, false, false);
+		}
+		catch (Exception ex2)
+		{
+			((ICoreAPI)capi).Logger.Debug("[freeforge] 状态文本初始化: " + ex2.Message);
+		}
+		canvas.OnSubmit = Submit;
+		if (preview != null)
+		{
+			preview.OnSubmit = Submit;
+		}
+		canvas.OnPreviewChanged = () =>
+		{
+			UpdateStat();
+			if (preview != null)
+			{
+				preview.Invalidate();
+			}
+		};
+		canvas.Mode = mode;
+		preview.Mode = mode;
+		RefreshModeUi();
+		int num12 = 0;
+		for (int num13 = 0; num13 < array3.Length; num13++)
+		{
+			if (array3[num13])
+			{
+				num12++;
+			}
+		}
+		canvas.AllowanceSub = WeaponRefine.Allowance(stack, num12);
+		canvas.BaselineSub = stack.Attributes.GetInt("ffRefineBaseSub", 0);
+		if (canvas.BaselineSub <= 0)
+		{
+			canvas.BaselineSub = num12;
+		}
+	}
+
+	/// <summary>打开后再刷一次状态行：动态文本要在合成、挂到界面上之后才能安全改字。</summary>
+	public void RefreshStat()
+	{
+		try
+		{
+			UpdateStat();
+		}
+		catch (Exception ex)
+		{
+			((ICoreAPI)base.capi).Logger.Warning("[freeforge] 面板状态行刷新失败: " + ex.Message);
+		}
+	}
+
+	/// <summary>模式名（标题和状态行都用它）。</summary>
+	private string ModeName()
+	{
+		if (mode != RefineMode.None)
+		{
+			if (mode != RefineMode.Edge)
+			{
+				if (mode != RefineMode.Erase)
+				{
+					if (mode != RefineMode.Section)
+					{
+						return lblCut;
+					}
+					return lblSection;
+				}
+				return lblErase;
+			}
+			return lblEdge;
+		}
+		return Loc.L("ui-refine-mode-none");
+	}
+
+	/// <summary>
+	/// 选中反馈：选中的页签整块压暗（由 overlay 按按钮自己的 Bounds 画），
+	/// 状态行开头再写一遍模式名，两处对照着看不会搞错。
+	/// </summary>
+	private void RefreshModeUi()
+	{
+		try
+		{
+			if (overlay != null)
+			{
+				overlay.Selected = (int)mode;
+				overlay.Disabled[0] = shapeLocked;
+				overlay.Disabled[1] = shapeLocked;
+				overlay.Disabled[2] = false;
+				overlay.Disabled[3] = shapeLocked;
+			}
+			SetTabText(ref btnCut, ref lastCutText, lblCut, on: false, !shapeLocked);
+			SetTabText(ref btnErase, ref lastEraseText, lblErase, on: false, !shapeLocked);
+			SetTabText(ref btnEdge, ref lastEdgeText, lblEdge, on: false, enabled: true);
+			SetTabText(ref btnSection, ref lastSectionText, lblSection, on: false, !shapeLocked);
+			if (btnClear != null)
+			{
+				bool enabled = mode != RefineMode.None && ((mode != RefineMode.Edge) ? ((mode == RefineMode.Section) ? (canvas.SectionCount > 0) : ((mode == RefineMode.Erase) ? (canvas.EraseCount > 0) : canvas.HasLine)) : (canvas.EdgeCount > 0 || canvas.EdgePaintCount > 0));
+				((GuiElementControl)btnClear).Enabled = enabled;
+			}
+			if (btnSubmit != null)
+			{
+				((GuiElementControl)btnSubmit).Enabled = mode != RefineMode.None;
+			}
+			if (btnUndo != null)
+			{
+				((GuiElementControl)btnUndo).Enabled = canvas.CanUndoNow;
+			}
+		}
+		catch (Exception ex)
+		{
+			((ICoreAPI)base.capi).Logger.Debug("[freeforge] 模式按钮刷新: " + ex.Message);
+		}
+	}
+
+	private static void SetTabText(ref GuiElementTextButton btn, ref string last, string label, bool on, bool enabled)
+	{
+		if (btn != null)
+		{
+			((GuiElementControl)btn).Enabled = enabled;
+			string text = (on ? "● " : "") + label;
+			if (!(text == last))
+			{
+				last = text;
+				btn.Text = text;
+			}
+		}
+	}
+
+	/// <summary>点页签：同一个再点一次就是取消选中（回到"没选"，模型上左键不做事）。</summary>
+	private bool SetMode(RefineMode m)
+	{
+		if (shapeLocked && m != RefineMode.Edge)
+		{
+			base.capi.TriggerIngameError((object)this, "err-refine-stage", Loc.L("err-refine-stage"));
+			return true;
+		}
+		if (mode == m)
+		{
+			m = RefineMode.None;
+		}
+		mode = m;
+		lastMode = m;
+		canvas.Mode = m;
+		preview.Mode = m;
+		if (m != RefineMode.Section)
+		{
+			canvas.Select(null);
+		}
+		canvas.ClearPoints();
+		canvas.ClearEdgePaint();
+		RefreshModeUi();
+		UpdateStat();
+		return true;
+	}
+
+	private bool OnApplyButton()
+	{
+		Submit();
+		return true;
+	}
+
+	/// <summary>撤销一步分区操作（选区太容易点错，必须能退）。</summary>
+	private bool OnUndoButton()
+	{
+		canvas.UndoSection();
+		RefreshModeUi();
+		UpdateStat();
+		return true;
+	}
+
+	/// <summary>清除当前模式下的东西：划线清点、精细清涂格、刃口清刃线、分区清分区。</summary>
+	private bool OnClearCurrent()
+	{
+		if (mode == RefineMode.None)
+		{
+			return true;
+		}
+		if (mode == RefineMode.Edge)
+		{
+			return OnClearEdge();
+		}
+		if (mode == RefineMode.Section)
+		{
+			return OnClearSection();
+		}
+		if (mode == RefineMode.Erase)
+		{
+			canvas.PushUndo();
+			canvas.ClearErase();
+			RefreshModeUi();
+			UpdateStat();
+			return true;
+		}
+		canvas.PushUndo();
+		canvas.ClearPoints();
+		RefreshModeUi();
+		UpdateStat();
+		return true;
+	}
+
+	private bool OnClearEdge()
+	{
+		base.capi.Network.GetChannel("freeforgeforge").SendPacket<RefineStrokeMessage>(new RefineStrokeMessage
+		{
+			Xs = new int[0],
+			Zs = new int[0],
+			ExpectHash = hash,
+			ClearEdge = true
+		});
+		canvas.ClearEdges();
+		canvas.ClearEdgePaint();
+		RefreshModeUi();
+		UpdateStat();
+		return true;
+	}
+
+	private bool OnClearSection()
+	{
+		canvas.ClearSections();
+		base.capi.Network.GetChannel("freeforgeforge").SendPacket<WeaponSectionMessage>(new WeaponSectionMessage
+		{
+			Data = new float[0]
+		});
+		RefreshModeUi();
+		UpdateStat();
+		return true;
+	}
+
+	private void UpdateStat()
+	{
+		try
+		{
+			if (statText == null || !((GuiDialog)this).IsOpened())
+			{
+				return;
+			}
+			int baselineSub = Math.Max(1, canvas.BaselineSub);
+			string text;
+			if (mode == RefineMode.None)
+			{
+				text = Loc.L("ui-refine-stat-nomode");
+			}
+			else if (mode != RefineMode.Section)
+			{
+				if (mode == RefineMode.Edge)
+				{
+					text = ((canvas.EdgePaintCount > 0) ? Loc.L("ui-refine-stat-edge-paint", canvas.EdgePaintCount, canvas.EdgeCount, (canvas.EdgeLenTotalSub / 4f).ToString("0.#")) : Loc.L("ui-refine-stat-edge", canvas.EdgeCount, (canvas.EdgeLenTotalSub / 4f).ToString("0.#")));
+				}
+				else if (mode == RefineMode.Erase)
+				{
+					text = Loc.L("ui-refine-stat-erase", WeaponRefine.PercentRemain(canvas.EraseCount, baselineSub), WeaponRefine.PercentRemain(canvas.AllowanceSub, baselineSub));
+				}
+				else if (canvas.HasLine)
+				{
+					text = ((canvas.RemovedCount <= canvas.AllowanceSub) ? Loc.L("ui-refine-stat", WeaponRefine.PercentRemain(canvas.RemovedCount, baselineSub), WeaponRefine.PercentRemain(canvas.AllowanceSub, baselineSub), canvas.SideName()) : Loc.L("ui-refine-stat-over", WeaponRefine.PercentRemain(canvas.RemovedCount, baselineSub), WeaponRefine.PercentRemain(canvas.AllowanceSub, baselineSub), canvas.SideName()));
+				}
+				else
+				{
+					text = Loc.L("ui-refine-stat-none", canvas.SideName());
+				}
+			}
+			else
+			{
+				WeaponSections.Sec selectedSection = canvas.SelectedSection;
+				text = ((selectedSection != null) ? Loc.L("ui-refine-stat-section-sel", canvas.SectionCount, (int)Math.Round(selectedSection.Angle)) : Loc.L("ui-refine-stat-section", canvas.SectionCount, canvas.SectionMaxAngle()));
+				if (!string.IsNullOrEmpty(canvas.DragInfo))
+				{
+					text = text + "    " + canvas.DragInfo;
+				}
+			}
+			statText.SetNewText(Loc.L("ui-refine-stat-head", ModeName(), text), false, false, false);
+			if (hintText != null)
+			{
+				string text2;
+				if (mode == RefineMode.None)
+				{
+					text2 = Loc.L("ui-refine-hint-none");
+				}
+				else if (mode == RefineMode.Edge)
+				{
+					text2 = Loc.L("ui-refine-hint-edge");
+				}
+				else if (mode == RefineMode.Erase)
+				{
+					text2 = Loc.L("ui-refine-hint-erase");
+				}
+				else
+				{
+					text2 = ((mode == RefineMode.Section) ? Loc.L("ui-refine-hint-section") : Loc.L("ui-refine-hint-cut"));
+				}
+				hintText.SetNewText(text2, false, false, false);
+			}
+			if (viewText != null)
+			{
+				viewText.SetNewText(Loc.L("ui-refine-hint-view"), false, false, false);
+			}
+		}
+		catch (Exception ex)
+		{
+			((ICoreAPI)base.capi).Logger.Debug("[freeforge] 状态行: " + ex.Message);
+		}
+	}
+
+	private void Submit()
+	{
+		if (mode == RefineMode.None)
+		{
+			return;
+		}
+		if (mode == RefineMode.Section)
+		{
+			base.capi.Network.GetChannel("freeforgeforge").SendPacket<WeaponSectionMessage>(new WeaponSectionMessage
+			{
+				Data = canvas.SectionData()
+			});
+			((GuiDialog)this).TryClose();
+			return;
+		}
+		if (mode == RefineMode.Edge)
+		{
+			int[] array = canvas.EdgePaintCis();
+			if (array.Length == 0)
+			{
+				base.capi.ShowChatMessage(Loc.L("err-refine-empty-edge"));
+				return;
+			}
+			int[] array2 = new int[array.Length];
+			int[] array3 = new int[array.Length];
+			for (int i = 0; i < array.Length; i++)
+			{
+				array2[i] = array[i] % canvas.Gw;
+				array3[i] = array[i] / canvas.Gw;
+			}
+			base.capi.Network.GetChannel("freeforgeforge").SendPacket<RefineStrokeMessage>(new RefineStrokeMessage
+			{
+				Xs = array2,
+				Zs = array3,
+				ExpectHash = hash,
+				Edge = true,
+				Brush = true
+			});
+			canvas.ClearEdgePaint();
+			((GuiDialog)this).TryClose();
+			return;
+		}
+		if (shapeLocked)
+		{
+			base.capi.TriggerIngameError((object)this, "err-refine-stage", Loc.L("err-refine-stage"));
+			return;
+		}
+		if (mode == RefineMode.Erase)
+		{
+			int[] array4 = canvas.EraseCis();
+			if (array4.Length == 0)
+			{
+				base.capi.ShowChatMessage(Loc.L("err-refine-empty-paint"));
+				return;
+			}
+			int[] array5 = new int[array4.Length];
+			int[] array6 = new int[array4.Length];
+			for (int j = 0; j < array4.Length; j++)
+			{
+				array5[j] = array4[j] % canvas.Gw;
+				array6[j] = array4[j] / canvas.Gw;
+			}
+			base.capi.Network.GetChannel("freeforgeforge").SendPacket<RefineStrokeMessage>(new RefineStrokeMessage
+			{
+				Xs = array5,
+				Zs = array6,
+				ExpectHash = hash,
+				Brush = true,
+				Line = false,
+				Side = canvas.Side
+			});
+			((GuiDialog)this).TryClose();
+			return;
+		}
+		if (!canvas.HasLine)
+		{
+			base.capi.ShowChatMessage(Loc.L("err-refine-line"));
+			return;
+		}
+		if (canvas.RemovedCount > canvas.AllowanceSub)
+		{
+			base.capi.TriggerIngameError((object)this, "err-refine-limit", Loc.L("err-refine-limit", WeaponRefine.PercentRemain(canvas.AllowanceSub, Math.Max(1, canvas.BaselineSub))));
+			return;
+		}
+		int[] xs = canvas.PointXs();
+		int[] zs = canvas.PointZs();
+		base.capi.Network.GetChannel("freeforgeforge").SendPacket<RefineStrokeMessage>(new RefineStrokeMessage
+		{
+			Xs = xs,
+			Zs = zs,
+			KeepX = 0,
+			KeepZ = 0,
+			ExpectHash = hash,
+			Closed = false,
+			Brush = false,
+			Line = true,
+			Side = canvas.Side
+		});
+		try
+		{
+			if (WeaponRefine.ApplyCut(stack, xs, zs, canvas.Side).Ok)
+			{
+				IClientWorldAccessor world = base.capi.World;
+				if (world != null)
+				{
+					IClientPlayer player = world.Player;
+					if (player != null)
+					{
+						IPlayerInventoryManager inventoryManager = ((IPlayer)player).InventoryManager;
+						if (inventoryManager != null)
+						{
+							ItemSlot activeHotbarSlot = inventoryManager.ActiveHotbarSlot;
+							if (activeHotbarSlot != null)
+							{
+								activeHotbarSlot.MarkDirty();
+							}
+						}
+					}
+				}
+				IClientWorldAccessor world2 = base.capi.World;
+				if (world2 != null)
+				{
+					IClientPlayer player2 = world2.Player;
+					if (player2 != null)
+					{
+						EntityPlayer entity = ((IPlayer)player2).Entity;
+						if (entity != null)
+						{
+							ItemSlot rightHandItemSlot = ((EntityAgent)entity).RightHandItemSlot;
+							if (rightHandItemSlot != null)
+							{
+								rightHandItemSlot.MarkDirty();
+							}
+						}
+					}
+				}
+			}
+		}
+		catch (Exception ex)
+		{
+			((ICoreAPI)base.capi).Logger.Warning("[freeforge] 本地裁切失败（等服务端同步）: " + ex.Message);
+		}
+		canvas.CommitCutLocal(canvas.Side);
+		UpdateStat();
+		if (preview != null)
+		{
+			preview.Invalidate();
+		}
+	}
+
+	public override void OnKeyDown(KeyEvent args)
+	{
+		((GuiDialog)this).OnKeyDown(args);
+		if (args.KeyCode == 53)
+		{
+			canvas.RemoveLastPoint();
+			args.Handled = true;
+		}
+		else if (args.KeyCode == 108 && CtrlHeld())
+		{
+			canvas.UndoSection();
+			RefreshModeUi();
+			UpdateStat();
+			args.Handled = true;
+		}
+		else if (args.KeyCode == 107 && CtrlHeld())
+		{
+			canvas.RedoSection();
+			RefreshModeUi();
+			UpdateStat();
+			args.Handled = true;
+		}
+		else if (args.KeyCode == 50)
+		{
+			((GuiDialog)this).TryClose();
+			args.Handled = true;
+		}
+	}
+
+	private bool CtrlHeld()
+	{
+		try
+		{
+			bool[] keyboardKeyState = base.capi.Input.KeyboardKeyState;
+			return keyboardKeyState[3] || keyboardKeyState[4];
+		}
+		catch
+		{
+			return false;
+		}
+	}
+
+	private void OnTitleBarClose()
+	{
+		((GuiDialog)this).TryClose();
+	}
 }

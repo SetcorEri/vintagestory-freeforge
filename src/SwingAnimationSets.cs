@@ -1,284 +1,350 @@
+/// <summary>挥砍动作组：按武器类型/伤害模式挑动画。</summary>
+
 using System;
 using System.Collections.Generic;
-using HarmonyLib;
 using Vintagestory.API.Common;
-using Vintagestory.GameContent;
+using Vintagestory.API.Datastructures;
 
-namespace Freeforge
+namespace Freeforge;
+
+public static class SwingAnimationSets
 {
-    /// <summary>
-    /// 官方挥砍动作组。玩家选定后只把 id 写进这一把武器的属性里（ffSwingSet），
-    /// 跟着物品走，重进世界也在。
-    ///
-    /// 规则：
-    ///   斩击模式用 Slash 组，突刺模式用 Pierce 组；某个组没配就保持武器自带的动作。
-    ///   伤害类型不跟着动作组变，仍然由现有的斩/刺模式决定。
-    ///
-    /// 动作代码全部来自原版 itemtypes：剑（onehandthreehit）、斧/锤（onehandtwohit）、
-    /// 短刀（knifethreestab）、矛（spearhit）。要加新组就在 All 里加一条。
-    /// </summary>
-    public static class SwingAnimationSets
-    {
-        /// <summary>武器属性键：选中的动作组 id。</summary>
-        public const string Attr = "ffSwingSet";
-        public const string DefaultId = "default";
+	public sealed class SwingSet
+	{
+		public string Id;
 
-        public sealed class SwingSet
-        {
-            public string Id;
-            public string NameKey;
-            public HeldAttackDamageMode Slash;
-            public HeldAttackDamageMode Pierce;
+		public string NameKey;
 
-            private string[] codes;
+		public HeldAttackDamageMode Slash;
 
-            /// <summary>本组收录的动作代码（默认组用来做旧存档兜底）。</summary>
-            public string[] Codes { get { return codes; } }
+		public HeldAttackDamageMode Pierce;
 
-            public HeldAttackDamageMode For(EnumDamageType type)
-            {
-                if (type == EnumDamageType.SlashingAttack) return Slash;
-                if (type == EnumDamageType.PiercingAttack) return Pierce;
-                return null;
-            }
+		private string[] codes;
 
-            /// <summary>这条动画是不是本组里的片段（带 -fp 之类后缀也算）。</summary>
-            public bool Matches(string anim)
-            {
-                if (string.IsNullOrEmpty(anim) || codes == null) return false;
-                for (int i = 0; i < codes.Length; i++)
-                {
-                    if (anim.StartsWith(codes[i], StringComparison.OrdinalIgnoreCase)) return true;
-                }
-                return false;
-            }
+		public string[] Codes => codes;
 
-            internal void BuildCodes()
-            {
-                List<string> list = new List<string>();
-                Collect(Slash, list);
-                Collect(Pierce, list);
-                codes = list.ToArray();
-            }
+		public HeldAttackDamageMode For(EnumDamageType type)
+		{
+			//IL_0000: Unknown result type (might be due to invalid IL or missing references)
+			//IL_0002: Invalid comparison between Unknown and I4
+			//IL_000b: Unknown result type (might be due to invalid IL or missing references)
+			//IL_000d: Invalid comparison between Unknown and I4
+			if ((int)type == 3)
+			{
+				return Slash;
+			}
+			if ((int)type == 4)
+			{
+				return Pierce;
+			}
+			return null;
+		}
 
-            private static void Collect(HeldAttackDamageMode mode, List<string> into)
-            {
-                if (mode == null) return;
-                Add(mode.HeldTpHitAnimation, into);
-                Add(mode.HeldTpHitCombo, into);
-                Add(mode.HeldTpHitComboHigh, into);
-                Add(mode.HeldTpHitComboMid, into);
-                Add(mode.HeldTpHitComboLow, into);
-            }
+		public bool Matches(string anim)
+		{
+			if (string.IsNullOrEmpty(anim) || codes == null)
+			{
+				return false;
+			}
+			for (int i = 0; i < codes.Length; i++)
+			{
+				if (anim.StartsWith(codes[i], StringComparison.OrdinalIgnoreCase))
+				{
+					return true;
+				}
+			}
+			return false;
+		}
 
-            private static void Add(string code, List<string> into)
-            {
-                if (string.IsNullOrEmpty(code)) return;
-                for (int i = 0; i < into.Count; i++) if (into[i] == code) return;
-                into.Add(code);
-            }
+		internal void BuildCodes()
+		{
+			List<string> list = new List<string>();
+			Collect(Slash, list);
+			Collect(Pierce, list);
+			codes = list.ToArray();
+		}
 
-            private static void Add(string[] codes, List<string> into)
-            {
-                if (codes == null) return;
-                for (int i = 0; i < codes.Length; i++) Add(codes[i], into);
-            }
-        }
+		private static void Collect(HeldAttackDamageMode mode, List<string> into)
+		{
+			if (mode != null)
+			{
+				Add(mode.HeldTpHitAnimation, into);
+				Add(mode.HeldTpHitCombo, into);
+				Add(mode.HeldTpHitComboHigh, into);
+				Add(mode.HeldTpHitComboMid, into);
+				Add(mode.HeldTpHitComboLow, into);
+			}
+		}
 
-        private static string[] Combo(string prefix, int count, string aim)
-        {
-            string[] arr = new string[count];
-            for (int i = 0; i < count; i++) arr[i] = prefix + (i + 1) + aim;
-            return arr;
-        }
+		private static void Add(string code, List<string> into)
+		{
+			if (string.IsNullOrEmpty(code))
+			{
+				return;
+			}
+			for (int i = 0; i < into.Count; i++)
+			{
+				if (into[i] == code)
+				{
+					return;
+				}
+			}
+			into.Add(code);
+		}
 
-        private static HeldAttackDamageMode Mode(EnumDamageType type, string ready, string single,
-            string[] high, string[] mid, string[] low)
-        {
-            return new HeldAttackDamageMode(type, ready, single, null, high, mid, low);
-        }
+		private static void Add(string[] codes, List<string> into)
+		{
+			if (codes != null)
+			{
+				for (int i = 0; i < codes.Length; i++)
+				{
+					Add(codes[i], into);
+				}
+			}
+		}
+	}
 
-        // ---- 原版动作表 ----
+	/// <summary>武器属性键：选中的动作组 id。</summary>
+	public const string Attr = "ffSwingSet";
 
-        private static readonly string[] SwordHigh = Combo("onehandthreehit", 3, "high");
-        private static readonly string[] SwordMid = Combo("onehandthreehit", 3, "mid");
-        private static readonly string[] SwordLow = Combo("onehandthreehit", 3, "low");
+	public const string DefaultId = "default";
 
-        private static readonly string[] StabHigh = Combo("onehandedstab", 3, "high");
-        private static readonly string[] StabMid = Combo("onehandedstab", 3, "mid");
-        private static readonly string[] StabLow = Combo("onehandedstab", 3, "low");
+	private static readonly string[] SwordHigh = Combo("onehandthreehit", 3, "high");
 
-        private static readonly string[] TwoHigh = Combo("onehandtwohit", 2, "high");
-        private static readonly string[] TwoMid = Combo("onehandtwohit", 2, "mid");
-        private static readonly string[] TwoLow = Combo("onehandtwohit", 2, "low");
+	private static readonly string[] SwordMid = Combo("onehandthreehit", 3, "mid");
 
-        private static readonly string[] KnifeHigh = Combo("knifethreestab", 3, "high");
-        private static readonly string[] KnifeMid = Combo("knifethreestab", 3, "mid");
-        private static readonly string[] KnifeLow = Combo("knifethreestab", 3, "low");
+	private static readonly string[] SwordLow = Combo("onehandthreehit", 3, "low");
 
-        private static readonly string[] FalxHigh = Combo("falxcut", 2, "high");
-        private static readonly string[] FalxMid = Combo("falxcut", 2, "mid");
-        private static readonly string[] FalxLow = Combo("falxcut", 2, "low");
+	private static readonly string[] StabHigh = Combo("onehandedstab", 3, "high");
 
-        /// <summary>武器 itemtype 里没选动作组时实际会用的那两套，攻速缩放按它兜底。</summary>
-        private static readonly HeldAttackDamageMode DefaultSlash =
-            Mode(EnumDamageType.SlashingAttack, "weaponready", null, SwordHigh, SwordMid, SwordLow);
+	private static readonly string[] StabMid = Combo("onehandedstab", 3, "mid");
 
-        private static readonly HeldAttackDamageMode DefaultPierce =
-            Mode(EnumDamageType.PiercingAttack, "helditemreadyslant", null, StabHigh, StabMid, StabLow);
+	private static readonly string[] StabLow = Combo("onehandedstab", 3, "low");
 
-        public static readonly List<SwingSet> All = new List<SwingSet>
-        {
-            Set("sword", "swingset-sword",
-                Mode(EnumDamageType.SlashingAttack, "weaponready", null, SwordHigh, SwordMid, SwordLow),
-                Mode(EnumDamageType.PiercingAttack, "helditemreadyslant", null, StabHigh, StabMid, StabLow)),
+	private static readonly string[] TwoHigh = Combo("onehandtwohit", 2, "high");
 
-            Set("falx", "swingset-falx",
-                Mode(EnumDamageType.SlashingAttack, "weaponready", "falx", FalxHigh, FalxMid, FalxLow),
-                null),
+	private static readonly string[] TwoMid = Combo("onehandtwohit", 2, "mid");
 
-            Set("axe", "swingset-axe",
-                Mode(EnumDamageType.SlashingAttack, "weaponready", "axechop", TwoHigh, TwoMid, TwoLow),
-                null),
+	private static readonly string[] TwoLow = Combo("onehandtwohit", 2, "low");
 
-            Set("club", "swingset-club",
-                Mode(EnumDamageType.SlashingAttack, "clubready", "breaktool", null, null, null),
-                null),
+	private static readonly string[] KnifeHigh = Combo("knifethreestab", 3, "high");
 
-            Set("knife", "swingset-knife",
-                Mode(EnumDamageType.SlashingAttack, "bladeready", "knifecut", null, null, null),
-                Mode(EnumDamageType.PiercingAttack, "bladeready", null, KnifeHigh, KnifeMid, KnifeLow)),
+	private static readonly string[] KnifeMid = Combo("knifethreestab", 3, "mid");
 
-            Set("spear", "swingset-spear",
-                null,
-                Mode(EnumDamageType.PiercingAttack, "spearidle", "spearhit", null, null, null)),
-        };
+	private static readonly string[] KnifeLow = Combo("knifethreestab", 3, "low");
 
-        private static readonly Dictionary<string, SwingSet> ById = BuildIndex();
+	private static readonly string[] FalxHigh = Combo("falxcut", 2, "high");
 
-        private static SwingSet Set(string id, string nameKey, HeldAttackDamageMode slash, HeldAttackDamageMode pierce)
-        {
-            SwingSet set = new SwingSet();
-            set.Id = id;
-            set.NameKey = nameKey;
-            set.Slash = slash;
-            set.Pierce = pierce;
-            set.BuildCodes();
-            return set;
-        }
+	private static readonly string[] FalxMid = Combo("falxcut", 2, "mid");
 
-        private static Dictionary<string, SwingSet> BuildIndex()
-        {
-            Dictionary<string, SwingSet> map = new Dictionary<string, SwingSet>(StringComparer.OrdinalIgnoreCase);
-            foreach (SwingSet set in All) map[set.Id] = set;
-            return map;
-        }
+	private static readonly string[] FalxLow = Combo("falxcut", 2, "low");
 
-        private static readonly string[] DefaultCodes = BuildDefaultCodes();
+	private static readonly HeldAttackDamageMode DefaultSlash = Mode((EnumDamageType)3, "weaponready", null, SwordHigh, SwordMid, SwordLow);
 
-        private static string[] BuildDefaultCodes()
-        {
-            List<string> list = new List<string>();
-            SwingSet temp = Set("default", "swingset-default", DefaultSlash, DefaultPierce);
-            for (int i = 0; i < temp.Codes.Length; i++) list.Add(temp.Codes[i]);
-            return list.ToArray();
-        }
+	private static readonly HeldAttackDamageMode DefaultPierce = Mode((EnumDamageType)4, "helditemreadyslant", null, StabHigh, StabMid, StabLow);
 
-        /// <summary>这把武器选的动作组；没选（或失效）返回 null。</summary>
-        public static SwingSet Get(ItemStack stack)
-        {
-            string id = stack?.Attributes?.GetString(Attr, null);
-            if (string.IsNullOrEmpty(id) || id == DefaultId) return null;
-            return ById.TryGetValue(id, out SwingSet set) ? set : null;
-        }
+	public static readonly List<SwingSet> All = new List<SwingSet>
+	{
+		Set("sword", "swingset-sword", Mode((EnumDamageType)3, "weaponready", null, SwordHigh, SwordMid, SwordLow), Mode((EnumDamageType)4, "helditemreadyslant", null, StabHigh, StabMid, StabLow)),
+		Set("falx", "swingset-falx", Mode((EnumDamageType)3, "weaponready", "falx", FalxHigh, FalxMid, FalxLow), null),
+		Set("axe", "swingset-axe", Mode((EnumDamageType)3, "weaponready", "axechop", TwoHigh, TwoMid, TwoLow), null),
+		Set("club", "swingset-club", Mode((EnumDamageType)3, "clubready", "breaktool", null, null, null), null),
+		Set("knife", "swingset-knife", Mode((EnumDamageType)3, "bladeready", "knifecut", null, null, null), Mode((EnumDamageType)4, "bladeready", null, KnifeHigh, KnifeMid, KnifeLow)),
+		Set("spear", "swingset-spear", null, Mode((EnumDamageType)4, "spearidle", "spearhit", null, null, null))
+	};
 
-        public static string CurrentId(ItemStack stack)
-        {
-            string id = stack?.Attributes?.GetString(Attr, null);
-            if (string.IsNullOrEmpty(id)) return DefaultId;
-            return Get(stack) != null ? id : DefaultId;
-        }
+	private static readonly Dictionary<string, SwingSet> ById = BuildIndex();
 
-        /// <summary>物品面板显示用；没选返回 null。</summary>
-        public static string CurrentName(ItemStack stack)
-        {
-            SwingSet set = Get(stack);
-            return set == null ? null : Loc.L(set.NameKey);
-        }
+	private static readonly string[] DefaultCodes = BuildDefaultCodes();
 
-        public static string NameOf(string id)
-        {
-            if (string.IsNullOrEmpty(id) || id == DefaultId) return Loc.L("swingset-default");
-            return ById.TryGetValue(id, out SwingSet set) ? Loc.L(set.NameKey) : id;
-        }
+	private static string[] Combo(string prefix, int count, string aim)
+	{
+		string[] array = new string[count];
+		for (int i = 0; i < count; i++)
+		{
+			array[i] = prefix + (i + 1) + aim;
+		}
+		return array;
+	}
 
-        public static bool Exists(string id)
-        {
-            return !string.IsNullOrEmpty(id) && (id == DefaultId || ById.ContainsKey(id));
-        }
+	private static HeldAttackDamageMode Mode(EnumDamageType type, string ready, string single, string[] high, string[] mid, string[] low)
+	{
+		//IL_0000: Unknown result type (might be due to invalid IL or missing references)
+		//IL_0009: Unknown result type (might be due to invalid IL or missing references)
+		//IL_000f: Expected Obj, but got Unknown
+		return new HeldAttackDamageMode(type, ready, single, (string[])null, high, mid, low);
+	}
 
-        /// <summary>当前模式该用的动作组；没选或该模式没配返回 null，调用方保持原样。</summary>
-        public static HeldAttackDamageMode Resolve(ItemStack stack, EnumDamageType type)
-        {
-            SwingSet set = Get(stack);
-            return set == null ? null : set.For(type);
-        }
+	private static SwingSet Set(string id, string nameKey, HeldAttackDamageMode slash, HeldAttackDamageMode pierce)
+	{
+		SwingSet swingSet = new SwingSet();
+		swingSet.Id = id;
+		swingSet.NameKey = nameKey;
+		swingSet.Slash = slash;
+		swingSet.Pierce = pierce;
+		swingSet.BuildCodes();
+		return swingSet;
+	}
 
-        /// <summary>这条动画是不是这把武器该缩放的挥砍片段。</summary>
-        public static bool IsSwingAnim(ItemStack stack, string anim)
-        {
-            if (string.IsNullOrEmpty(anim)) return false;
+	private static Dictionary<string, SwingSet> BuildIndex()
+	{
+		Dictionary<string, SwingSet> dictionary = new Dictionary<string, SwingSet>(StringComparer.OrdinalIgnoreCase);
+		foreach (SwingSet item in All)
+		{
+			dictionary[item.Id] = item;
+		}
+		return dictionary;
+	}
 
-            SwingSet set = Get(stack);
-            if (set != null && set.Matches(anim)) return true;
+	private static string[] BuildDefaultCodes()
+	{
+		List<string> list = new List<string>();
+		SwingSet swingSet = Set("default", "swingset-default", DefaultSlash, DefaultPierce);
+		for (int i = 0; i < swingSet.Codes.Length; i++)
+		{
+			list.Add(swingSet.Codes[i]);
+		}
+		return list.ToArray();
+	}
 
-            // 动作组只配了一半时（比如斧只在斩模式配了动作），另一半仍走武器自带动作
-            for (int i = 0; i < DefaultCodes.Length; i++)
-            {
-                if (anim.StartsWith(DefaultCodes[i], StringComparison.OrdinalIgnoreCase)) return true;
-            }
-            return false;
-        }
+	/// <summary>这把武器选的动作组；没选（或失效）返回 null。</summary>
+	public static SwingSet Get(ItemStack stack)
+	{
+		object obj;
+		if (stack == null)
+		{
+			obj = null;
+		}
+		else
+		{
+			ITreeAttribute attributes = stack.Attributes;
+			obj = ((attributes != null) ? attributes.GetString("ffSwingSet", (string)null) : null);
+		}
+		string text = (string)obj;
+		if (string.IsNullOrEmpty(text) || text == "default")
+		{
+			return null;
+		}
+		if (!ById.TryGetValue(text, out var value))
+		{
+			return null;
+		}
+		return value;
+	}
 
-        /// <summary>把选择写进手上这一把；返回 false 表示 id 不认识。</summary>
-        public static bool Apply(ItemSlot slot, string id, out string displayName)
-        {
-            displayName = null;
-            ItemStack stack = slot?.Itemstack;
-            if (stack?.Collectible is not ItemForgedWeapon) return false;
+	public static string CurrentId(ItemStack stack)
+	{
+		object obj;
+		if (stack == null)
+		{
+			obj = null;
+		}
+		else
+		{
+			ITreeAttribute attributes = stack.Attributes;
+			obj = ((attributes != null) ? attributes.GetString("ffSwingSet", (string)null) : null);
+		}
+		string text = (string)obj;
+		if (string.IsNullOrEmpty(text))
+		{
+			return "default";
+		}
+		if (Get(stack) == null)
+		{
+			return "default";
+		}
+		return text;
+	}
 
-            if (string.IsNullOrEmpty(id) || id == DefaultId)
-            {
-                stack.Attributes.RemoveAttribute(Attr);
-                displayName = Loc.L("swingset-default");
-                slot.MarkDirty();
-                return true;
-            }
+	/// <summary>物品面板显示用；没选返回 null。</summary>
+	public static string CurrentName(ItemStack stack)
+	{
+		SwingSet swingSet = Get(stack);
+		if (swingSet != null)
+		{
+			return Loc.L(swingSet.NameKey);
+		}
+		return null;
+	}
 
-            if (!ById.TryGetValue(id, out SwingSet set)) return false;
+	public static string NameOf(string id)
+	{
+		if (string.IsNullOrEmpty(id) || id == "default")
+		{
+			return Loc.L("swingset-default");
+		}
+		if (!ById.TryGetValue(id, out var value))
+		{
+			return id;
+		}
+		return Loc.L(value.NameKey);
+	}
 
-            stack.Attributes.SetString(Attr, set.Id);
-            displayName = Loc.L(set.NameKey);
-            slot.MarkDirty();
-            return true;
-        }
-    }
+	public static bool Exists(string id)
+	{
+		if (!string.IsNullOrEmpty(id))
+		{
+			if (!(id == "default"))
+			{
+				return ById.ContainsKey(id);
+			}
+			return true;
+		}
+		return false;
+	}
 
-    /// <summary>
-    /// 原版 DamageModes 的 GetDamageMode 是唯一选动作的入口：
-    /// 剑、斧、锤、矛都是从这里拿 combo 列表。这里按武器属性换成玩家选的组，
-    /// 伤害类型保持原值，所以只换动作、不换伤害。
-    /// </summary>
-    [HarmonyPatch(typeof(CollectibleBehaviorDamageModes), "GetDamageMode")]
-    public static class PatchDamageModeSwingSet
-    {
-        private static void Postfix(ItemStack stack, ref HeldAttackDamageMode __result)
-        {
-            if (__result == null) return;
-            if (stack?.Collectible is not ItemForgedWeapon) return;
+	/// <summary>当前模式该用的动作组；没选或该模式没配返回 null，调用方保持原样。</summary>
+	public static HeldAttackDamageMode Resolve(ItemStack stack, EnumDamageType type)
+	{
+		//IL_000b: Unknown result type (might be due to invalid IL or missing references)
+		return Get(stack)?.For(type);
+	}
 
-            HeldAttackDamageMode mode = SwingAnimationSets.Resolve(stack, __result.DamageType);
-            if (mode != null) __result = mode;
-        }
-    }
+	/// <summary>这条动画是不是这把武器该缩放的挥砍片段。</summary>
+	public static bool IsSwingAnim(ItemStack stack, string anim)
+	{
+		if (string.IsNullOrEmpty(anim))
+		{
+			return false;
+		}
+		SwingSet swingSet = Get(stack);
+		if (swingSet != null && swingSet.Matches(anim))
+		{
+			return true;
+		}
+		for (int i = 0; i < DefaultCodes.Length; i++)
+		{
+			if (anim.StartsWith(DefaultCodes[i], StringComparison.OrdinalIgnoreCase))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/// <summary>把选择写进手上这一把；返回 false 表示 id 不认识。</summary>
+	public static bool Apply(ItemSlot slot, string id, out string displayName)
+	{
+		displayName = null;
+		ItemStack val = ((slot != null) ? slot.Itemstack : null);
+		if (!(((val != null) ? val.Collectible : null) is ItemForgedWeapon))
+		{
+			return false;
+		}
+		if (string.IsNullOrEmpty(id) || id == "default")
+		{
+			val.Attributes.RemoveAttribute("ffSwingSet");
+			displayName = Loc.L("swingset-default");
+			slot.MarkDirty();
+			return true;
+		}
+		if (!ById.TryGetValue(id, out var value))
+		{
+			return false;
+		}
+		val.Attributes.SetString("ffSwingSet", value.Id);
+		displayName = Loc.L(value.NameKey);
+		slot.MarkDirty();
+		return true;
+	}
 }
