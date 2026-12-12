@@ -11,11 +11,20 @@
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <!-- 游戏安装目录，可用 -p:GameDir=... 覆盖 -->
-    <GameDir Condition="'$(GameDir)' == ''">E:\复古物语\1.23.bata</GameDir>
+    <GameDir Condition="'$(GameDir)' == ''">E:\复古物语\1.23.bata-pre.3</GameDir>
   </PropertyGroup>
 
   <ItemGroup>
     <Compile Include="src\**\*.cs" />
+  </ItemGroup>
+
+  <!-- 这三个是 0.6.x 旧架构的文件，成员已经拆到 AnvilLong / AnvilFreeforge / PatchAnvil* 里。
+       为了留档没有删，只是排除在编译之外；删掉这三行就会重新出现 CS0111 重复定义。如果仓库里没有
+       这些文件，下面三行是无害的空操作。 -->
+  <ItemGroup>
+    <Compile Remove="src\AnvilLongWorkspace.cs" />
+    <Compile Remove="src\AnvilFreeforgePatch.cs" />
+    <Compile Remove="src\BilletRenderPatch.cs" />
   </ItemGroup>
 
   <ItemGroup>
