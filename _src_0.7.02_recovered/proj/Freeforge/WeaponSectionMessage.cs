@@ -1,0 +1,11 @@
+using ProtoBuf;
+using Vintagestory.API.Server;
+
+namespace Freeforge;
+
+[ProtoContract]
+public class WeaponSectionMessage : INetworkMessage
+{
+	[ProtoMember(1)]
+	public float[] Data { get; set; }
+}

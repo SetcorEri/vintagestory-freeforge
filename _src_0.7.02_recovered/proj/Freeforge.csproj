@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>Freeforge</AssemblyName>
+    <GenerateAssemblyInfo>False</GenerateAssemblyInfo>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+  <PropertyGroup>
+    <LangVersion>14.0</LangVersion>
+    <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
+    <CheckForOverflowUnderflow>False</CheckForOverflowUnderflow>
+  </PropertyGroup>
+  <PropertyGroup />
+  <ItemGroup />
+  <ItemGroup>
+    <Reference Include="VintagestoryAPI" />
+    <Reference Include="VSSurvivalMod" />
+    <Reference Include="VintagestoryLib" />
+    <Reference Include="0Harmony" />
+    <Reference Include="Newtonsoft.Json" />
+    <Reference Include="protobuf-net" />
+    <Reference Include="VSEssentials" />
+  </ItemGroup>
+</Project>
