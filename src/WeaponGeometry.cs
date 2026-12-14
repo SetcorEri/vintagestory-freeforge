@@ -1194,7 +1194,10 @@ namespace Freeforge
             List<WeaponRefine.CutRec> cutsEarly = WeaponRefine.LoadCuts(stack);
             Mask2D refinedEarly = WeaponRefine.LoadMask(stack, source, p);
             bool anyRefine = refinedEarly != null || cutsEarly.Count > 0;
-            if (cube && !anyRefine) return EmitVoxelBoxes(capi, stack, p, thin);
+            // 方块外观：不再走平滑场。平滑场（Surface Nets）会沿轮廓倒角收薄，
+            // 边缘被削成"中间宽两边刃口收窄"的体积感，切面也不平。
+            // 切面统一交给网格裁剪（PlaneCut.ClipMesh）做平整，外观保持方块。
+            return EmitVoxelBoxes(capi, stack, p, thin);
 
             // 精修留下的 1/64 掩码在这里参与建场：体素只能表达整格，
             // 掩码才能把轮廓裁到 1/64（0.25 体素台阶）。没有掩码就是纯体素轮廓。

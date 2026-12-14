@@ -263,7 +263,7 @@ namespace Freeforge
             if (mesh == null) return null;
 
             // 平面切割：手上这把也要按刀口裁，切面才跟面板预览一样是平的
-            mesh = ApplyPlaneCuts(stack, mesh);
+            mesh = ApplyPlaneCuts(capi, stack, mesh);
             if (mesh == null) return null;
 
             // ItemWorkItem.GenMesh 的坐标约定是死的：每个体素占 1/16 格，
@@ -303,12 +303,14 @@ namespace Freeforge
             return mesh;
         }
 
+        private static bool planeDiagDone;
+
         /// <summary>
         /// 平面切割：按刀口历史把手上的网格逐平面裁掉，并在切面上封平。
         /// 平面是竖直的（法线水平），y 方向的偏移不影响判断。
         /// 刀口坐标是细格（1 体素 = 4 细格），网格是 1 体素 = 1/16 格，所以除以 64。
         /// </summary>
-        private static MeshData ApplyPlaneCuts(ItemStack stack, MeshData mesh)
+        private static MeshData ApplyPlaneCuts(ICoreClientAPI capi, ItemStack stack, MeshData mesh)
         {
             if (stack?.Attributes == null || mesh == null) return mesh;
 
@@ -342,6 +344,15 @@ namespace Freeforge
 
             int capTex = (mesh.TextureIds != null && mesh.TextureIds.Length > 0) ? mesh.TextureIds[0] : 0;
             MeshData clipped = PlaneCut.ClipMesh(mesh, planes, capTex, 0.5f, 0.5f);
+            if (!planeDiagDone)
+            {
+                planeDiagDone = true;
+                PlaneCut.Plane p0 = planes[0];
+                capi?.Logger?.Notification(
+                    "[ff] 平面裁剪 cuts={0} planes={1} verts={2}->{3} n0=({4:0.###},{5:0.###},{6:0.###}) D0={7:0.###} tex={8}",
+                    cuts.Count, planes.Count, mesh.VerticesCount,
+                    (clipped != null) ? clipped.VerticesCount : -1, p0.Nx, p0.Ny, p0.Nz, p0.D, capTex);
+            }
             // 裁空了（数据异常）就退回原网格，别让手上空着
             return clipped ?? mesh;
         }
