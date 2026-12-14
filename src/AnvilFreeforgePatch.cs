@@ -109,6 +109,9 @@ namespace Freeforge
 
             ItemStack stack = new ItemStack(item, 1);
             stack.Attributes.SetBytes("voxels", BlockEntityAnvil.serializeVoxels(voxels));
+            // 从武器砧上取下来的那一刻就是平滑外观：方块外观表达不了锻出来的斜面和之后要敲的刃口，
+            // 先切成平滑，玩家后面画刃线、敲薄都能立刻看到效果，不用再记指令
+            stack.Attributes.SetString(WeaponGeometry.RenderModeAttr, WeaponGeometry.ModeSmooth);
 
             float temp = src.Collectible.GetTemperature(world, src);
             item.SetTemperature(world, stack, temp, true);

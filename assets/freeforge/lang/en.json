@@ -220,13 +220,10 @@
   "ui-refine-stat-erase": "Fine mode: {0}% picked · {1}% left this forging",
   "ui-refine-stat": "Outline: {2} · this pass removes {0}% · {1}% left this forging",
   "ui-refine-stat-none": "Outline: {0} · click out the silhouette first",
-  "ui-refine-stat-plane-pick": "Plane cut: start set · click the end point on the model",
-  "ui-refine-stat-plane-ready": "Plane cut: 2 points set · hover the side to remove, left-click to confirm",
-  "ui-refine-side-plane": "plane cut",
   "ui-refine-stat-over": "Outline: {2} · this pass needs {0}%, over the {1}% left; split it into a few passes",
   "ui-refine-hint": "Two points make a line, three make an arc. Right-click to cut. The side your cursor rests on is the side that gets ground away. Edge mode only records where the edge is, without grinding.",
   "ui-refine-stat-head": "{0} | {1}",
-  "ui-refine-hint-cut": "Left-click the start point, then the end point to define the cutting plane; hover the side to remove to preview, then left-click to confirm. Right-drag rotates, middle-drag pans, wheel zooms.",
+  "ui-refine-hint-cut": "Click 1 = start, click 2 = end, click 3 = confirm: the side your cursor is on gets cut away. Ctrl+Z undoes the last step.",
   "ui-refine-hint-erase": "On the model, hold left-click and drag to paint the cells you want gone; click a painted cell again to undo it.",
   "ui-refine-hint-edge": "Hovering the material highlights the cell to be painted; hold left mouse to paint and release to finish one stroke (one undo step per stroke). Paint the same spot again to clear it.",
   "ui-refine-hint-section": "Drag empty space = box a new section (snaps to voxels); clicking a section only selects it - dragging the body does not move it. Move with an arrow (one axis) or the green square (free); rotate with the orange ring (max 15 deg). To bend: rotate a big section first, then box a small part of the bent shape and rotate it again - the newer section moves with its parent.",
@@ -260,3 +257,4 @@
   "msg-section-done": "Applied {0} section bend(s)",
   "msg-section-cleared": "Sections cleared"
 }
+

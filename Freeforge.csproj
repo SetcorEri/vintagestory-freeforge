@@ -18,15 +18,6 @@
     <Compile Include="src\**\*.cs" />
   </ItemGroup>
 
-  <!-- 这三个是 0.6.x 旧架构的文件，成员已经拆到 AnvilLong / AnvilFreeforge / PatchAnvil* 里。
-       为了留档没有删，只是排除在编译之外；删掉这三行就会重新出现 CS0111 重复定义。如果仓库里没有
-       这些文件，下面三行是无害的空操作。 -->
-  <ItemGroup>
-    <Compile Remove="src\AnvilLongWorkspace.cs" />
-    <Compile Remove="src\AnvilFreeforgePatch.cs" />
-    <Compile Remove="src\BilletRenderPatch.cs" />
-  </ItemGroup>
-
   <ItemGroup>
     <Reference Include="VintagestoryAPI">
       <HintPath>$(GameDir)\VintagestoryAPI.dll</HintPath>

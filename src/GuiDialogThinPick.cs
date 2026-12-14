@@ -1,66 +1,73 @@
-/// <summary>敲薄档位选择对话框（0.75 / 0.5 / 0.25 / 不敲）。</summary>
-
 using System;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 
-namespace Freeforge;
-
-public class GuiDialogThinPick : GuiDialog
+namespace Freeforge
 {
-	private readonly Action<float> onPick;
+    /// <summary>
+    /// 整体敲薄选择框：在武器砧上把整块料按档位压薄，刃口才会有"薄铁皮"的观感。
+    /// 布局照抄动作选择框：根用 AutosizedMainDialog，背景另开一份 bounds（两者不能是同一个实例）。
+    /// </summary>
+    public class GuiDialogThinPick : GuiDialog
+    {
+        private readonly Action<float> onPick;
 
-	private static readonly float[] Steps = new float[4] { 0.75f, 0.5f, 0.25f, 0f };
+        public override string ToggleKeyCombinationCode => null;
 
-	public override string ToggleKeyCombinationCode => null;
+        private static readonly float[] Steps = { 0.75f, 0.5f, 0.25f, 0f };
 
-	public GuiDialogThinPick(ICoreClientAPI capi, float current, Action<float> onPick)
-		: base(capi)
-	{
-		//IL_01a7: Unknown result type (might be due to invalid IL or missing references)
-		//IL_01be: Expected Obj, but got Unknown
-		//IL_0168: Unknown result type (might be due to invalid IL or missing references)
-		//IL_017f: Expected Obj, but got Unknown
-		this.onPick = onPick;
-		ElementBounds val = ElementStdBounds.DialogBackground().WithFixedPadding(GuiStyle.ElementToDialogPadding, GuiStyle.ElementToDialogPadding);
-		GuiComposer val2 = GuiComposerHelpers.AddDialogTitleBar(GuiComposerHelpers.AddShadedDialogBG(capi.Gui.CreateCompo("thinpicker", ElementStdBounds.AutosizedMainDialog.WithAlignment((EnumDialogArea)6)), val, true, 5.0, 0.75f), Loc.L("ui-thin-title"), (Action)OnTitleBarCloseClicked, (CairoFont)null, (ElementBounds)null, (string)null).BeginChildElements(val);
-		GuiComposerHelpers.AddStaticText(val2, Loc.L("ui-thin-hint"), CairoFont.WhiteSmallText(), ElementBounds.Fixed(0.0, 30.0, 348.0, 22.0), (string)null);
-		int num = 0;
-		float[] steps = Steps;
-		foreach (float num2 in steps)
-		{
-			float value = num2;
-			string text = ((value <= 0.001f) ? Loc.L("ui-thin-restore") : Loc.L("ui-thin-step", value.ToString("0.##")));
-			if (Math.Abs(current - num2) < 0.001f)
-			{
-				text += Loc.L("ui-anim-current");
-			}
-			GuiComposerHelpers.AddButton(val2, text, (ActionConsumable)(() => Pick(value)), ButtonBounds(num++), (EnumButtonStyle)2, (string)null);
-		}
-		GuiComposerHelpers.AddButton(val2, Loc.L("btn-close"), (ActionConsumable)OnCloseClicked, ButtonBounds(num++), (EnumButtonStyle)2, (string)null);
-		((GuiDialog)this).SingleComposer = val2.EndChildElements().Compose(true);
-	}
+        public GuiDialogThinPick(ICoreClientAPI capi, float current, Action<float> onPick) : base(capi)
+        {
+            this.onPick = onPick;
 
-	private ElementBounds ButtonBounds(int index)
-	{
-		return ElementBounds.Fixed((double)(index % 2 * 178), (double)(58 + index / 2 * 34), 170.0, 28.0);
-	}
+            ElementBounds bgBounds = ElementStdBounds.DialogBackground()
+                .WithFixedPadding(GuiStyle.ElementToDialogPadding, GuiStyle.ElementToDialogPadding);
 
-	private bool Pick(float value)
-	{
-		onPick?.Invoke(value);
-		((GuiDialog)this).TryClose();
-		return true;
-	}
+            GuiComposer compo = capi.Gui.CreateCompo("thinpicker", ElementStdBounds.AutosizedMainDialog.WithAlignment(EnumDialogArea.CenterMiddle))
+                .AddShadedDialogBG(bgBounds, true, 5, 0.75f)
+                .AddDialogTitleBar(Loc.L("ui-thin-title"), OnTitleBarCloseClicked)
+                .BeginChildElements(bgBounds);
 
-	private bool OnCloseClicked()
-	{
-		((GuiDialog)this).TryClose();
-		return true;
-	}
+            compo.AddStaticText(Loc.L("ui-thin-hint"), CairoFont.WhiteSmallText(),
+                ElementBounds.Fixed(0, 30, 348, 22));
 
-	private void OnTitleBarCloseClicked()
-	{
-		((GuiDialog)this).TryClose();
-	}
+            int index = 0;
+            foreach (float step in Steps)
+            {
+                float value = step;
+                string label = value <= 0.001f
+                    ? Loc.L("ui-thin-restore")
+                    : Loc.L("ui-thin-step", value.ToString("0.##"));
+                if (Math.Abs(current - step) < 0.001f) label += Loc.L("ui-anim-current");
+                compo.AddButton(label, () => Pick(value), ButtonBounds(index++), EnumButtonStyle.Normal);
+            }
+
+            compo.AddButton(Loc.L("btn-close"), OnCloseClicked, ButtonBounds(index++), EnumButtonStyle.Normal);
+
+            SingleComposer = compo.EndChildElements().Compose();
+        }
+
+        private ElementBounds ButtonBounds(int index)
+        {
+            return ElementBounds.Fixed((index % 2) * 178, 58 + (index / 2) * 34, 170, 28);
+        }
+
+        private bool Pick(float value)
+        {
+            onPick?.Invoke(value);
+            TryClose();
+            return true;
+        }
+
+        private bool OnCloseClicked()
+        {
+            TryClose();
+            return true;
+        }
+
+        private void OnTitleBarCloseClicked()
+        {
+            TryClose();
+        }
+    }
 }
