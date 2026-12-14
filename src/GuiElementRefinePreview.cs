@@ -23,6 +23,9 @@ public class GuiElementRefinePreview : GuiElement
 	/// <summary>直接提交（划线裁切第三下 = 确认）。</summary>
 	public Action OnSubmit;
 
+	/// <summary>切割点或待确认平面变化时通知面板刷新状态行。</summary>
+	public Action OnCutChanged;
+
 	private const int SS = 2;
 
 	private const int BW = 1248;
@@ -141,11 +144,11 @@ public class GuiElementRefinePreview : GuiElement
 
 	private float mcz;
 
-	private readonly float[] vx2 = new float[8];
+	private readonly float[] vx2 = new float[64];
 
-	private readonly float[] vy2 = new float[8];
+	private readonly float[] vy2 = new float[64];
 
-	private readonly float[] vz2 = new float[8];
+	private readonly float[] vz2 = new float[64];
 
 	private readonly bool[] cov = new bool[16];
 
@@ -174,6 +177,81 @@ public class GuiElementRefinePreview : GuiElement
 	private bool opRotating => opGiz == Giz.Rotate;
 
 	private float RingY => (float)src.ThkSub + 0.5f;
+
+	/// <summary>预览空间点。</summary>
+	private class V3
+	{
+		public float X;
+
+		public float Y;
+
+		public float Z;
+
+		public V3(float x, float y, float z)
+		{
+			X = x;
+			Y = y;
+			Z = z;
+		}
+	}
+
+	private sealed class FacePoly
+	{
+		public List<V3> Verts;
+
+		public float Nx;
+
+		public float Ny;
+
+		public float Nz;
+	}
+
+	/// <summary>已提交平面（预览坐标，保留侧为正）。</summary>
+	private readonly List<PlaneCut.Plane> committedPlanes = new List<PlaneCut.Plane>();
+
+	/// <summary>本次绘制生效的全部平面（已提交 + 正在预览的这一刀）。</summary>
+	private readonly List<PlaneCut.Plane> renderPlanes = new List<PlaneCut.Plane>();
+
+	private const float PlaneEps = 1E-05f;
+
+	/// <summary>平面切割操作：已点选的点数（0/1/2）。</summary>
+	private int cutPointCount;
+
+	private V3 cutP1Preview;
+
+	private V3 cutP2Preview;
+
+	private float cutP1Mx;
+
+	private float cutP1My;
+
+	private float cutP1Mz;
+
+	private float cutP2Mx;
+
+	private float cutP2My;
+
+	private float cutP2Mz;
+
+	/// <summary>由两点和当前视线确定、尚未定向的平面（模型空间）。</summary>
+	private PlaneCut.Plane pendingBasePlane;
+
+	/// <summary>鼠标停在删除侧时定向后的平面（保留侧为正，模型空间）。</summary>
+	private PlaneCut.Plane pendingPlane;
+
+	private bool hasPendingPlane;
+
+	/// <summary>已点选的切割点数（0 = 未开始，1 = 有起点，2 = 有终点、等待确认）。</summary>
+	public int CutPointCount => cutPointCount;
+
+	/// <summary>两点已定、鼠标已选好删除侧，可以确认切割。</summary>
+	public bool CutReady => cutPointCount >= 2 && hasPendingPlane;
+
+	/// <summary>当前待确认平面会删掉多少个子格（状态行用）。</summary>
+	public int CutRemovedCount => ((cutPointCount >= 2 && hasPendingPlane) ? src.CountPlaneRemoved(pendingPlane) : 0);
+
+	/// <summary>当前待确认平面（模型空间，保留侧为正）。</summary>
+	public PlaneCut.Plane PendingPlane => pendingPlane;
 
 	public GuiElementRefinePreview(ICoreClientAPI capi, ElementBounds bounds, GuiElementRefineCanvas src)
 		: base(capi, bounds)
@@ -261,17 +339,23 @@ public class GuiElementRefinePreview : GuiElement
 			base.api.Render.RenderRectangle(sx5 - num6, sy5 - num6, 53.3f, 2f, num6 * 2f, num7);
 			base.api.Render.RenderRectangle(sx5 + num6 - 2f, sy5 - num6, 53.3f, 2f, num6 * 2f, num7);
 		}
-		if (Mode == RefineMode.Cut && src.PointCount > 0)
+		if (Mode == RefineMode.Cut && cutPointCount > 0)
 		{
-			int[] array = src.PointXs();
-			int[] array2 = src.PointZs();
-			for (int j = 0; j < array.Length && j < 2; j++)
+			float[] mxs = new float[2];
+			float[] mys = new float[2];
+			for (int j = 0; j < cutPointCount && j < 2; j++)
 			{
-				CellScreen(array[j], array2[j], out var sx6, out var sy6);
+				V3 pp = ((j == 0) ? cutP1Preview : cutP2Preview);
+				Project(pp.X, pp.Y, pp.Z, out var bx6, out var by6, out var _);
+				BufToScreen(bx6, by6, num, num2, num3, num4, out mxs[j], out mys[j]);
 				int num8 = ((j == 0) ? (-11702) : (-8396662));
-				base.api.Render.RenderRectangle(sx6 - 8f, sy6 - 8f, 53.4f, 16f, 16f, -1340860388);
-				base.api.Render.RenderRectangle(sx6 - 6f, sy6 - 6f, 53.5f, 12f, 12f, num8);
-				base.api.Render.RenderRectangle(sx6 - 2f, sy6 - 2f, 53.6f, 4f, 4f, -1);
+				base.api.Render.RenderRectangle(mxs[j] - 8f, mys[j] - 8f, 53.4f, 16f, 16f, -1340860388);
+				base.api.Render.RenderRectangle(mxs[j] - 6f, mys[j] - 6f, 53.5f, 12f, 12f, num8);
+				base.api.Render.RenderRectangle(mxs[j] - 2f, mys[j] - 2f, 53.6f, 4f, 4f, -1);
+			}
+			if (cutPointCount >= 2)
+			{
+				DrawLine2D(mxs[0], mys[0], mxs[1], mys[1], 53.45f, -11702, 2f);
 			}
 		}
 		int num9 = -12827314;
@@ -370,6 +454,7 @@ public class GuiElementRefinePreview : GuiElement
 			}
 		}
 		GridPass();
+		RefreshPlanes();
 		boxes.Clear();
 		BuildBoxes();
 		DrawMarks();
@@ -405,6 +490,31 @@ public class GuiElementRefinePreview : GuiElement
 			tex.Height = 265;
 		}
 		base.api.Render.LoadOrUpdateTextureFromBgra(pix, true, 1, ref tex);
+	}
+
+	/// <summary>刷新已提交平面（模型空间 → 预览坐标）。</summary>
+	private void RefreshCommittedPlanes()
+	{
+		committedPlanes.Clear();
+		for (int i = 0; i < src.Planes.Count; i++)
+		{
+			committedPlanes.Add(PlaneCut.ToPreview(src.Planes[i], src.MinLo));
+		}
+	}
+
+	/// <summary>刷新本次绘制要用的平面（已提交 + 待确认）。</summary>
+	private void RefreshPlanes()
+	{
+		RefreshCommittedPlanes();
+		renderPlanes.Clear();
+		for (int i = 0; i < committedPlanes.Count; i++)
+		{
+			renderPlanes.Add(committedPlanes[i]);
+		}
+		if (cutPointCount >= 2 && hasPendingPlane)
+		{
+			renderPlanes.Add(PlaneCut.ToPreview(pendingPlane, src.MinLo));
+		}
 	}
 
 	/// <summary>两个 0xAARRGGBB 颜色之间插值（别把通道顺序搞反，反了整块背景会变纯蓝）。</summary>
@@ -710,6 +820,72 @@ public class GuiElementRefinePreview : GuiElement
 			x0, y0, z0, x1, y1, z1, curXf.C, curXf.S, curXf.Tx, curXf.Tz,
 			curSec
 		});
+		if (renderPlanes.Count == 0)
+		{
+			DrawBoxUnclipped(x0, y0, z0, x1, y1, z1);
+			return;
+		}
+		V3[] c = new V3[8]
+		{
+			DisplayPoint(x0, y0, z0),
+			DisplayPoint(x1, y0, z0),
+			DisplayPoint(x1, y1, z0),
+			DisplayPoint(x0, y1, z0),
+			DisplayPoint(x0, y0, z1),
+			DisplayPoint(x1, y0, z1),
+			DisplayPoint(x1, y1, z1),
+			DisplayPoint(x0, y1, z1)
+		};
+		bool anySplit = false;
+		for (int i = 0; i < renderPlanes.Count; i++)
+		{
+			float minS = float.MaxValue;
+			float maxS = float.MinValue;
+			for (int k = 0; k < 8; k++)
+			{
+				float s = renderPlanes[i].Signed(c[k].X, c[k].Y, c[k].Z);
+				if (s < minS)
+				{
+					minS = s;
+				}
+				if (s > maxS)
+				{
+					maxS = s;
+				}
+			}
+			if (maxS <= PlaneEps)
+			{
+				return;
+			}
+			if (minS < -PlaneEps)
+			{
+				anySplit = true;
+			}
+		}
+		if (!anySplit)
+		{
+			DrawBoxUnclipped(x0, y0, z0, x1, y1, z1);
+			return;
+		}
+		List<FacePoly> faces = new List<FacePoly>(6);
+		AddBoxFace(faces, c, 3, 7, 6, 2, 0f, 1f, 0f);
+		AddBoxFace(faces, c, 0, 1, 5, 4, 0f, -1f, 0f);
+		AddBoxFace(faces, c, 0, 4, 7, 3, -1f, 0f, 0f);
+		AddBoxFace(faces, c, 1, 2, 6, 5, 1f, 0f, 0f);
+		AddBoxFace(faces, c, 0, 3, 2, 1, 0f, 0f, -1f);
+		AddBoxFace(faces, c, 4, 5, 6, 7, 0f, 0f, 1f);
+		for (int pi = 0; pi < renderPlanes.Count && faces.Count > 0; pi++)
+		{
+			faces = ClipPolyhedron(faces, renderPlanes[pi]);
+		}
+		for (int fi = 0; fi < faces.Count; fi++)
+		{
+			PaintPoly(faces[fi]);
+		}
+	}
+
+	private void DrawBoxUnclipped(float x0, float y0, float z0, float x1, float y1, float z1)
+	{
 		SetCorner(0, x0, y0, z0);
 		SetCorner(1, x1, y0, z0);
 		SetCorner(2, x1, y1, z0);
@@ -724,6 +900,282 @@ public class GuiElementRefinePreview : GuiElement
 		Face(1, 2, 6, 5, 1f, 0f, 0f);
 		Face(0, 3, 2, 1, 0f, 0f, -1f);
 		Face(4, 5, 6, 7, 0f, 0f, 1f);
+	}
+
+	private V3 DisplayPoint(float x, float y, float z)
+	{
+		if (!curXf.IsIdent)
+		{
+			curXf.Apply(x, z, out var ox, out var oz);
+			x = ox;
+			z = oz;
+		}
+		return new V3(x, y, z);
+	}
+
+	private void AddBoxFace(List<FacePoly> faces, V3[] c, int a, int b, int cc, int d, float nx, float ny, float nz)
+	{
+		float wx = curXf.C * nx - curXf.S * nz;
+		float wy = ny;
+		float wz = curXf.S * nx + curXf.C * nz;
+		faces.Add(new FacePoly
+		{
+			Verts = new List<V3>(4) { c[a], c[b], c[cc], c[d] },
+			Nx = wx,
+			Ny = wy,
+			Nz = wz
+		});
+	}
+
+	private static List<FacePoly> ClipPolyhedron(List<FacePoly> faces, PlaneCut.Plane plane)
+	{
+		float minS = float.MaxValue;
+		float maxS = float.MinValue;
+		for (int i = 0; i < faces.Count; i++)
+		{
+			List<V3> vs = faces[i].Verts;
+			for (int j = 0; j < vs.Count; j++)
+			{
+				float s = plane.Signed(vs[j].X, vs[j].Y, vs[j].Z);
+				if (s < minS)
+				{
+					minS = s;
+				}
+				if (s > maxS)
+				{
+					maxS = s;
+				}
+			}
+		}
+		if (maxS <= PlaneEps)
+		{
+			return new List<FacePoly>();
+		}
+		if (minS >= -PlaneEps)
+		{
+			return faces;
+		}
+		List<FacePoly> result = new List<FacePoly>(faces.Count + 1);
+		List<V3> sect = new List<V3>();
+		for (int i = 0; i < faces.Count; i++)
+		{
+			List<V3> vs = faces[i].Verts;
+			int n = vs.Count;
+			for (int j = 0; j < n; j++)
+			{
+				V3 a = vs[j];
+				V3 b = vs[(j + 1) % n];
+				float sa = plane.Signed(a.X, a.Y, a.Z);
+				float sb = plane.Signed(b.X, b.Y, b.Z);
+				if (Math.Abs(sa) <= PlaneEps)
+				{
+					AddUniquePoint(sect, a);
+				}
+				if ((sa > PlaneEps && sb < -PlaneEps) || (sa < -PlaneEps && sb > PlaneEps))
+				{
+					float t = sa / (sa - sb);
+					AddUniquePoint(sect, new V3(a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t, a.Z + (b.Z - a.Z) * t));
+				}
+			}
+			List<V3> clipped = ClipPolyVerts(vs, plane);
+			if (clipped.Count >= 3)
+			{
+				result.Add(new FacePoly
+				{
+					Verts = clipped,
+					Nx = faces[i].Nx,
+					Ny = faces[i].Ny,
+					Nz = faces[i].Nz
+				});
+			}
+		}
+		if (sect.Count >= 3)
+		{
+			float nx = 0f - plane.Nx;
+			float ny = 0f - plane.Ny;
+			float nz = 0f - plane.Nz;
+			float rx = ((Math.Abs(ny) < 0.9f) ? 0f : 1f);
+			float ry = ((Math.Abs(ny) < 0.9f) ? 1f : 0f);
+			float rz = 0f;
+			float ux = ry * nz - rz * ny;
+			float uy = rz * nx - rx * nz;
+			float uz = rx * ny - ry * nx;
+			float ul = (float)Math.Sqrt(ux * ux + uy * uy + uz * uz);
+			if (ul > 1E-06f)
+			{
+				ux /= ul;
+				uy /= ul;
+				uz /= ul;
+				float vx = ny * uz - nz * uy;
+				float vy = nz * ux - nx * uz;
+				float vz = nx * uy - ny * ux;
+				float cx = 0f;
+				float cy = 0f;
+				float cz = 0f;
+				for (int i = 0; i < sect.Count; i++)
+				{
+					cx += sect[i].X;
+					cy += sect[i].Y;
+					cz += sect[i].Z;
+				}
+				cx /= (float)sect.Count;
+				cy /= (float)sect.Count;
+				cz /= (float)sect.Count;
+				List<KeyValuePair<float, V3>> sorted = new List<KeyValuePair<float, V3>>(sect.Count);
+				for (int i = 0; i < sect.Count; i++)
+				{
+					float dx = sect[i].X - cx;
+					float dy = sect[i].Y - cy;
+					float dz = sect[i].Z - cz;
+					float ang = (float)Math.Atan2(dx * vx + dy * vy + dz * vz, dx * ux + dy * uy + dz * uz);
+					sorted.Add(new KeyValuePair<float, V3>(ang, sect[i]));
+				}
+				sorted.Sort((KeyValuePair<float, V3> a, KeyValuePair<float, V3> b) => a.Key.CompareTo(b.Key));
+				List<V3> cap = new List<V3>(sorted.Count);
+				for (int i = 0; i < sorted.Count; i++)
+				{
+					cap.Add(sorted[i].Value);
+				}
+				result.Add(new FacePoly
+				{
+					Verts = cap,
+					Nx = nx,
+					Ny = ny,
+					Nz = nz
+				});
+			}
+		}
+		return result;
+	}
+
+	private static void AddUniquePoint(List<V3> list, V3 p)
+	{
+		for (int i = 0; i < list.Count; i++)
+		{
+			float dx = list[i].X - p.X;
+			float dy = list[i].Y - p.Y;
+			float dz = list[i].Z - p.Z;
+			if (dx * dx + dy * dy + dz * dz < 1E-08f)
+			{
+				return;
+			}
+		}
+		list.Add(p);
+	}
+
+	private static List<V3> ClipPolyVerts(List<V3> poly, PlaneCut.Plane plane)
+	{
+		List<V3> result = new List<V3>(poly.Count + 1);
+		int n = poly.Count;
+		for (int i = 0; i < n; i++)
+		{
+			V3 a = poly[i];
+			V3 b = poly[(i + 1) % n];
+			float sa = plane.Signed(a.X, a.Y, a.Z);
+			float sb = plane.Signed(b.X, b.Y, b.Z);
+			bool inA = sa >= -PlaneEps;
+			bool inB = sb >= -PlaneEps;
+			if (inA)
+			{
+				result.Add(a);
+			}
+			if (inA != inB)
+			{
+				float denom = sa - sb;
+				float t = ((Math.Abs(denom) < 1E-12f) ? 0.5f : (sa / denom));
+				if (t < 0f)
+				{
+					t = 0f;
+				}
+				else if (t > 1f)
+				{
+					t = 1f;
+				}
+				result.Add(new V3(a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t, a.Z + (b.Z - a.Z) * t));
+			}
+		}
+		List<V3> clean = new List<V3>(result.Count);
+		for (int i = 0; i < result.Count; i++)
+		{
+			if (clean.Count == 0)
+			{
+				clean.Add(result[i]);
+				continue;
+			}
+			V3 last = clean[clean.Count - 1];
+			float dx = last.X - result[i].X;
+			float dy = last.Y - result[i].Y;
+			float dz = last.Z - result[i].Z;
+			if (dx * dx + dy * dy + dz * dz > 1E-10f)
+			{
+				clean.Add(result[i]);
+			}
+		}
+		if (clean.Count > 1)
+		{
+			V3 first = clean[0];
+			V3 last2 = clean[clean.Count - 1];
+			float dx2 = first.X - last2.X;
+			float dy2 = first.Y - last2.Y;
+			float dz2 = first.Z - last2.Z;
+			if (dx2 * dx2 + dy2 * dy2 + dz2 * dz2 <= 1E-10f)
+			{
+				clean.RemoveAt(clean.Count - 1);
+			}
+		}
+		return clean;
+	}
+
+	/// <summary>画一个任意凸多边形面（切割后的面），明暗/背剔与 Face 一致。</summary>
+	private void PaintPoly(FacePoly poly)
+	{
+		float nx = poly.Nx;
+		float ny = poly.Ny;
+		float nz = poly.Nz;
+		float num = nx * cosY - nz * sinY;
+		float num2 = nx * sinY + nz * cosY;
+		float num3 = ny * cosP + num2 * sinP;
+		float num4 = (0f - ny) * sinP + num2 * cosP;
+		if (num4 >= 0f)
+		{
+			return;
+		}
+		float num5 = -0.42f;
+		float num6 = 0.76f;
+		float num7 = -0.5f;
+		float num8 = (float)Math.Sqrt(num5 * num5 + num6 * num6 + num7 * num7);
+		num5 /= num8;
+		num6 /= num8;
+		num7 /= num8;
+		float num9 = num * num5 + num3 * num6 + num4 * num7;
+		if (num9 < 0f)
+		{
+			num9 = 0f;
+		}
+		float num10 = 0.4f + 0.6f * num9;
+		int color = Shade(-3552060, num10);
+		if (ny > 0.5f)
+		{
+			color = Shade(-2565166, Math.Min(1.15f, num10 + 0.06f));
+		}
+		if (boxTint != 0)
+		{
+			color = BlendTo(color, boxTint, boxTintK);
+		}
+		int n = poly.Verts.Count;
+		if (n < 3 || n > 64)
+		{
+			return;
+		}
+		for (int i = 0; i < n; i++)
+		{
+			V3 p = poly.Verts[i];
+			Project(p.X, p.Y, p.Z, out vx2[i], out vy2[i], out vz2[i]);
+		}
+		for (int j = 1; j + 1 < n; j++)
+		{
+			Tri(0, j, j + 1, color);
+		}
 	}
 
 	private void Face(int a, int b, int c, int d, float nx, float ny, float nz)
@@ -1036,6 +1488,7 @@ public class GuiElementRefinePreview : GuiElement
 	{
 		hx = (hy = (hz = 0f));
 		hitBox = -1;
+		RefreshCommittedPlanes();
 		float num = float.MaxValue;
 		bool flag = false;
 		for (int i = 0; i < boxes.Count; i++)
@@ -1062,7 +1515,53 @@ public class GuiElementRefinePreview : GuiElement
 			}
 			float tmin = 0f;
 			float tmax = 1E+09f;
-			if (Slab(num2, array[0], array[3], num4, ref tmin, ref tmax) && Slab(ry0, array[1], array[4], dy, ref tmin, ref tmax) && Slab(num3, array[2], array[5], num5, ref tmin, ref tmax) && tmin < num)
+			if (!Slab(num2, array[0], array[3], num4, ref tmin, ref tmax) || !Slab(ry0, array[1], array[4], dy, ref tmin, ref tmax) || !Slab(num3, array[2], array[5], num5, ref tmin, ref tmax))
+			{
+				continue;
+			}
+			bool planeOk = true;
+			float c = array[6];
+			float s = array[7];
+			float tx = array[8];
+			float tz = array[9];
+			for (int pi = 0; pi < committedPlanes.Count; pi++)
+			{
+				PlaneCut.Plane pl = committedPlanes[pi];
+				// 世界平面转到盒子本地：n_local = R^T * n，d_local = d + n·T
+				float lnx = c * pl.Nx + s * pl.Nz;
+				float lny = pl.Ny;
+				float lnz = (0f - s) * pl.Nx + c * pl.Nz;
+				float ld = pl.D + pl.Nx * tx + pl.Nz * tz;
+				float s0 = lnx * num2 + lny * ry0 + lnz * num3 + ld;
+				float sd = lnx * num4 + lny * dy + lnz * num5;
+				if (Math.Abs(sd) < 1E-06f)
+				{
+					if (s0 < 0f)
+					{
+						planeOk = false;
+						break;
+					}
+					continue;
+				}
+				float tc = (0f - s0) / sd;
+				if (sd > 0f)
+				{
+					if (tc > tmin)
+					{
+						tmin = tc;
+					}
+				}
+				else if (tc < tmax)
+				{
+					tmax = tc;
+				}
+				if (tmin > tmax)
+				{
+					planeOk = false;
+					break;
+				}
+			}
+			if (planeOk && tmin < num)
 			{
 				num = tmin;
 				flag = true;
@@ -1965,6 +2464,152 @@ public class GuiElementRefinePreview : GuiElement
 	}
 
 	/// <summary>按鼠标停的那一侧定"切掉哪边"：SideSign 给的是鼠标侧，裁切要的是磨除侧，符号反一下。</summary>
+	/// <summary>把预览空间命中换算成模型空间坐标（与 Pack 的渲染坐标一致）。</summary>
+	private void PreviewToModel(float hx, float hy, float hz, out float mx, out float my, out float mz)
+	{
+		mx = hx / 64f;
+		my = 0.625f + ((float)src.MinLo * 4f + hy) / 64f;
+		mz = hz / 64f;
+	}
+
+	private bool PickHit(int mx, int my, out float hx, out float hy, out float hz, out float px, out float py, out float pz)
+	{
+		hx = (hy = (hz = 0f));
+		px = (py = (pz = 0f));
+		ScreenRay(mx, my, out var ox, out var oy, out var oz, out var dx, out var dy, out var dz);
+		if (!RayModel(ox, oy, oz, dx, dy, dz, out hx, out hy, out hz, out var _))
+		{
+			return false;
+		}
+		PreviewToModel(hx, hy, hz, out px, out py, out pz);
+		return true;
+	}
+
+	private bool PickModelPoint(int mx, int my, out float px, out float py, out float pz)
+	{
+		return PickHit(mx, my, out var _, out var _, out var _, out px, out py, out pz);
+	}
+
+	private void AddCutPoint(int mx, int my)
+	{
+		if (!PickHit(mx, my, out var hx, out var hy, out var hz, out var px, out var py, out var pz))
+		{
+			return;
+		}
+		if (cutPointCount == 0)
+		{
+			cutP1Preview = new V3(hx, hy, hz);
+			cutP1Mx = px;
+			cutP1My = py;
+			cutP1Mz = pz;
+			cutPointCount = 1;
+			hasPendingPlane = false;
+			dirty = true;
+			OnCutChanged?.Invoke();
+			return;
+		}
+		if (cutPointCount == 1)
+		{
+			if (Math.Abs(cutP1Mx - px) + Math.Abs(cutP1My - py) + Math.Abs(cutP1Mz - pz) < 1E-06f)
+			{
+				return;
+			}
+			ScreenRay(mx, my, out var _, out var _, out var _, out var vx, out var vy, out var vz);
+			if (!PlaneCut.TryPlaneFromPoints(cutP1Mx, cutP1My, cutP1Mz, px, py, pz, vx, vy, vz, out pendingBasePlane))
+			{
+				return;
+			}
+			cutP2Preview = new V3(hx, hy, hz);
+			cutP2Mx = px;
+			cutP2My = py;
+			cutP2Mz = pz;
+			cutPointCount = 2;
+			hasPendingPlane = false;
+			dirty = true;
+			OnCutChanged?.Invoke();
+		}
+	}
+
+	/// <summary>鼠标在切割模式下移动时，按鼠标所在的一侧决定删除哪一侧并刷新预览。</summary>
+	private void UpdatePendingPlaneFromCursor(int mx, int my)
+	{
+		if (cutPointCount < 2)
+		{
+			return;
+		}
+		if (!PickModelPoint(mx, my, out var px, out var py, out var pz))
+		{
+			return;
+		}
+		float sd = pendingBasePlane.Signed(px, py, pz);
+		PlaneCut.Plane np;
+		if (sd > 1E-06f)
+		{
+			np = pendingBasePlane.Flipped();
+		}
+		else if (sd < -1E-06f)
+		{
+			np = pendingBasePlane;
+		}
+		else
+		{
+			if (!hasPendingPlane)
+			{
+				return;
+			}
+			np = pendingPlane;
+		}
+		if (hasPendingPlane && Math.Abs(np.Nx - pendingPlane.Nx) + Math.Abs(np.Ny - pendingPlane.Ny) + Math.Abs(np.Nz - pendingPlane.Nz) + Math.Abs(np.D - pendingPlane.D) < 1E-05f)
+		{
+			return;
+		}
+		pendingPlane = np;
+		hasPendingPlane = true;
+		dirty = true;
+		OnCutChanged?.Invoke();
+	}
+
+	/// <summary>清空当前未提交的切割点。</summary>
+	public void ClearCutPoints()
+	{
+		if (cutPointCount == 0 && !hasPendingPlane)
+		{
+			return;
+		}
+		cutPointCount = 0;
+		hasPendingPlane = false;
+		cutP1Preview = null;
+		cutP2Preview = null;
+		dirty = true;
+		OnCutChanged?.Invoke();
+	}
+
+	/// <summary>退回上一个未提交的切割点。</summary>
+	public bool RemoveLastCutPoint()
+	{
+		if (cutPointCount == 0)
+		{
+			return false;
+		}
+		if (cutPointCount >= 2)
+		{
+			cutPointCount = 1;
+			hasPendingPlane = false;
+			cutP2Preview = null;
+			dirty = true;
+			OnCutChanged?.Invoke();
+			return true;
+		}
+		cutPointCount = 0;
+		hasPendingPlane = false;
+		cutP1Preview = null;
+		dirty = true;
+		OnCutChanged?.Invoke();
+		return true;
+	}
+
+	public bool HasCutPoints => cutPointCount > 0;
+
 	private void ApplyCutSide(int mx, int my)
 	{
 		if (src.PointCount >= 2 && CursorRaw(mx, my, out var sx, out var sz))
@@ -2160,16 +2805,19 @@ public class GuiElementRefinePreview : GuiElement
 					opSel = false;
 					opGiz = Giz.None;
 				}
-				else if (Mode == RefineMode.Cut && src.PointCount >= 2)
-				{
-					ApplyCutSide(args.X, args.Y);
-					OnSubmit?.Invoke();
-				}
 				else if (Mode == RefineMode.Cut)
 				{
-					if (CursorCellLoose(args.X, args.Y, out var gx2, out var gz2))
+					if (cutPointCount >= 2)
 					{
-						src.AddPointAt(gx2, gz2);
+						UpdatePendingPlaneFromCursor(args.X, args.Y);
+						if (hasPendingPlane)
+						{
+							OnSubmit?.Invoke();
+						}
+					}
+					else
+					{
+						AddCutPoint(args.X, args.Y);
 					}
 				}
 				else
@@ -2318,14 +2966,9 @@ public class GuiElementRefinePreview : GuiElement
 			return;
 		}
 		UpdateHover(args.X, args.Y);
-		if (Mode == RefineMode.Cut && !orbiting && !panning && !opDragging && src.PointCount >= 2 && ((GuiElement)this).IsPositionInside(args.X, args.Y) && CursorRaw(args.X, args.Y, out var sx, out var sz))
+		if (Mode == RefineMode.Cut && !orbiting && !panning && !opDragging && cutPointCount >= 2 && ((GuiElement)this).IsPositionInside(args.X, args.Y))
 		{
-			int num8 = WeaponRefine.SideSign(src.PointXs(), src.PointZs(), sx, sz);
-			if (num8 != 0 && -num8 != src.Side)
-			{
-				src.Side = -num8;
-				src.RebuildPreviewPublic();
-			}
+			UpdatePendingPlaneFromCursor(args.X, args.Y);
 		}
 		if (Mode == RefineMode.Section && !opDragging && !orbiting && !panning && src.SelectedSection != null && ((GuiElement)this).IsPositionInside(args.X, args.Y))
 		{

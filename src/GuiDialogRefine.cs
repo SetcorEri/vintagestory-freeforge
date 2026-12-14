@@ -232,7 +232,7 @@ public class GuiDialogRefine : GuiDialog
 		}
 		hash = WeaponMeshBuilder.Hash(voxels);
 		CairoFont val = CairoFont.WhiteSmallText();
-		canvas = new GuiElementRefineCanvas(capi, ElementBounds.Fixed(0.0, 30.0, 936.0, 396.0), num, num2, array4, array3, list, WeaponRefine.LoadEdges(stack, voxels, p), WeaponSections.Load(stack), array, array2, len, wid, num3, thkSub);
+		canvas = new GuiElementRefineCanvas(capi, ElementBounds.Fixed(0.0, 30.0, 936.0, 396.0), num, num2, array4, array3, list, WeaponRefine.LoadEdges(stack, voxels, p), WeaponSections.Load(stack), array, array2, len, wid, num3, thkSub, WeaponRefine.LoadPlanes(stack));
 		preview = new GuiElementRefinePreview(capi, ElementBounds.Fixed(0.0, 30.0, 936.0, 396.0), canvas);
 		statText = new GuiElementDynamicText(capi, " ", val, ElementBounds.Fixed(0.0, 476.0, 936.0, 22.0));
 		hintText = new GuiElementDynamicText(capi, " ", val, ElementBounds.Fixed(0.0, 500.0, 936.0, 22.0));
@@ -285,6 +285,11 @@ public class GuiDialogRefine : GuiDialog
 		if (preview != null)
 		{
 			preview.OnSubmit = Submit;
+			preview.OnCutChanged = () =>
+			{
+				RefreshModeUi();
+				UpdateStat();
+			};
 		}
 		canvas.OnPreviewChanged = () =>
 		{
@@ -370,7 +375,7 @@ public class GuiDialogRefine : GuiDialog
 			SetTabText(ref btnSection, ref lastSectionText, lblSection, on: false, !shapeLocked);
 			if (btnClear != null)
 			{
-				bool enabled = mode != RefineMode.None && ((mode != RefineMode.Edge) ? ((mode == RefineMode.Section) ? (canvas.SectionCount > 0) : ((mode == RefineMode.Erase) ? (canvas.EraseCount > 0) : canvas.HasLine)) : (canvas.EdgeCount > 0 || canvas.EdgePaintCount > 0));
+				bool enabled = mode != RefineMode.None && ((mode != RefineMode.Edge) ? ((mode == RefineMode.Section) ? (canvas.SectionCount > 0) : ((mode == RefineMode.Erase) ? (canvas.EraseCount > 0) : (preview != null && preview.HasCutPoints))) : (canvas.EdgeCount > 0 || canvas.EdgePaintCount > 0));
 				((GuiElementControl)btnClear).Enabled = enabled;
 			}
 			if (btnSubmit != null)
@@ -424,6 +429,11 @@ public class GuiDialogRefine : GuiDialog
 		}
 		canvas.ClearPoints();
 		canvas.ClearEdgePaint();
+		if (preview != null)
+		{
+			preview.ClearCutPoints();
+			preview.Invalidate();
+		}
 		RefreshModeUi();
 		UpdateStat();
 		return true;
@@ -467,8 +477,11 @@ public class GuiDialogRefine : GuiDialog
 			UpdateStat();
 			return true;
 		}
-		canvas.PushUndo();
-		canvas.ClearPoints();
+		if (preview != null)
+		{
+			preview.ClearCutPoints();
+			preview.Invalidate();
+		}
 		RefreshModeUi();
 		UpdateStat();
 		return true;
@@ -525,6 +538,15 @@ public class GuiDialogRefine : GuiDialog
 				else if (mode == RefineMode.Erase)
 				{
 					text = Loc.L("ui-refine-stat-erase", WeaponRefine.PercentRemain(canvas.EraseCount, baselineSub), WeaponRefine.PercentRemain(canvas.AllowanceSub, baselineSub));
+				}
+				else if (preview != null && preview.CutPointCount >= 2 && preview.CutReady)
+				{
+					int removed = preview.CutRemovedCount;
+					text = ((removed <= canvas.AllowanceSub) ? Loc.L("ui-refine-stat", WeaponRefine.PercentRemain(removed, baselineSub), WeaponRefine.PercentRemain(canvas.AllowanceSub, baselineSub), Loc.L("ui-refine-side-plane")) : Loc.L("ui-refine-stat-over", WeaponRefine.PercentRemain(removed, baselineSub), WeaponRefine.PercentRemain(canvas.AllowanceSub, baselineSub), Loc.L("ui-refine-side-plane")));
+				}
+				else if (preview != null && preview.CutPointCount > 0)
+				{
+					text = ((preview.CutPointCount == 1) ? Loc.L("ui-refine-stat-plane-pick") : Loc.L("ui-refine-stat-plane-ready"));
 				}
 				else if (canvas.HasLine)
 				{
@@ -651,6 +673,70 @@ public class GuiDialogRefine : GuiDialog
 			((GuiDialog)this).TryClose();
 			return;
 		}
+		if (mode == RefineMode.Cut && preview != null)
+		{
+			if (!preview.CutReady)
+			{
+				base.capi.ShowChatMessage(Loc.L("err-refine-line"));
+				return;
+			}
+			PlaneCut.Plane plane = preview.PendingPlane;
+			base.capi.Network.GetChannel("freeforgeforge").SendPacket<RefineStrokeMessage>(new RefineStrokeMessage
+			{
+				ExpectHash = hash,
+				PlaneCut = true,
+				PlaneNx = plane.Nx,
+				PlaneNy = plane.Ny,
+				PlaneNz = plane.Nz,
+				PlaneD = plane.D
+			});
+			try
+			{
+				if (WeaponRefine.ApplyPlaneCut(stack, plane.Nx, plane.Ny, plane.Nz, plane.D).Ok)
+				{
+					IClientWorldAccessor world = base.capi.World;
+					if (world != null)
+					{
+						IClientPlayer player = world.Player;
+						if (player != null)
+						{
+							IPlayerInventoryManager inventoryManager = ((IPlayer)player).InventoryManager;
+							if (inventoryManager != null)
+							{
+								ItemSlot activeHotbarSlot = inventoryManager.ActiveHotbarSlot;
+								if (activeHotbarSlot != null)
+								{
+									activeHotbarSlot.MarkDirty();
+								}
+							}
+						}
+						IClientPlayer player2 = world.Player;
+						if (player2 != null)
+						{
+							EntityPlayer entity = ((IPlayer)player2).Entity;
+							if (entity != null)
+							{
+								ItemSlot rightHandItemSlot = ((EntityAgent)entity).RightHandItemSlot;
+								if (rightHandItemSlot != null)
+								{
+									rightHandItemSlot.MarkDirty();
+								}
+							}
+						}
+					}
+				}
+			}
+			catch (Exception ex3)
+			{
+				((ICoreAPI)base.capi).Logger.Warning("[freeforge] 本地平面切割失败（等服务端同步）: " + ex3.Message);
+			}
+			canvas.CommitPlaneCutLocal(plane);
+			preview.ClearCutPoints();
+			UpdateStat();
+			RefreshModeUi();
+			preview.Invalidate();
+			return;
+		}
 		if (!canvas.HasLine)
 		{
 			base.capi.ShowChatMessage(Loc.L("err-refine-line"));
@@ -732,7 +818,17 @@ public class GuiDialogRefine : GuiDialog
 		((GuiDialog)this).OnKeyDown(args);
 		if (args.KeyCode == 53)
 		{
-			canvas.RemoveLastPoint();
+			if (mode == RefineMode.Cut && preview != null)
+			{
+				preview.RemoveLastCutPoint();
+				preview.Invalidate();
+			}
+			else
+			{
+				canvas.RemoveLastPoint();
+			}
+			RefreshModeUi();
+			UpdateStat();
 			args.Handled = true;
 		}
 		else if (args.KeyCode == 108 && CtrlHeld())

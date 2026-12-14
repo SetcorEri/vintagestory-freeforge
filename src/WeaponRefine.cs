@@ -80,6 +80,59 @@ public static class WeaponRefine
 	/// <summary>刀口折线（面板里画的那条线本身的点）存在这个属性里。</summary>
 	public const string CutPtsAttr = "ffCutPts";
 
+	/// <summary>数学平面切割记录：每刀 4 个 float（Nx, Ny, Nz, D），保留侧 n·p+d >= 0。</summary>
+	public const string PlaneAttr = "ffPlanes";
+
+	/// <summary>读回已保存的切割平面（模型空间，保留侧为正）。</summary>
+	public static List<PlaneCut.Plane> LoadPlanes(ItemStack stack)
+	{
+		List<PlaneCut.Plane> list = new List<PlaneCut.Plane>();
+		IAttribute val = ((stack != null) ? stack.Attributes : null)?["ffPlanes"];
+		float[] array = ((ArrayAttribute<float>)(object)((val is FloatArrayAttribute) ? val : null))?.value;
+		if (array == null)
+		{
+			return list;
+		}
+		for (int i = 0; i + 3 < array.Length; i += 4)
+		{
+			float[] a = new float[4]
+			{
+				array[i],
+				array[i + 1],
+				array[i + 2],
+				array[i + 3]
+			};
+			if (PlaneCut.TryRead(a, out var plane))
+			{
+				list.Add(plane);
+			}
+		}
+		return list;
+	}
+
+	/// <summary>把所有切割平面写回存档。</summary>
+	public static void SavePlanes(ItemStack stack, List<PlaneCut.Plane> planes)
+	{
+		if (stack == null || stack.Attributes == null)
+		{
+			return;
+		}
+		if (planes == null || planes.Count == 0)
+		{
+			stack.Attributes.RemoveAttribute("ffPlanes");
+			return;
+		}
+		float[] array = new float[planes.Count * 4];
+		for (int i = 0; i < planes.Count; i++)
+		{
+			array[i * 4] = planes[i].Nx;
+			array[i * 4 + 1] = planes[i].Ny;
+			array[i * 4 + 2] = planes[i].Nz;
+			array[i * 4 + 3] = planes[i].D;
+		}
+		stack.Attributes["ffPlanes"] = (IAttribute)new FloatArrayAttribute(array);
+	}
+
 	/// <summary>把"还能磨多少子格"换算成相对基线的百分比（四舍五入）。</summary>
 	public static int PercentRemain(int allowanceSub, int baselineSub)
 	{
@@ -1970,6 +2023,176 @@ public static class WeaponRefine
 		outcome.RemovedSub = num4 - outcome.AfterSub;
 		outcome.AllowanceSub = Math.Max(0, num10 - (num8 - outcome.AfterSub));
 		outcome.PercentRemain = PercentRemain(outcome.AllowanceSub, num8);
+		return outcome;
+	}
+
+	/// <summary>
+	/// 数学平面切割：删掉平面负侧（n·p+d &lt; 0）的所有料，正侧全部保留。
+	/// 不做平滑、羽化、倒角，也不做连通性裁剪（保留侧哪怕分成几块也全保留）。
+	/// 每个 1/64 子格的判定点取该子格中心（y 取厚度中线）；渲染时由渲染网格再按同一平面裁一次。
+	/// </summary>
+	public static Outcome ApplyPlaneCut(ItemStack stack, float nx, float ny, float nz, float d)
+	{
+		Outcome outcome = new Outcome();
+		if (!WeaponMeshBuilder.IsBillet(stack))
+		{
+			return Fail(outcome, "err-refine-billet");
+		}
+		if (ForgeDemo.GetStage(stack) > 1)
+		{
+			return Fail(outcome, "err-refine-stage");
+		}
+		byte[,,] array = WeaponMeshBuilder.VoxelsOf(stack);
+		if (array == null)
+		{
+			return Fail(outcome, "err-refine-novoxels");
+		}
+		WeaponGeometry.Packed p = WeaponGeometry.Pack(array, stack.Attributes.GetInt("forgeFlip", 0), WeaponMeshBuilder.SizeFor(stack));
+		if (!p.Valid)
+		{
+			return Fail(outcome, "err-refine-novoxels");
+		}
+		PlaneCut.Plane plane = new PlaneCut.Plane
+		{
+			Nx = nx,
+			Ny = ny,
+			Nz = nz,
+			D = d
+		};
+		if (!plane.Normalize())
+		{
+			return Fail(outcome, "err-refine-line");
+		}
+		int num = p.Len * 4;
+		int num2 = p.Wid * 4;
+		outcome.GridW = num;
+		outcome.GridH = num2;
+		outcome.BeforeVoxels = p.VoxelCount;
+		WeaponGeometry.Mask2D mask2D = WeaponGeometry.Mask2D.FromPacked(p);
+		WeaponGeometry.Mask2D mask2D2 = LoadMask(stack, array, p);
+		if (mask2D2 != null)
+		{
+			for (int i = 0; i < num2; i++)
+			{
+				for (int j = 0; j < num; j++)
+				{
+					if (!mask2D2.Get(j, i))
+					{
+						mask2D.Set(j, i, v: false);
+					}
+				}
+			}
+		}
+		outcome.BeforeSub = mask2D.Count;
+		outcome.AllowanceSub = Allowance(stack, mask2D.Count);
+		List<CutRec> cuts = LoadCuts(stack);
+		List<PlaneCut.Plane> oldPlanes = LoadPlanes(stack);
+		float cy = PlaneCut.CellCenterY(p.MinY, p.Thk * 4);
+		bool[] kept = new bool[num * num2];
+		int before = 0;
+		int after = 0;
+		for (int z = 0; z < num2; z++)
+		{
+			for (int x = 0; x < num; x++)
+			{
+				if (!mask2D.Get(x, z))
+				{
+					continue;
+				}
+				bool valid = true;
+				for (int c = 0; c < cuts.Count; c++)
+				{
+					if (CutSignedDist(cuts[c], (float)x + 0.5f, (float)z + 0.5f) <= 0f)
+					{
+						valid = false;
+						break;
+					}
+				}
+				if (valid)
+				{
+					float cx = PlaneCut.CellCenterX(x);
+					float cz = PlaneCut.CellCenterZ(z);
+					for (int o = 0; o < oldPlanes.Count; o++)
+					{
+						if (oldPlanes[o].Signed(cx, cy, cz) < 0f)
+						{
+							valid = false;
+							break;
+						}
+					}
+				}
+				if (!valid)
+				{
+					continue;
+				}
+				before++;
+				if (plane.Signed(PlaneCut.CellCenterX(x), cy, PlaneCut.CellCenterZ(z)) >= 0f)
+				{
+					kept[z * num + x] = true;
+					after++;
+				}
+			}
+		}
+		outcome.AfterSub = after;
+		outcome.RemovedSub = before - after;
+		if (outcome.RemovedSub <= 0)
+		{
+			return Fail(outcome, "err-refine-empty-paint");
+		}
+		if (outcome.AfterSub <= 0)
+		{
+			return Fail(outcome, "err-refine-empty");
+		}
+		int baseSub = stack.Attributes.GetInt("ffRefineBaseSub", 0);
+		if (baseSub <= 0)
+		{
+			baseSub = before;
+		}
+		float maxRemoved = WeaponBalance.Cfg?.refine?.maxRemovedFraction ?? 0.3f;
+		int maxRemoveSub = (int)Math.Floor((float)baseSub * maxRemoved);
+		int alreadyRemoved = baseSub - before;
+		if (baseSub - outcome.AfterSub > maxRemoveSub)
+		{
+			outcome.AllowanceSub = Math.Max(0, maxRemoveSub - alreadyRemoved);
+			outcome.PercentRemain = PercentRemain(outcome.AllowanceSub, baseSub);
+			return Fail(outcome, "err-refine-limit");
+		}
+		outcome.AfterVoxels = outcome.BeforeVoxels;
+		WeaponGeometry.Mask2D newMask = new WeaponGeometry.Mask2D
+		{
+			W = num,
+			H = num2,
+			Bits = new long[num * num2 + 63 >> 6]
+		};
+		for (int z2 = 0; z2 < num2; z2++)
+		{
+			for (int x2 = 0; x2 < num; x2++)
+			{
+				if (kept[z2 * num + x2])
+				{
+					newMask.Set(x2, z2, v: true);
+				}
+			}
+		}
+		SaveMask(stack, array, p, newMask);
+		stack.Attributes.RemoveAttribute("ffStrokes");
+		List<PlaneCut.Plane> planes = new List<PlaneCut.Plane>(oldPlanes);
+		planes.Add(plane);
+		SavePlanes(stack, planes);
+		stack.Attributes.SetInt("ffRefineBaseSub", baseSub);
+		if (!string.Equals(WeaponMeshBuilder.ModeOf(stack), "smooth", StringComparison.OrdinalIgnoreCase))
+		{
+			stack.Attributes.SetString("ffRenderMode", "smooth");
+		}
+		WeaponMeshBuilder.BumpGeometryRevision(stack);
+		if (ForgeDemo.GetStage(stack) < 1)
+		{
+			ForgeDemo.SetStage(stack, 1);
+		}
+		outcome.Ok = true;
+		outcome.BeforeSub = before;
+		outcome.AllowanceSub = Math.Max(0, maxRemoveSub - (baseSub - outcome.AfterSub));
+		outcome.PercentRemain = PercentRemain(outcome.AllowanceSub, baseSub);
 		return outcome;
 	}
 

@@ -793,7 +793,7 @@ public static class ForgeDemo
 		{
 			val.Attributes.SetBytes("voxels", bytes);
 		}
-		string[] array = new string[8] { "ffCutHist", "ffCutPts", "ffMask", "ffRefineBaseSub", "ffEdge", "ffRenderMode", "ffThinVox", "forgeFlip" };
+		string[] array = new string[9] { "ffCutHist", "ffCutPts", "ffMask", "ffRefineBaseSub", "ffEdge", "ffRenderMode", "ffThinVox", "forgeFlip", "ffPlanes" };
 		foreach (string text in array)
 		{
 			IAttribute val2 = billet.Attributes[text];
@@ -802,7 +802,7 @@ public static class ForgeDemo
 				val.Attributes[text] = val2.Clone();
 			}
 		}
-		if (!val.Attributes.HasAttribute("ffRenderMode") && (val.Attributes.HasAttribute("ffEdge") || val.Attributes.HasAttribute("ffMask") || val.Attributes.HasAttribute("ffCutPts")))
+		if (!val.Attributes.HasAttribute("ffRenderMode") && (val.Attributes.HasAttribute("ffEdge") || val.Attributes.HasAttribute("ffMask") || val.Attributes.HasAttribute("ffCutPts") || val.Attributes.HasAttribute("ffPlanes")))
 		{
 			val.Attributes.SetString("ffRenderMode", "smooth");
 		}
@@ -837,7 +837,7 @@ public static class ForgeDemo
 	/// </summary>
 	private static void OnRefineStrokeMessage(IServerPlayer player, RefineStrokeMessage msg)
 	{
-		if (player == null || msg?.Xs == null || msg.Zs == null)
+		if (player == null || msg == null || (!msg.PlaneCut && (msg.Xs == null || msg.Zs == null)))
 		{
 			return;
 		}
@@ -870,6 +870,40 @@ public static class ForgeDemo
 			return;
 		}
 		WeaponRefine.Outcome outcome;
+		if (msg.PlaneCut)
+		{
+			if (!PlaneCut.TryRead(new float[4] { msg.PlaneNx, msg.PlaneNy, msg.PlaneNz, msg.PlaneD }, out var plane))
+			{
+				Reply(player, Loc.L("err-refine-line"));
+				return;
+			}
+			outcome = WeaponRefine.ApplyPlaneCut(val2, plane.Nx, plane.Ny, plane.Nz, plane.D);
+			if (!outcome.Ok)
+			{
+				string text;
+				if (outcome.ErrorKey == "err-refine-limit")
+				{
+					text = Loc.L("err-refine-limit", outcome.PercentRemain);
+				}
+				else
+				{
+					text = ((outcome.ErrorKey == "err-refine-empty-paint" || outcome.ErrorKey == "err-refine-line") ? Loc.L(outcome.ErrorKey) : Loc.L(outcome.ErrorKey, outcome.GridW, outcome.GridH));
+				}
+				ICoreServerAPI serverApi = ServerApi;
+				if (serverApi != null)
+				{
+					serverApi.SendIngameError(player, outcome.ErrorKey, text, Array.Empty<object>());
+				}
+				SendRefineSync(player, val2);
+			}
+			else
+			{
+				val.MarkDirty();
+				SendRefineSync(player, val2);
+				Reply(player, Loc.L("msg-refine", outcome.RemovedSub, ((float)outcome.RemovedSub / 4f).ToString("0.##"), outcome.BeforeSub, outcome.AfterSub, outcome.AllowanceSub));
+			}
+			return;
+		}
 		if (msg.Edge)
 		{
 			if (msg.Brush)

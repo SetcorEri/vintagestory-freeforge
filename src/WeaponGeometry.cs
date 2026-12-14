@@ -1519,7 +1519,22 @@ public static class WeaponGeometry
 				return val;
 			}
 		}
-		return BuildVoxel(capi, stack, p);
+		MeshData fallback = BuildVoxel(capi, stack, p);
+		try
+		{
+			if (fallback != null && WeaponRefine.LoadPlanes(stack).Count > 0)
+			{
+				fallback = ApplyCutPlanes(capi, stack, p, fallback, false);
+			}
+		}
+		catch (Exception ex2)
+		{
+			if (capi != null)
+			{
+				capi.Logger?.Warning("[freeforge] 回退网格裁剪失败: " + ex2.Message);
+			}
+		}
+		return fallback;
 	}
 
 	/// <summary>方块网格：直接交给原版 GenMesh（长件由 AnvilLong 的补丁自动切片）。</summary>
@@ -1647,6 +1662,49 @@ public static class WeaponGeometry
 		}
 	}
 
+	/// <summary>把已保存的数学切割平面套到最终渲染网格上：裁掉负侧并生成平直封盖。</summary>
+	private static MeshData ApplyCutPlanes(ICoreClientAPI capi, ItemStack stack, Packed p, MeshData mesh, bool mirroredZ)
+	{
+		if (mesh == null)
+		{
+			return null;
+		}
+		List<PlaneCut.Plane> cutPlanes = WeaponRefine.LoadPlanes(stack);
+		if (cutPlanes.Count == 0)
+		{
+			return mesh;
+		}
+		if (mirroredZ)
+		{
+			for (int i = 0; i < cutPlanes.Count; i++)
+			{
+				cutPlanes[i] = PlaneCut.MirrorZ(cutPlanes[i], p.Wid);
+			}
+		}
+		int tex = ((mesh.TextureIds != null && mesh.TextureIds.Length > 0) ? mesh.TextureIds[0] : 0);
+		float cu = 0.5f;
+		float cv = 0.5f;
+		try
+		{
+			TextureAtlasPosition pos = AtlasPosition(capi, stack);
+			if (pos != null)
+			{
+				tex = pos.atlasTextureId;
+				cu = (pos.x1 + pos.x2) * 0.5f;
+				cv = (pos.y1 + pos.y2) * 0.5f;
+			}
+		}
+		catch (Exception ex)
+		{
+			if (capi != null)
+			{
+				((ICoreAPI)capi).Logger.Warning("[freeforge] 切割面材质读取失败: " + ex.Message);
+			}
+		}
+		MeshData clipped = PlaneCut.ClipMesh(mesh, cutPlanes, tex, cu, cv);
+		return clipped ?? mesh;
+	}
+
 	/// <summary>平滑外观的总入口：体素 → 掩码 → 距离场 → 等值面，最后按 cube 决定走方块发射器还是等值面提取。</summary>
 	private static MeshData BuildSmooth(ICoreClientAPI capi, ItemStack stack, Packed p, byte[,,] source, bool cube = false)
 	{
@@ -1658,7 +1716,8 @@ public static class WeaponGeometry
 		Mask2D mask2D = Mask2D.FromPacked(p);
 		float num = ThinRatio(stack, p);
 		List<WeaponRefine.CutRec> list = WeaponRefine.LoadCuts(stack);
-		bool flag = WeaponRefine.LoadMask(stack, source, p) != null || list.Count > 0;
+		List<PlaneCut.Plane> cutPlanes = WeaponRefine.LoadPlanes(stack);
+		bool flag = WeaponRefine.LoadMask(stack, source, p) != null || list.Count > 0 || cutPlanes.Count > 0;
 		if (cube && !flag)
 		{
 			return EmitVoxelBoxes(capi, stack, p, num);
@@ -1763,7 +1822,7 @@ public static class WeaponGeometry
 				}
 			}
 		}
-		if (cube && list.Count == 0)
+		if (cube && list.Count == 0 && cutPlanes.Count == 0)
 		{
 			QuantizeMaskToVoxels(mask2D);
 		}
@@ -1831,10 +1890,12 @@ public static class WeaponGeometry
 				}
 			}
 		}
+		bool mirroredZ = false;
 		try
 		{
 			if (ShouldMirrorZ(stack, p, list3))
 			{
+				mirroredZ = true;
 				field3D.MirrorZ();
 				if (smoothW != null)
 				{
@@ -1871,7 +1932,8 @@ public static class WeaponGeometry
 		}
 		if (cube)
 		{
-			return EmitCubes(capi, stack, p, field3D, num);
+			MeshData cubes = EmitCubes(capi, stack, p, field3D, num);
+			return ApplyCutPlanes(capi, stack, p, cubes, mirroredZ);
 		}
 		int w2 = field3D.W;
 		int h2 = field3D.H;
@@ -2164,7 +2226,7 @@ public static class WeaponGeometry
 			int num74 = array14[num73];
 			val5.Flags[num73] = VertexFlags.PackNormal((double)array13[num74 * 3], (double)array13[num74 * 3 + 1], (double)array13[num74 * 3 + 2]);
 		}
-		return val5;
+		return ApplyCutPlanes(capi, stack, p, val5, mirroredZ);
 		float ColumnWeight(int num76, int num78)
 		{
 			if (smoothW == null)

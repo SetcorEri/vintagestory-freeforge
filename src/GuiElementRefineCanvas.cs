@@ -43,6 +43,9 @@ public class GuiElementRefineCanvas : GuiElement
 
 	private readonly List<float[]> edges;
 
+	/// <summary>已保存的数学切割平面（模型空间，保留侧 n·p+d >= 0）。</summary>
+	public readonly List<PlaneCut.Plane> Planes;
+
 	public readonly int[] ColLo;
 
 	/// <summary>每体素列的厚度占位（体素下标，-1 = 空列）。</summary>
@@ -380,7 +383,7 @@ public class GuiElementRefineCanvas : GuiElement
 		return Loc.L((side >= 0) ? "ui-refine-side-down" : "ui-refine-side-up");
 	}
 
-	public GuiElementRefineCanvas(ICoreClientAPI capi, ElementBounds bounds, int gw, int gh, bool[] raw, bool[] solid, List<WeaponRefine.CutRec> cuts, List<float[]> edges, List<WeaponSections.Sec> sections, int[] colLo, int[] colHi, int voxGw, int voxGh, int minLo, int thkSub)
+	public GuiElementRefineCanvas(ICoreClientAPI capi, ElementBounds bounds, int gw, int gh, bool[] raw, bool[] solid, List<WeaponRefine.CutRec> cuts, List<float[]> edges, List<WeaponSections.Sec> sections, int[] colLo, int[] colHi, int voxGw, int voxGh, int minLo, int thkSub, List<PlaneCut.Plane> planes = null)
 		: base(capi, bounds)
 	{
 		this.gw = gw;
@@ -389,6 +392,7 @@ public class GuiElementRefineCanvas : GuiElement
 		this.solid = solid;
 		this.cuts = cuts;
 		this.edges = edges ?? new List<float[]>();
+		Planes = planes ?? new List<PlaneCut.Plane>();
 		this.sections = sections ?? new List<WeaponSections.Sec>();
 		RebuildSpaces();
 		ColLo = colLo ?? new int[1] { -1 };
@@ -401,6 +405,65 @@ public class GuiElementRefineCanvas : GuiElement
 		curX = gw / 2;
 		curZ = gh / 2;
 		RecomputeCover();
+	}
+
+	/// <summary>局部提交一刀平面切割：把被删侧的子格从掩码里去掉并记下平面，不清除连通碎块。</summary>
+	public void CommitPlaneCutLocal(PlaneCut.Plane plane)
+	{
+		Planes.Add(plane);
+		float cy = PlaneCut.CellCenterY(MinLo, ThkSub);
+		for (int z = 0; z < gh; z++)
+		{
+			for (int x = 0; x < gw; x++)
+			{
+				int idx = z * gw + x;
+				if (solid[idx] && plane.Signed(PlaneCut.CellCenterX(x), cy, PlaneCut.CellCenterZ(z)) < 0f)
+				{
+					solid[idx] = false;
+				}
+			}
+		}
+		px.Clear();
+		pz.Clear();
+		curve = null;
+		RecomputeCover();
+		BuildPreview();
+	}
+
+	/// <summary>这一刀会删掉多少个当前实心子格（面板状态行预览用）。</summary>
+	public int CountPlaneRemoved(PlaneCut.Plane plane)
+	{
+		float cy = PlaneCut.CellCenterY(MinLo, ThkSub);
+		int num = 0;
+		for (int z = 0; z < gh; z++)
+		{
+			for (int x = 0; x < gw; x++)
+			{
+				if (solid[z * gw + x] && plane.Signed(PlaneCut.CellCenterX(x), cy, PlaneCut.CellCenterZ(z)) < 0f)
+				{
+					num++;
+				}
+			}
+		}
+		return num;
+	}
+
+	/// <summary>这一刀之后还会剩多少个实心子格。</summary>
+	public int CountPlaneKept(PlaneCut.Plane plane)
+	{
+		float cy = PlaneCut.CellCenterY(MinLo, ThkSub);
+		int num = 0;
+		for (int z = 0; z < gh; z++)
+		{
+			for (int x = 0; x < gw; x++)
+			{
+				if (solid[z * gw + x] && plane.Signed(PlaneCut.CellCenterX(x), cy, PlaneCut.CellCenterZ(z)) >= 0f)
+				{
+					num++;
+				}
+			}
+		}
+		return num;
 	}
 
 	/// <summary>模型这个位置上料的顶面高度（子格单位）。空列返回顶面平面，用来让框线贴着料走。</summary>

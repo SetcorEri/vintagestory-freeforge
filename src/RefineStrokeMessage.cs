@@ -43,4 +43,20 @@ public class RefineStrokeMessage : INetworkMessage
 
 	[ProtoMember(12)]
 	public bool ClearEdge { get; set; }
+
+	/// <summary>true = 数学平面切割（用 PlaneNx/Ny/Nz/D，忽略 Xs/Zs）。</summary>
+	[ProtoMember(13)]
+	public bool PlaneCut { get; set; }
+
+	[ProtoMember(14)]
+	public float PlaneNx { get; set; }
+
+	[ProtoMember(15)]
+	public float PlaneNy { get; set; }
+
+	[ProtoMember(16)]
+	public float PlaneNz { get; set; }
+
+	[ProtoMember(17)]
+	public float PlaneD { get; set; }
 }
