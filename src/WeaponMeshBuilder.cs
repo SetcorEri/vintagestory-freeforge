@@ -262,6 +262,10 @@ namespace Freeforge
             MeshData mesh = WeaponGeometry.Build(capi, stack, voxels, ModeOf(stack), size);
             if (mesh == null) return null;
 
+            // 平面切割：手上这把也要按刀口裁，切面才跟面板预览一样是平的
+            mesh = ApplyPlaneCuts(stack, mesh);
+            if (mesh == null) return null;
+
             // ItemWorkItem.GenMesh 的坐标约定是死的：每个体素占 1/16 格，
             //   x 从 0 起、z 从 0 起、y 从 0.625 起（y 是厚度方向）
             // 所以不量包围盒，直接按体素下标算源范围。
@@ -297,6 +301,49 @@ namespace Freeforge
                 TargetZC - (sz0 + sz1) * 0.5f * s);
 
             return mesh;
+        }
+
+        /// <summary>
+        /// 平面切割：按刀口历史把手上的网格逐平面裁掉，并在切面上封平。
+        /// 平面是竖直的（法线水平），y 方向的偏移不影响判断。
+        /// 刀口坐标是细格（1 体素 = 4 细格），网格是 1 体素 = 1/16 格，所以除以 64。
+        /// </summary>
+        private static MeshData ApplyPlaneCuts(ItemStack stack, MeshData mesh)
+        {
+            if (stack?.Attributes == null || mesh == null) return mesh;
+
+            List<WeaponRefine.CutRec> cuts = WeaponRefine.LoadCuts(stack);
+            if (cuts == null || cuts.Count == 0) return mesh;
+
+            var planes = new List<PlaneCut.Plane>(cuts.Count);
+            for (int i = 0; i < cuts.Count; i++)
+            {
+                WeaponRefine.CutRec c = cuts[i];
+                if (c?.Pts == null || c.Pts.Length < 4) continue;
+
+                // 首尾两点定方向（多段曲线也只要这条线的走向，切面是竖直的）
+                int last = c.Pts.Length - 2;
+                float x0 = c.Pts[0] / 64f, z0 = c.Pts[1] / 64f;
+                float x1 = c.Pts[last] / 64f, z1 = c.Pts[last + 1] / 64f;
+                float dx = x1 - x0, dz = z1 - z0;
+                float len = (float)Math.Sqrt(dx * dx + dz * dz);
+                if (len < 1e-6f || float.IsNaN(len) || float.IsInfinity(len)) continue;
+
+                // 跟 WeaponRefine 同一套侧别：cross = dx*(z-z0) - dz*(x-x0)，side>0 保留 cross>=0
+                float nx = -dz / len, nz = dx / len;
+                float d = -(nx * x0 + nz * z0);
+                if (c.Side < 0)
+                {
+                    nx = -nx; nz = -nz; d = -d;
+                }
+                planes.Add(new PlaneCut.Plane { Nx = nx, Ny = 0f, Nz = nz, D = d });
+            }
+            if (planes.Count == 0) return mesh;
+
+            int capTex = (mesh.TextureIds != null && mesh.TextureIds.Length > 0) ? mesh.TextureIds[0] : 0;
+            MeshData clipped = PlaneCut.ClipMesh(mesh, planes, capTex, 0.5f, 0.5f);
+            // 裁空了（数据异常）就退回原网格，别让手上空着
+            return clipped ?? mesh;
         }
 
         /// <summary>手持/图标用：按 Key 缓存"未烘焙原始网格"，避免同造型重复算几何。</summary>
