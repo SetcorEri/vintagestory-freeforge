@@ -604,6 +604,7 @@ namespace Freeforge
             // 切完面板不关：本地先记下这一刀（预览当场削掉、点清空），
             // 面板就停在原地继续修，撤销历史也不会跟着面板没。
             canvas.CommitCutLocal(canvas.Side);
+            preview?.TryAddRenderPlane(xs, zs, canvas.Side);
             UpdateStat();
             if (preview != null) preview.Invalidate();
         }
@@ -2195,9 +2196,15 @@ namespace Freeforge
         private float cosY, sinY, cosP, sinP, pscale, mcx, mcy, mcz;
 
         // 顶点缓存（8 个角）
-        private readonly float[] vx2 = new float[8];
-        private readonly float[] vy2 = new float[8];
-        private readonly float[] vz2 = new float[8];
+        private readonly float[] vx2 = new float[64];
+        private readonly float[] vy2 = new float[64];
+        private readonly float[] vz2 = new float[64];
+        /// <summary>预览要裁掉的平面（预览坐标系，保留侧为正）。切面走多边形裁剪，出平整斜面。</summary>
+        private readonly System.Collections.Generic.List<PlaneCut.Plane> renderPlanes
+            = new System.Collections.Generic.List<PlaneCut.Plane>();
+
+        /// <summary>最近一次选侧时的视线方向，确认切面时用来定平面。</summary>
+        private float lastRayX, lastRayY = -1f, lastRayZ;
         private readonly bool[] cov = new bool[16];
         private readonly bool[] used = new bool[16];
         private readonly float[] covF = new float[16];
@@ -2370,6 +2377,13 @@ namespace Freeforge
 
         private void Rebuild()
         {
+            // 平面与已记账的刀保持同步：撤销/清空后多出来的裁掉，免得预览还缺一块
+            int wantPlanes = (src.Cuts != null) ? src.Cuts.Count : 0;
+            while (renderPlanes.Count > wantPlanes)
+            {
+                renderPlanes.RemoveAt(renderPlanes.Count - 1);
+            }
+
             float rad = yaw * (float)Math.PI / 180f;
             cosY = (float)Math.Cos(rad);
             sinY = (float)Math.Sin(rad);
@@ -2686,11 +2700,133 @@ namespace Freeforge
             return true;
         }
 
+        /// <summary>把盒子的一角换到预览坐标系（带上当前分区变换）。</summary>
+        private V3 Corner(float x, float y, float z)
+        {
+            if (!curXf.IsIdent)
+            {
+                curXf.Apply(x, z, out float ox, out float oz);
+                x = ox;
+                z = oz;
+            }
+            return new V3(x, y, z);
+        }
+
+        /// <summary>
+        /// 带平面裁剪的盒子绘制：8 个角点 → 6 个面 → 逐平面裁 → 画剩下的面（含补出来的切面）。
+        /// </summary>
+        private void EmitBoxClipped(float x0, float y0, float z0, float x1, float y1, float z1)
+        {
+            V3[] c = new V3[8];
+            c[0] = Corner(x0, y0, z0);
+            c[1] = Corner(x1, y0, z0);
+            c[2] = Corner(x1, y1, z0);
+            c[3] = Corner(x0, y1, z0);
+            c[4] = Corner(x0, y0, z1);
+            c[5] = Corner(x1, y0, z1);
+            c[6] = Corner(x1, y1, z1);
+            c[7] = Corner(x0, y1, z1);
+
+            var faces = new System.Collections.Generic.List<FacePoly>(6);
+            AddBoxFace(faces, c, 3, 7, 6, 2, 0f, 1f, 0f);
+            AddBoxFace(faces, c, 0, 1, 5, 4, 0f, -1f, 0f);
+            AddBoxFace(faces, c, 0, 4, 7, 3, -1f, 0f, 0f);
+            AddBoxFace(faces, c, 1, 2, 6, 5, 1f, 0f, 0f);
+            AddBoxFace(faces, c, 0, 3, 2, 1, 0f, 0f, -1f);
+            AddBoxFace(faces, c, 4, 5, 6, 7, 0f, 0f, 1f);
+
+            for (int pi = 0; pi < renderPlanes.Count && faces.Count > 0; pi++)
+            {
+                faces = PlaneClip.ClipPolyhedron(faces, renderPlanes[pi]);
+            }
+            for (int fi = 0; fi < faces.Count; fi++)
+            {
+                PaintPoly(faces[fi]);
+            }
+        }
+
+        /// <summary>给多面体加一个面（法线跟着分区变换转）。</summary>
+        private void AddBoxFace(System.Collections.Generic.List<FacePoly> faces, V3[] c,
+            int a, int b, int cc, int d, float nx, float ny, float nz)
+        {
+            float wx = curXf.C * nx - curXf.S * nz;
+            float wy = ny;
+            float wz = curXf.S * nx + curXf.C * nz;
+            faces.Add(new FacePoly
+            {
+                Verts = new System.Collections.Generic.List<V3>(4) { c[a], c[b], c[cc], c[d] },
+                Nx = wx,
+                Ny = wy,
+                Nz = wz
+            });
+        }
+
+        /// <summary>画一个任意凸多边形面（切面），明暗与背面剔除规则跟 Face 一致。</summary>
+        private void PaintPoly(FacePoly poly)
+        {
+            float nx = poly.Nx;
+            float ny = poly.Ny;
+            float nz = poly.Nz;
+            float num = nx * cosY - nz * sinY;
+            float num2 = nx * sinY + nz * cosY;
+            float num3 = ny * cosP + num2 * sinP;
+            float num4 = (0f - ny) * sinP + num2 * cosP;
+            if (num4 >= 0f)
+            {
+                return;
+            }
+
+            float lx = -0.42f;
+            float ly = 0.76f;
+            float lz = -0.5f;
+            float ll = (float)Math.Sqrt(lx * lx + ly * ly + lz * lz);
+            lx /= ll;
+            ly /= ll;
+            lz /= ll;
+            float lam = num * lx + num3 * ly + num4 * lz;
+            if (lam < 0f)
+            {
+                lam = 0f;
+            }
+            float k = 0.4f + 0.6f * lam;
+            int color = Shade(-3552060, k);
+            if (ny > 0.5f)
+            {
+                color = Shade(-2565166, Math.Min(1.15f, k + 0.06f));
+            }
+            if (boxTint != 0)
+            {
+                color = BlendTo(color, boxTint, boxTintK);
+            }
+
+            int n = poly.Verts.Count;
+            if (n < 3 || n > 64)
+            {
+                return;
+            }
+            for (int i = 0; i < n; i++)
+            {
+                V3 p = poly.Verts[i];
+                Project(p.X, p.Y, p.Z, out vx2[i], out vy2[i], out vz2[i]);
+            }
+            for (int j = 1; j + 1 < n; j++)
+            {
+                Tri(0, j, j + 1, color);
+            }
+        }
+
         private void EmitBox(float x0, float y0, float z0, float x1, float y1, float z1)
         {
             // 拾取用：模型空间的轴对齐盒子 + 这一块的变换（C,S,Tx,Tz）+ 它属于哪一层分区
             boxes.Add(new float[] { x0, y0, z0, x1, y1, z1,
                 curXf.C, curXf.S, curXf.Tx, curXf.Tz, curSec });
+
+            // 有切割平面时改走多边形裁剪：切面是平整的斜面，不是一格格的台阶
+            if (renderPlanes.Count > 0)
+            {
+                EmitBoxClipped(x0, y0, z0, x1, y1, z1);
+                return;
+            }
 
             // 0.7.02 的画法：整格按四角画，刀口上的顶点贴到线上
             float[] fx = { x0, x1, x1, x0 };
@@ -3985,7 +4121,43 @@ namespace Freeforge
             if (src.PointCount < 2) return;
             if (!CursorRaw(mx, my, out float rx, out float rz)) return;
 
+            // 记下当前视线方向：确认时用它和两点连线定平面（切面才是平的）
+            ScreenRay(mx, my, out float _rox, out float _roy, out float _roz,
+                out lastRayX, out lastRayY, out lastRayZ);
+
             if (CursorCutSide(rx, rz, out int cutSide)) src.Side = cutSide;
+        }
+
+        /// <summary>
+        /// 把刚确认的这一刀同时记成预览裁剪平面：两点 + 当前视线 → 平面。
+        /// 预览里的切面因此能画成平整斜面，而不是一格格的台阶。
+        /// </summary>
+        internal void TryAddRenderPlane(int[] xs, int[] zs, int keepSide)
+        {
+            if (src == null || xs == null || zs == null || xs.Length < 2) return;
+            float y = src.ThkSub;
+            float x0 = xs[0], z0 = zs[0];
+            float x1 = xs[xs.Length - 1], z1 = zs[zs.Length - 1];
+            if (Math.Abs(x1 - x0) < 1e-4f && Math.Abs(z1 - z0) < 1e-4f) return;
+
+            if (!PlaneCut.TryPlaneFromPoints(x0, y, z0, x1, y, z1,
+                    lastRayX, lastRayY, lastRayZ, out PlaneCut.Plane plane)) return;
+
+            float nl = (float)Math.Sqrt(plane.Nx * plane.Nx + plane.Nz * plane.Nz);
+            if (nl < 1e-6f || float.IsNaN(nl)) return;
+
+            float midX = (x0 + x1) * 0.5f, midZ = (z0 + z1) * 0.5f;
+            float nx = plane.Nx / nl, nz = plane.Nz / nl;
+            float sx = midX + nx * 8f, sz = midZ + nz * 8f;
+            // Side 是保留侧，所以 SideSign 等于它的那一侧就是删除侧
+            if (WeaponRefine.SideSign(xs, zs, sx, sz) != keepSide)
+            {
+                sx = midX - nx * 8f;
+                sz = midZ - nz * 8f;
+            }
+            plane = PlaneCut.OrientRemovedSide(plane, sx, y, sz);
+            if (float.IsNaN(plane.D) || float.IsInfinity(plane.D)) return;
+            renderPlanes.Add(plane);
         }
 
         /// <summary>
