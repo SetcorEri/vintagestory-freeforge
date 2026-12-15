@@ -262,8 +262,10 @@ namespace Freeforge
             MeshData mesh = WeaponGeometry.Build(capi, stack, voxels, ModeOf(stack), size);
             if (mesh == null) return null;
 
-            // 平面切割：手上这把也要按刀口裁，切面才跟面板预览一样是平的
-            mesh = ApplyPlaneCuts(capi, stack, mesh);
+            // 平面切割：方块外观（smooth）那条路在 EmitVoxelBoxes 里已经"先裁后转"处理过了，
+            // 这里不能再按模型坐标裁一遍（转过角度的分区会被再切一刀，看着像形变）
+            if (ModeOf(stack) != WeaponGeometry.ModeSmooth)
+                mesh = ApplyPlaneCuts(capi, stack, mesh);
             if (mesh == null) return null;
 
             // ItemWorkItem.GenMesh 的坐标约定是死的：每个体素占 1/16 格，
@@ -303,21 +305,18 @@ namespace Freeforge
             return mesh;
         }
 
-        private static bool planeDiagDone;
-
         /// <summary>
-        /// 平面切割：按刀口历史把手上的网格逐平面裁掉，并在切面上封平。
-        /// 平面是竖直的（法线水平），y 方向的偏移不影响判断。
-        /// 刀口坐标是细格（1 体素 = 4 细格），网格是 1 体素 = 1/16 格，所以除以 64。
+        /// 把手上的刀口历史换算成竖直裁剪平面（模型坐标，单位 = 方块：1 体素 = 1/16 格，除以 64 得到细格→方块）。
+        /// 预览和手持网格共用同一套符号约定。
         /// </summary>
-        private static MeshData ApplyPlaneCuts(ICoreClientAPI capi, ItemStack stack, MeshData mesh)
+        internal static List<PlaneCut.Plane> BuildPlaneList(ItemStack stack)
         {
-            if (stack?.Attributes == null || mesh == null) return mesh;
+            var planes = new List<PlaneCut.Plane>();
+            if (stack?.Attributes == null) return planes;
 
             List<WeaponRefine.CutRec> cuts = WeaponRefine.LoadCuts(stack);
-            if (cuts == null || cuts.Count == 0) return mesh;
+            if (cuts == null || cuts.Count == 0) return planes;
 
-            var planes = new List<PlaneCut.Plane>(cuts.Count);
             for (int i = 0; i < cuts.Count; i++)
             {
                 WeaponRefine.CutRec c = cuts[i];
@@ -340,10 +339,45 @@ namespace Freeforge
                 }
                 planes.Add(new PlaneCut.Plane { Nx = nx, Ny = 0f, Nz = nz, D = d });
             }
+            return planes;
+        }
+
+        private static bool planeDiagDone;
+
+        /// <summary>
+        /// 平面切割：按刀口历史把手上的网格逐平面裁掉，并在切面上封平。
+        /// 平面是竖直的（法线水平），y 方向的偏移不影响判断。
+        /// 刀口坐标是细格（1 体素 = 4 细格），网格是 1 体素 = 1/16 格，所以除以 64。
+        /// </summary>
+        private static MeshData ApplyPlaneCuts(ICoreClientAPI capi, ItemStack stack, MeshData mesh)
+        {
+            if (stack?.Attributes == null || mesh == null) return mesh;
+
+            List<WeaponRefine.CutRec> cuts = WeaponRefine.LoadCuts(stack);
+            if (cuts == null || cuts.Count == 0) return mesh;
+
+            var planes = BuildPlaneList(stack);
             if (planes.Count == 0) return mesh;
 
             int capTex = (mesh.TextureIds != null && mesh.TextureIds.Length > 0) ? mesh.TextureIds[0] : 0;
-            MeshData clipped = PlaneCut.ClipMesh(mesh, planes, capTex, 0.5f, 0.5f);
+            // 切面贴图 = 这把武器对应的金属贴图块（跟方块面同一张图集块），整块铺在切面上
+            float capU0 = 0.5f, capV0 = 0.5f, capU1 = 0.5f, capV1 = 0.5f;
+            try
+            {
+                TextureAtlasPosition mt = WeaponGeometry.AtlasPosition(capi, stack);
+                if (mt != null)
+                {
+                    float flipU = 2f / capi.BlockTextureAtlas.Size.Width;
+                    float flipV = 2f / capi.BlockTextureAtlas.Size.Height;
+                    capU0 = mt.x1 + 0.5f * flipU;
+                    capV0 = mt.y1 + 0.5f * flipV;
+                    capU1 = mt.x2 - 0.5f * flipU;
+                    capV1 = mt.y2 - 0.5f * flipV;
+                    capTex = mt.atlasTextureId;
+                }
+            }
+            catch { }
+            MeshData clipped = PlaneCut.ClipMesh(mesh, planes, capTex, capU0, capV0, capU1, capV1, WeaponGeometry.UvPeriodCube);
             if (!planeDiagDone)
             {
                 planeDiagDone = true;

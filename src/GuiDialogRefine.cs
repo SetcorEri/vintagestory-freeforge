@@ -110,8 +110,20 @@ namespace Freeforge
             for (int x = 0; x < gridW; x++)
                 solid[z * gridW + x] = mask.Get(x, z);
 
-            bool[] raw = new bool[solid.Length];
-            Array.Copy(solid, raw, solid.Length);
+            // 三维预览的底稿：没被刀口按格子削过的轮廓（刀口交给平面裁，切边才是直边）。
+// 当前形状掩码（mask）已经按刀口削成台阶了，直接拿它裁会带着台阶，所以单独取底稿。
+bool[] raw = new bool[solid.Length];
+WeaponGeometry.Mask2D uncut = WeaponRefine.LoadCutBaseMask(stack, voxels, p);
+if (uncut != null)
+{
+    for (int z = 0; z < gridH; z++)
+    for (int x = 0; x < gridW; x++)
+        raw[z * gridW + x] = uncut.Get(x, z);
+}
+else
+{
+    Array.Copy(solid, raw, solid.Length);
+}
 
             // 之前的每一刀都是矢量刀口（体素没被擦除），这里按刀口削一遍，
             // 否则再次打开面板看到的还是一整块新料。
@@ -147,7 +159,8 @@ namespace Freeforge
                 gridW, gridH, raw, solid, cuts,
                 WeaponRefine.LoadEdges(stack, voxels, p),
                 WeaponSections.Load(stack),
-                colLo, colHi, voxGw, voxGh, minLo, thkSub);
+                colLo, colHi, voxGw, voxGh, minLo, thkSub,
+                WeaponGeometry.ThinTargetOf(stack));
 
             preview = new GuiElementRefinePreview(capi, ElementBounds.Fixed(0, TopY, TotalW, PanelH), canvas);
 
@@ -664,10 +677,12 @@ namespace Freeforge
         public Action OnPreviewChanged;
 
         private readonly int gw, gh;
-        private readonly bool[] solid;      // 按已有刀口削过的料（统计用）
-        private readonly bool[] raw;        // 原始轮廓（按弧线连续裁剪显示用）
-        private readonly bool[] remove;     // 预览：会被磨掉的格子
-        private readonly List<WeaponRefine.CutRec> cuts;   // 之前的刀口（用来按弧线裁显示）
+        private readonly bool[] solid;      // 面板打开时的料（已有刀口按格子削过；逻辑统计 / 拾取用）
+        private readonly bool[] logicSolid;// 逻辑上的料：本会话新切的刀按格子削在这里（统计 / 下一刀预览用）
+        private readonly bool[] raw;        // 没被刀口削过的料（三维预览交给平面裁剪画，切边才是直边）
+        private readonly bool[] remove;     // 统计 / 2D 面板：这一刀(或擦除)会磨掉的格子
+        private readonly bool[] eraseMark;  // 三维预览：这次面板里单格擦除掉的料（刀口不再往这里削，交给平面裁）
+        private readonly List<WeaponRefine.CutRec> cuts;   // 之前的刀口
         private readonly List<int> px = new List<int>();
         private readonly List<int> pz = new List<int>();
         private float[] curve;              // 采样后的线（子格坐标，x/z 交替）
@@ -690,56 +705,13 @@ namespace Freeforge
         public List<float[]> Edges => edges;
         public List<WeaponRefine.CutRec> Cuts => cuts;
 
-        // 刀口处的"覆盖度"：格子被刀口切掉一部分时，按留下的比例做半透明，
-        // 边界才会过渡成一条直边，而不是一级级方块台阶。
-        private float[] cover;
-
-        /// <summary>这一格有多少（0..1）还留着料。</summary>
-        public float CoverAt(int i) => cover == null || i < 0 || i >= cover.Length ? 1f : cover[i];
-
-        /// <summary>按所有刀口 + 正在画的那一刀，重算每格的保留比例。</summary>
-        private void RecomputeCover()
-        {
-            int n = gw * gh;
-            if (n <= 0) return;
-            if (cover == null || cover.Length != n) cover = new float[n];
-            for (int i = 0; i < n; i++) cover[i] = 1f;
-
-            // 一刀就是一个半平面，跟 WeaponRefine.CutSignedDist 用同一套判：
-            // 以前这里按"每列 z(x) 比上下"，横切的线只有几列生效，预览才会切出一条缝。
-            if (cuts != null && cuts.Count > 0)
-            {
-                for (int z = 0; z < gh; z++)
-                for (int x = 0; x < gw; x++)
-                {
-                    int ci = z * gw + x;
-                    for (int k = 0; k < cuts.Count; k++)
-                    {
-                        float c = WeaponRefine.CutSignedDist(cuts[k], x + 0.5f, z + 0.5f) + 0.5f;
-                        if (c < 0f) c = 0f; else if (c > 1f) c = 1f;
-                        if (c < cover[ci]) cover[ci] = c;
-                    }
-                }
-            }
-
-            // 正在画的那一刀
-            if (curve != null && curve.Length >= 4 && px.Count >= 2 && side != 0)
-            {
-                var rec = new WeaponRefine.CutRec { Side = side, Extend = true, Pts = curve };
-                for (int z = 0; z < gh; z++)
-                for (int x = 0; x < gw; x++)
-                {
-                    int ci = z * gw + x;
-                    float c = WeaponRefine.CutSignedDist(rec, x + 0.5f, z + 0.5f) + 0.5f;
-                    if (c < 0f) c = 0f; else if (c > 1f) c = 1f;
-                    if (c < cover[ci]) cover[ci] = c;
-                }
-            }
-        }
         public float[] Curve => curve;
 
-        /// <summary>这一格现在还有没有料（已扣掉这次面板里涂掉/要磨掉的）。</summary>
-        public bool SolidAt(int i) => solid[i] && !remove[i];
+        /// <summary>
+        /// 三维预览用：从还没被刀口按格子削过的料起算（只扣这次面板里涂掉/要磨掉的），
+        /// 切边全部交给裁剪平面裁出来，不带按格子挖出来的台阶。
+        /// </summary>
+        public bool RawSolidAt(int i) => raw[i] && !eraseMark[i];
 
         /// <summary>当前工作方式。Erase = 单格擦除，Edge = 画刃线，Cut = 划线裁剪，Section = 分区。</summary>
         public RefineMode Mode { get; set; }
@@ -788,7 +760,6 @@ namespace Freeforge
             px.Clear();
             pz.Clear();
             curve = null;
-            RecomputeCover();
             BuildPreview();
         }
 
@@ -821,23 +792,25 @@ namespace Freeforge
                     Pts = curve
                 });
 
+                // 本会话新切的刀交给平面裁剪画（切面是平整的一条线），
+                // 不再往渲染用的 solid 里按格子挖台阶——挖了再裁就会在切面上留下锯齿缺口。
+                // 只削逻辑料：统计、下一刀的预览用。
                 for (int z = 0; z < gh; z++)
                 for (int x = 0; x < gw; x++)
                 {
                     int ci = z * gw + x;
-                    if (!solid[ci]) continue;
+                    if (!logicSolid[ci]) continue;
                     if (WeaponRefine.CutSignedDist(cuts[cuts.Count - 1], x + 0.5f, z + 0.5f) <= 0f)
-                        solid[ci] = false;
+                        logicSolid[ci] = false;
                 }
 
                 // 这一刀切完可能留下跟主体断开的碎块：一并算掉，别让它悬在刀尖上
-                WeaponRefine.CullIslands(solid, gw, gh);
+                WeaponRefine.CullIslands(logicSolid, gw, gh);
             }
 
             px.Clear();
             pz.Clear();
             curve = null;
-            RecomputeCover();
             BuildPreview();
         }
 
@@ -866,15 +839,26 @@ namespace Freeforge
         public GuiElementRefineCanvas(ICoreClientAPI capi, ElementBounds bounds,
             int gw, int gh, bool[] raw, bool[] solid, List<WeaponRefine.CutRec> cuts,
             List<float[]> edges, List<WeaponSections.Sec> sections,
-            int[] colLo, int[] colHi, int voxGw, int voxGh, int minLo, int thkSub) : base(capi, bounds)
+            int[] colLo, int[] colHi, int voxGw, int voxGh, int minLo, int thkSub, float thinY = 1f) : base(capi, bounds)
         {
             this.gw = gw;
+            this.thin = thinY > 0.01f ? thinY : 1f;
             this.gh = gh;
             this.raw = raw;
             this.solid = solid;
+            this.logicSolid = solid != null ? (bool[])solid.Clone() : null;
             this.cuts = cuts;
             this.edges = edges ?? new List<float[]>();
             this.sections = sections ?? new List<WeaponSections.Sec>();
+            // 分区沿长度取一段、宽度方向永远整条覆盖：老存档里宽度没框满的一律补齐，
+            // 不然同一段料会被切成"选中的半条跟着转、剩下的半条原地留"的碎条
+            for (int i = 0; i < this.sections.Count; i++)
+            {
+                WeaponSections.Sec s = this.sections[i];
+                if (s == null) continue;
+                s.Z0 = 0;
+                s.Z1 = gh;
+            }
             RebuildSpaces();
             ColLo = colLo ?? new int[1] { -1 };
             ColHi = colHi ?? new int[1] { -1 };
@@ -883,9 +867,9 @@ namespace Freeforge
             MinLo = minLo;
             ThkSub = thkSub;
             remove = new bool[gw * gh];
+            eraseMark = new bool[gw * gh];
             curX = gw / 2;
             curZ = gh / 2;
-            RecomputeCover();
         }
 
         // ---------------- 分区形变 ----------------
@@ -896,11 +880,20 @@ namespace Freeforge
             int vx = (int)Math.Floor(x / 4f), vz = (int)Math.Floor(z / 4f);
             if (vx < 0 || vz < 0 || vx >= VoxGw || vz >= VoxGh) return ThkSub;
             int hi = ColHi[vz * VoxGw + vx];
-            if (hi < 0) return ThkSub;
-            return (hi - MinLo + 1) * 4f;
+            if (hi < 0) return CompressY(ThkSub);
+            return CompressY((hi - MinLo + 1) * 4f);
+        }
+
+        /// <summary>模型厚度坐标 → 预览厚度坐标（和手持网格一样按 thin 压扁）。</summary>
+        private float CompressY(float y)
+        {
+            if (thin >= 0.999f) return y;
+            return ThkSub * 0.5f + (y - ThkSub * 0.5f) * thin;
         }
 
         private readonly List<WeaponSections.Sec> sections;
+        private readonly float thin = 1f;
+        public float ThinScale => thin;
         private bool selDragging, rotDragging;
         private int selX0, selZ0, selX1, selZ1;
         private int selSpace = -1;
@@ -1365,7 +1358,6 @@ namespace Freeforge
         private void RebuildCurve()
         {
             curve = HasLine ? WeaponRefine.SampleCurve(px.ToArray(), pz.ToArray()) : null;
-            RecomputeCover();
             BuildPreview();
         }
 
@@ -1646,12 +1638,13 @@ namespace Freeforge
             }
 
             PushUndo();
+            // 框选沿长度取一段，宽度方向整条覆盖（分区本来就是"整段截面一起转"）
             sections.Add(new WeaponSections.Sec
             {
                 X0 = x0,
                 X1 = x1 + 1,
-                Z0 = z0,
-                Z1 = z1 + 1,
+                Z0 = 0,
+                Z1 = gh,
                 Angle = 0f,
                 // 框在哪一层里：这才是"折第二道弯"的根
                 Parent = selSpace
@@ -1994,8 +1987,8 @@ namespace Freeforge
                         {
                             X0 = x0,
                             X1 = x1 + 1,
-                            Z0 = z0,
-                            Z1 = z1 + 1,
+                            Z0 = 0,
+                            Z1 = gh,
                             Angle = 0f
                         });
                         OnPreviewChanged?.Invoke();
@@ -2015,11 +2008,16 @@ namespace Freeforge
         private void BuildPreview()
         {
             Array.Clear(remove, 0, remove.Length);
+            Array.Clear(eraseMark, 0, eraseMark.Length);
             RemovedCount = 0;
 
             if (Mode == RefineMode.Erase)
             {
-                for (int i = 0; i < eraseCells.Count; i++) remove[eraseCells[i]] = true;
+                for (int i = 0; i < eraseCells.Count; i++)
+                {
+                    remove[eraseCells[i]] = true;
+                    eraseMark[eraseCells[i]] = true;
+                }
                 RemovedCount = eraseCells.Count;
                 OnPreviewChanged?.Invoke();
                 return;
@@ -2036,17 +2034,17 @@ namespace Freeforge
             {
                 // 端点之外沿切线延长，一直切到料边：鼠标停在哪一侧就整片切掉哪一侧，
                 // 不是只在两个端点之间啃一口（0.7.02 只啃端点之间，切完料的另一边还挂着）
-                bool[] cut = WeaponRefine.ComputeCut(solid, gw, gh, curve,
+                bool[] cut = WeaponRefine.ComputeCut(logicSolid, gw, gh, curve,
                     px.ToArray(), pz.ToArray(), side, CutExtendToEdge);
 
                 var kept = new bool[gw * gh];
                 for (int i = 0; i < kept.Length; i++)
-                    if (solid[i] && !cut[i]) kept[i] = true;
+                    if (logicSolid[i] && !cut[i]) kept[i] = true;
 
                 KeepMainBody(kept, out bool[] mainBody);
 
                 for (int i = 0; i < remove.Length; i++)
-                    if (solid[i] && !mainBody[i]) remove[i] = true;
+                    if (logicSolid[i] && !mainBody[i]) remove[i] = true;
 
                 for (int i = 0; i < remove.Length; i++)
                     if (remove[i]) RemovedCount++;
@@ -2192,6 +2190,10 @@ namespace Freeforge
         private bool hoverCellOk;          // 刃口涂抹：鼠标现在压着哪一格
         private int hoverGx, hoverGz;
 
+        // 划线裁切：第一点落下后，鼠标当前的落点（模型坐标），用来画"画图"那种动态直线
+        private bool cutHoverOk;
+        private float cutHoverX, cutHoverZ;
+
         // 相机
         private float cosY, sinY, cosP, sinP, pscale, mcx, mcy, mcz;
 
@@ -2203,15 +2205,14 @@ namespace Freeforge
         private readonly System.Collections.Generic.List<PlaneCut.Plane> renderPlanes
             = new System.Collections.Generic.List<PlaneCut.Plane>();
 
-        /// <summary>最近一次选侧时的视线方向，确认切面时用来定平面。</summary>
+        /// <summary>正在画、还没确认的那一刀对应的裁剪平面（实时预览用）。</summary>
+        private PlaneCut.Plane livePlane;
+        private bool hasLivePlane;
+
+        /// <summary>最近一次选侧时的视线方向。</summary>
         private float lastRayX, lastRayY = -1f, lastRayZ;
         private readonly bool[] cov = new bool[16];
         private readonly bool[] used = new bool[16];
-        private readonly float[] covF = new float[16];
-        private readonly bool[] part = new bool[16];
-
-        /// <summary>当前这个箱子的覆盖度（刀口切到一半的格子画成半透明，边缘才是一条直边）。</summary>
-        private float boxCov = 1f;
 
         /// <summary>显示出来的方块（模型空间坐标 + 该块的旋转），拾取靠它。</summary>
         private readonly List<float[]> boxes = new List<float[]>();
@@ -2322,6 +2323,19 @@ namespace Freeforge
                 }
             }
 
+            // 第一点落下后，像"画图"的直线工具：实时显示起点到当前鼠标的直线
+            if (Mode == RefineMode.Cut && src.PointCount == 1 && cutHoverOk)
+            {
+                int[] lpx = src.PointXs(), lpz = src.PointZs();
+                CellScreen(lpx[0], lpz[0], out float lsx, out float lsy);
+                float hy = src.TopAt(cutHoverX, cutHoverZ) + 0.8f;
+                Project(cutHoverX, hy, cutHoverZ, out float hbx, out float hby, out _);
+                BufToScreen(hbx, hby, (float)Bounds.renderX, (float)Bounds.renderY,
+                    (float)Bounds.OuterWidth, (float)Bounds.OuterHeight, out float hsx, out float hsy);
+                DrawLine2D(lsx, lsy, hsx, hsy, 53.45f, unchecked((int)0xB0FFD24A), 2f);
+                api.Render.RenderRectangle(hsx - 5f, hsy - 5f, 53.5f, 10f, 10f, unchecked((int)0xE0FFD24A));
+            }
+
             // 边框
             int bc = unchecked((int)0xFF3C454E);
             api.Render.RenderRectangle(x, y, 52f, w, 2f, bc);
@@ -2382,6 +2396,23 @@ namespace Freeforge
             while (renderPlanes.Count > wantPlanes)
             {
                 renderPlanes.RemoveAt(renderPlanes.Count - 1);
+            }
+            // 面板重开时，之前切好的刀口没有记着平面：按刀口首尾点补出竖直平面
+            // （算法和 WeaponMeshBuilder.ApplyPlaneCuts 一致），切边才和刚切完一样是平直一条线。
+            while (renderPlanes.Count < wantPlanes)
+            {
+                renderPlanes.Add(PlaneFromCut(src.Cuts[renderPlanes.Count]));
+            }
+
+            // 正在画还没确认的这一刀：同样按竖直平面实时裁，预览才是一条直边，
+            // 不会因为按格子削而出现 1/4 体素的台阶
+            livePlane = default;
+            hasLivePlane = false;
+            float[] cv = src.Curve;
+            if (src.Mode == RefineMode.Cut && cv != null && cv.Length >= 4 && src.PointCount >= 2)
+            {
+                int last = cv.Length - 2;
+                hasLivePlane = TryMakePlane(cv[0], cv[1], cv[last], cv[last + 1], src.Side, out livePlane);
             }
 
             float rad = yaw * (float)Math.PI / 180f;
@@ -2466,6 +2497,13 @@ namespace Freeforge
 
         private void Project(float x, float y, float z, out float sx, out float sy, out float d)
         {
+            // 厚度方向按和手持网格同一个压扁系数收，预览才不会比手上胖一圈、侧壁露一大堆柱子
+            if (src.ThinScale < 0.999f) y = src.ThkSub * 0.5f + (y - src.ThkSub * 0.5f) * src.ThinScale;
+            RawProject(x, y, z, out sx, out sy, out d);
+        }
+
+        private void RawProject(float x, float y, float z, out float sx, out float sy, out float d)
+        {
             float dx = x - mcx, dy = y - mcy, dz = z - mcz;
             float rrx = dx * cosY - dz * sinY;
             float rrz = dx * sinY + dz * cosY;
@@ -2537,18 +2575,6 @@ namespace Freeforge
             }
         }
 
-        private void SetCorner(int i, float x, float y, float z)
-        {
-            if (!curXf.IsIdent)
-            {
-                float ox2, oz2;
-                curXf.Apply(x, z, out ox2, out oz2);
-                x = ox2;
-                z = oz2;
-            }
-            Project(x, y, z, out vx2[i], out vy2[i], out vz2[i]);
-        }
-
         private void BuildBoxes()
         {
             int gw = src.Gw;
@@ -2566,11 +2592,9 @@ namespace Freeforge
                 for (int dx = 0; dx < 4; dx++)
                 {
                     int ci2 = (vz * 4 + dz) * gw + vx * 4 + dx;
-                    bool s = src.SolidAt(ci2);
-                    covF[dz * 4 + dx] = s ? src.CoverAt(ci2) : 0f;
-                    // 被刀口切到一半的格子单独画（半透明），不并进大块里
-                    part[dz * 4 + dx] = s && covF[dz * 4 + dx] < 0.995f;
-                    cov[dz * 4 + dx] = s && !part[dz * 4 + dx];
+                    // 用没被刀口按格子削过的料，切边全部交给裁剪平面裁
+                    bool s = src.RawSolidAt(ci2);
+                    cov[dz * 4 + dx] = s;
                     used[dz * 4 + dx] = false;
                     if (s) cnt++;
                 }
@@ -2613,27 +2637,6 @@ namespace Freeforge
                     }
                 }
 
-                // 折缝补一块：子块最靠转轴那一列，同时按父层的位姿再画一遍。
-                // 不补的话一转就开一道缝，几折下来整把刀像几块瓷砖拼的；
-                // 补上之后父层那一列会把缝填住，看着还是连着的料。（没转角时两遍完全重合，看不出多画）
-                bool seam = false;
-                SecXform parXf = SecXform.Ident;
-                int parSec = -1;
-                if (curSec >= 0 && curSec < src.Sections.Count)
-                {
-                    WeaponSections.Sec cs = src.Sections[curSec];
-                    if (cs.Parent >= 0 && cs.Parent < src.Sections.Count)
-                    {
-                        float bx0 = vx * 4f, bx1 = bx0 + 4f;
-                        if (bx1 > cs.X0 && bx0 < cs.X0 + 4f)
-                        {
-                            seam = true;
-                            parXf = sp[cs.Parent];
-                            parSec = cs.Parent;
-                        }
-                    }
-                }
-
                 // 贪心合并：整块实心就是一个箱，边缘零碎的按长条合并
                 for (int dz = 0; dz < 4; dz++)
                 for (int dx = 0; dx < 4; dx++)
@@ -2650,42 +2653,8 @@ namespace Freeforge
                     for (int zz = dz; zz <= dzEnd; zz++)
                     for (int xx = dx; xx <= dxEnd; xx++) used[zz * 4 + xx] = true;
 
-                    if (seam)
-                    {
-                        SecXform keepXf = curXf;
-                        int keepSec = curSec, keepTint = boxTint;
-                        float keepTintK = boxTintK;
-                        curXf = parXf; curSec = parSec; boxTint = 0; boxTintK = 0f;
-                        EmitBox(vx * 4 + dx, y0, vz * 4 + dz,
-                                vx * 4 + dxEnd + 1, y1, vz * 4 + dzEnd + 1);
-                        curXf = keepXf; curSec = keepSec; boxTint = keepTint; boxTintK = keepTintK;
-                    }
-
                     EmitBox(vx * 4 + dx, y0, vz * 4 + dz,
                             vx * 4 + dxEnd + 1, y1, vz * 4 + dzEnd + 1);
-                }
-
-                // 刀口切到一半的格子：单独画、按覆盖度半透明，
-                // 和 2×2 超采样一起，把 1/4 体素的台阶化成一条直边
-                for (int dz = 0; dz < 4; dz++)
-                for (int dx = 0; dx < 4; dx++)
-                {
-                    int k = dz * 4 + dx;
-                    if (!part[k]) continue;
-                    boxCov = covF[k];
-                    if (seam)
-                    {
-                        SecXform keepXf = curXf;
-                        int keepSec = curSec, keepTint = boxTint;
-                        float keepTintK = boxTintK;
-                        curXf = parXf; curSec = parSec; boxTint = 0; boxTintK = 0f;
-                        EmitBox(vx * 4 + dx, y0, vz * 4 + dz,
-                                vx * 4 + dx + 1, y1, vz * 4 + dz + 1);
-                        curXf = keepXf; curSec = keepSec; boxTint = keepTint; boxTintK = keepTintK;
-                    }
-                    EmitBox(vx * 4 + dx, y0, vz * 4 + dz,
-                            vx * 4 + dx + 1, y1, vz * 4 + dz + 1);
-                    boxCov = 1f;
                 }
             }
         }
@@ -2700,32 +2669,23 @@ namespace Freeforge
             return true;
         }
 
-        /// <summary>把盒子的一角换到预览坐标系（带上当前分区变换）。</summary>
-        private V3 Corner(float x, float y, float z)
-        {
-            if (!curXf.IsIdent)
-            {
-                curXf.Apply(x, z, out float ox, out float oz);
-                x = ox;
-                z = oz;
-            }
-            return new V3(x, y, z);
-        }
-
         /// <summary>
         /// 带平面裁剪的盒子绘制：8 个角点 → 6 个面 → 逐平面裁 → 画剩下的面（含补出来的切面）。
+        /// 裁剪在盒子自己的坐标（套分区变换之前）里做：刀口平面定的是模型坐标里的轮廓，
+        /// 先在模型坐标里把形状裁好，再整块按分区位姿刚体旋转过去——选中的块整体转、不变形。
+        /// 裁完再把剩下的面和补出来的切面按分区变换摆回去。
         /// </summary>
         private void EmitBoxClipped(float x0, float y0, float z0, float x1, float y1, float z1)
         {
             V3[] c = new V3[8];
-            c[0] = Corner(x0, y0, z0);
-            c[1] = Corner(x1, y0, z0);
-            c[2] = Corner(x1, y1, z0);
-            c[3] = Corner(x0, y1, z0);
-            c[4] = Corner(x0, y0, z1);
-            c[5] = Corner(x1, y0, z1);
-            c[6] = Corner(x1, y1, z1);
-            c[7] = Corner(x0, y1, z1);
+            c[0] = new V3(x0, y0, z0);
+            c[1] = new V3(x1, y0, z0);
+            c[2] = new V3(x1, y1, z0);
+            c[3] = new V3(x0, y1, z0);
+            c[4] = new V3(x0, y0, z1);
+            c[5] = new V3(x1, y0, z1);
+            c[6] = new V3(x1, y1, z1);
+            c[7] = new V3(x0, y1, z1);
 
             var faces = new System.Collections.Generic.List<FacePoly>(6);
             AddBoxFace(faces, c, 3, 7, 6, 2, 0f, 1f, 0f);
@@ -2739,25 +2699,43 @@ namespace Freeforge
             {
                 faces = PlaneClip.ClipPolyhedron(faces, renderPlanes[pi]);
             }
+            if (hasLivePlane && faces.Count > 0)
+            {
+                faces = PlaneClip.ClipPolyhedron(faces, livePlane);
+            }
             for (int fi = 0; fi < faces.Count; fi++)
             {
+                TransformFace(faces[fi]);
                 PaintPoly(faces[fi]);
             }
         }
 
-        /// <summary>给多面体加一个面（法线跟着分区变换转）。</summary>
+        /// <summary>把一个裁好的面按当前分区变换摆到预览坐标里（只转 x/z，法线一起转）。</summary>
+        private void TransformFace(FacePoly f)
+        {
+            if (curXf.IsIdent) return;
+            for (int i = 0; i < f.Verts.Count; i++)
+            {
+                V3 v = f.Verts[i];
+                curXf.Apply(v.X, v.Z, out float ox, out float oz);
+                v.X = ox;
+                v.Z = oz;
+            }
+            float nx = f.Nx, nz = f.Nz;
+            f.Nx = curXf.C * nx - curXf.S * nz;
+            f.Nz = curXf.S * nx + curXf.C * nz;
+        }
+
+        /// <summary>给多面体加一个面（盒子自己坐标里的法线，分区变换在裁完后统一做）。</summary>
         private void AddBoxFace(System.Collections.Generic.List<FacePoly> faces, V3[] c,
             int a, int b, int cc, int d, float nx, float ny, float nz)
         {
-            float wx = curXf.C * nx - curXf.S * nz;
-            float wy = ny;
-            float wz = curXf.S * nx + curXf.C * nz;
             faces.Add(new FacePoly
             {
                 Verts = new System.Collections.Generic.List<V3>(4) { c[a], c[b], c[cc], c[d] },
-                Nx = wx,
-                Ny = wy,
-                Nz = wz
+                Nx = nx,
+                Ny = ny,
+                Nz = nz
             });
         }
 
@@ -2771,7 +2749,7 @@ namespace Freeforge
             float num2 = nx * sinY + nz * cosY;
             float num3 = ny * cosP + num2 * sinP;
             float num4 = (0f - ny) * sinP + num2 * cosP;
-            if (num4 >= 0f)
+            if (!poly.IsCap && num4 >= 0f)
             {
                 return;
             }
@@ -2788,7 +2766,7 @@ namespace Freeforge
             {
                 lam = 0f;
             }
-            float k = 0.4f + 0.6f * lam;
+            float k = poly.IsCap ? 0.95f : (0.4f + 0.6f * lam);
             int color = Shade(-3552060, k);
             if (ny > 0.5f)
             {
@@ -2821,183 +2799,11 @@ namespace Freeforge
             boxes.Add(new float[] { x0, y0, z0, x1, y1, z1,
                 curXf.C, curXf.S, curXf.Tx, curXf.Tz, curSec });
 
-            // 有切割平面时改走多边形裁剪：切面是平整的斜面，不是一格格的台阶
-            if (renderPlanes.Count > 0)
-            {
-                EmitBoxClipped(x0, y0, z0, x1, y1, z1);
-                return;
-            }
-
-            // 0.7.02 的画法：整格按四角画，刀口上的顶点贴到线上
-            float[] fx = { x0, x1, x1, x0 };
-            float[] fz = { z0, z0, z1, z1 };
-            int np = 4;
-            if (src.Cuts != null && src.Cuts.Count > 0)
-            {
-                for (int i = 0; i < 4; i++)
-                {
-                    float wx = fx[i], wz = fz[i];
-                    WeaponRefine.SnapToCut(src.Cuts, ref wx, ref wz);
-                    fx[i] = wx; fz[i] = wz;
-                }
-            }
-
-            FillCap(fx, fz, np, y1, 1f);    // 上表面
-            FillCap(fx, fz, np, y0, -1f);   // 下表面
-
-            for (int i = 0; i < np; i++)
-            {
-                int j = (i + 1) % np;
-                float dx = fx[j] - fx[i], dz = fz[j] - fz[i];
-                float len = (float)Math.Sqrt(dx * dx + dz * dz);
-                if (len < 1e-4f) continue;
-
-                float nx = dz / len, nz = -dx / len;
-                if (!FaceShade(nx, 0f, nz, out int col)) continue;
-
-                // 侧面：上沿 i→j，下沿 i→j
-                TriMask(fx[i], y1, fz[i], fx[j], y1, fz[j], fx[j], y0, fz[j], col);
-                TriMask(fx[i], y1, fz[i], fx[j], y0, fz[j], fx[i], y0, fz[i], col);
-            }
+            // 统一走多边形裁剪：切面是平整的斜面，不是一格格的台阶
+            EmitBoxClipped(x0, y0, z0, x1, y1, z1);
         }
 
-        /// <summary>一块"盖子"（顶/底面）：把这一格的足印铺成扇形。</summary>
-        private void FillCap(float[] fx, float[] fz, int np, float y, float ny)
-        {
-            if (!FaceShade(0f, ny, 0f, out int col)) return;
-
-            for (int i = 1; i + 1 < np; i++)
-                TriMask(fx[0], y, fz[0], fx[i], y, fz[i], fx[i + 1], y, fz[i + 1], col);
-        }
-
-        /// <summary>按当前分区变换 + 相机，把模型坐标算到缓冲坐标。</summary>
-        private void ProjPoint(float x, float y, float z, out float bx, out float by, out float bz)
-        {
-            if (!curXf.IsIdent)
-            {
-                float ox2, oz2;
-                curXf.Apply(x, z, out ox2, out oz2);
-                x = ox2;
-                z = oz2;
-            }
-            Project(x, y, z, out bx, out by, out bz);
-        }
-
-        /// <summary>法线 → 是否朝镜头 + 这一面该用的颜色（和原来 Face 里的算法一致）。</summary>
-        private bool FaceShade(float nx, float ny, float nz, out int col)
-        {
-            col = 0;
-            if (!curXf.IsIdent)
-            {
-                float rx = nx * curXf.C - nz * curXf.S;
-                float rz = nx * curXf.S + nz * curXf.C;
-                nx = rx; nz = rz;
-            }
-
-            float rrx = nx * cosY - nz * sinY;
-            float rrz = nx * sinY + nz * cosY;
-            float vy = ny * cosP + rrz * sinP;
-            float vz = -ny * sinP + rrz * cosP;
-
-            if (vz >= 0f) return false;
-
-            float lx = -0.42f, ly = 0.76f, lz = -0.50f;
-            float ln = (float)Math.Sqrt(lx * lx + ly * ly + lz * lz);
-            lx /= ln; ly /= ln; lz /= ln;
-
-            float diff = rrx * lx + vy * ly + vz * lz;
-            if (diff < 0f) diff = 0f;
-
-            float k = 0.40f + 0.60f * diff;
-            col = Shade(unchecked((int)0xFFC9CCC4), k);
-            if (ny > 0.5f) col = Shade(unchecked((int)0xFFD8DBD2), Math.Min(1.15f, k + 0.06f));
-            if (boxTint != 0) col = BlendTo(col, boxTint, boxTintK);
-            return true;
-        }
-
-        /// <summary>
-        /// 画一个三角（模型坐标给进来），逐像素按刀口遮罩：落在裁掉那侧的像素不写。
-        /// 这样切边在预览里就是一条数学上的直线，而几何本身一个顶点都没动过。
-        /// </summary>
-        private void TriMask(float mx0, float my0, float mz0,
-                             float mx1, float my1, float mz1,
-                             float mx2, float my2, float mz2, int color)
-        {
-            ProjPoint(mx0, my0, mz0, out float ax, out float ay, out float az);
-            ProjPoint(mx1, my1, mz1, out float bx, out float by, out float bz);
-            ProjPoint(mx2, my2, mz2, out float cx, out float cy, out float cz);
-
-            float area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
-            if (Math.Abs(area) < 1e-5f) return;
-
-            int minX = (int)Math.Floor(Math.Min(ax, Math.Min(bx, cx)));
-            int maxX = (int)Math.Ceiling(Math.Max(ax, Math.Max(bx, cx)));
-            int minY = (int)Math.Floor(Math.Min(ay, Math.Min(by, cy)));
-            int maxY = (int)Math.Ceiling(Math.Max(ay, Math.Max(by, cy)));
-
-            if (maxX < 0 || maxY < 0 || minX >= BW || minY >= BH) return;
-            if (minX < 0) minX = 0;
-            if (minY < 0) minY = 0;
-            if (maxX > BW - 1) maxX = BW - 1;
-            if (maxY > BH - 1) maxY = BH - 1;
-
-            List<WeaponRefine.CutRec> cuts = src.Cuts;
-            float inv = 1f / area;
-
-            for (int y = minY; y <= maxY; y++)
-            {
-                float py = y + 0.5f;
-                int row = y * BW;
-
-                for (int x = minX; x <= maxX; x++)
-                {
-                    float px = x + 0.5f;
-
-                    float e0 = (cx - bx) * (py - by) - (cy - by) * (px - bx);
-                    float e1 = (ax - cx) * (py - cy) - (ay - cy) * (px - cx);
-                    float e2 = (bx - ax) * (py - ay) - (by - ay) * (px - ax);
-
-                    float l0 = e0 * inv, l1 = e1 * inv, l2 = e2 * inv;
-                    if (l0 < -0.0001f || l1 < -0.0001f || l2 < -0.0001f) continue;
-
-                    float z = l0 * az + l1 * bz + l2 * cz;
-                    if (z >= zbuf[row + x]) continue;
-
-                    zbuf[row + x] = z;
-                    // 覆盖度不足的格子按比例混到背景里去：刀口那一格不会整格跳出来
-                    if (boxCov >= 0.995f) big[row + x] = color;
-                    else big[row + x] = BlendTo(big[row + x], color, boxCov);
-                }
-            }
-        }
-
-        private void Face(int a, int b, int c, int d, float nx, float ny, float nz)
-        {
-            // 法线转到视图空间，背对镜头的整面剔掉
-            float rrx = nx * cosY - nz * sinY;
-            float rrz = nx * sinY + nz * cosY;
-            float vy = ny * cosP + rrz * sinP;
-            float vz = -ny * sinP + rrz * cosP;
-
-            if (vz >= 0f) return;
-
-            float lx = -0.42f, ly = 0.76f, lz = -0.50f;
-            float ln = (float)Math.Sqrt(lx * lx + ly * ly + lz * lz);
-            lx /= ln; ly /= ln; lz /= ln;
-
-            float diff = rrx * lx + vy * ly + vz * lz;
-            if (diff < 0f) diff = 0f;
-
-            float k = 0.40f + 0.60f * diff;
-            int col = Shade(unchecked((int)0xFFC9CCC4), k);
-            if (ny > 0.5f) col = Shade(unchecked((int)0xFFD8DBD2), Math.Min(1.15f, k + 0.06f));
-            if (boxTint != 0) col = BlendTo(col, boxTint, boxTintK);
-
-            Tri(a, b, c, col);
-            Tri(a, c, d, col);
-        }
-
-        /// <summary>把已有的明暗色往某个色调上拉，保留原亮度层次。</summary>
+        /// <summary>把盒子的一角换到预览坐标系（带上当前分区变换）。</summary>
         private static int BlendTo(int a, int b, float t)
         {
             int ar = (a >> 16) & 0xFF, ag = (a >> 8) & 0xFF, ab = a & 0xFF;
@@ -3061,9 +2867,7 @@ namespace Freeforge
                     if (z >= zbuf[row + x]) continue;
 
                     zbuf[row + x] = z;
-                    // 覆盖度不足的格子按比例混到背景里去：刀口那一格不会整格跳出来
-                    if (boxCov >= 0.995f) big[row + x] = color;
-                    else big[row + x] = BlendTo(big[row + x], color, boxCov);
+                    big[row + x] = color;
                 }
             }
         }
@@ -4100,13 +3904,13 @@ namespace Freeforge
         {
             gx = gz = 0;
             if (!CursorRaw(mx, my, out float sx, out float sz)) return false;
-            gx = ClampLoose((int)Math.Floor(sx), src.Gw);
-            gz = ClampLoose((int)Math.Floor(sz), src.Gh);
+            gx = ClampLoose((int)Math.Round(sx), src.Gw);
+            gz = ClampLoose((int)Math.Round(sz), src.Gh);
             return src.Gw > 0 && src.Gh > 0;
         }
 
-        /// <summary>网格外允许伸出去的距离（子格，= 2 个体素）。</summary>
-        public const int LooseMargin = 32;
+        /// <summary>网格外允许伸出去的距离（子格，= 48 个体素）：端点要能落在离料很远的空气里。</summary>
+        public const int LooseMargin = 192;
 
         private static int ClampLoose(int v, int n)
         {
@@ -4135,29 +3939,46 @@ namespace Freeforge
         internal void TryAddRenderPlane(int[] xs, int[] zs, int keepSide)
         {
             if (src == null || xs == null || zs == null || xs.Length < 2) return;
-            float y = src.ThkSub;
-            float x0 = xs[0], z0 = zs[0];
-            float x1 = xs[xs.Length - 1], z1 = zs[zs.Length - 1];
-            if (Math.Abs(x1 - x0) < 1e-4f && Math.Abs(z1 - z0) < 1e-4f) return;
+            if (TryMakePlane(xs[0], zs[0], xs[xs.Length - 1], zs[zs.Length - 1], keepSide, out PlaneCut.Plane pl))
+                renderPlanes.Add(pl);
+        }
 
-            if (!PlaneCut.TryPlaneFromPoints(x0, y, z0, x1, y, z1,
-                    lastRayX, lastRayY, lastRayZ, out PlaneCut.Plane plane)) return;
-
-            float nl = (float)Math.Sqrt(plane.Nx * plane.Nx + plane.Nz * plane.Nz);
-            if (nl < 1e-6f || float.IsNaN(nl)) return;
-
-            float midX = (x0 + x1) * 0.5f, midZ = (z0 + z1) * 0.5f;
-            float nx = plane.Nx / nl, nz = plane.Nz / nl;
-            float sx = midX + nx * 8f, sz = midZ + nz * 8f;
-            // Side 是保留侧，所以 SideSign 等于它的那一侧就是删除侧
-            if (WeaponRefine.SideSign(xs, zs, sx, sz) != keepSide)
+        /// <summary>
+        /// 两点（细格坐标）+ 保留侧 → 竖直裁剪平面。
+        /// 跟 WeaponMeshBuilder.ApplyPlaneCuts 是同一个面；符号约定同 WeaponRefine：
+        /// cross = dx*(z-z0) - dz*(x-x0)，keepSide > 0 保留 cross >= 0 那侧，< 0 反过来。
+        /// 两点重合 / 坐标无效时返回 false。
+        /// </summary>
+        private static bool TryMakePlane(float x0, float z0, float x1, float z1, int keepSide, out PlaneCut.Plane pl)
+        {
+            pl = default;
+            float dx = x1 - x0, dz = z1 - z0;
+            float len = (float)Math.Sqrt(dx * dx + dz * dz);
+            if (len < 1e-6f || float.IsNaN(len) || float.IsInfinity(len)) return false;
+            float nx = -dz / len, nz = dx / len;
+            float d = -(nx * x0 + nz * z0);
+            if (keepSide < 0)
             {
-                sx = midX - nx * 8f;
-                sz = midZ - nz * 8f;
+                nx = -nx; nz = -nz; d = -d;
             }
-            plane = PlaneCut.OrientRemovedSide(plane, sx, y, sz);
-            if (float.IsNaN(plane.D) || float.IsInfinity(plane.D)) return;
-            renderPlanes.Add(plane);
+            if (float.IsNaN(d) || float.IsInfinity(d)) return false;
+            pl = new PlaneCut.Plane { Nx = nx, Ny = 0f, Nz = nz, D = d };
+            return true;
+        }
+
+        /// <summary>
+        /// 从已存下的刀口（细格坐标）还原预览裁剪平面：首尾两点定走向、竖直面。
+        /// 刀口数据无效时返回一个空平面（不裁任何东西，也不加切面）。
+        /// </summary>
+        private static PlaneCut.Plane PlaneFromCut(WeaponRefine.CutRec c)
+        {
+            if (c?.Pts != null && c.Pts.Length >= 4)
+            {
+                int last = c.Pts.Length - 2;
+                if (TryMakePlane(c.Pts[0], c.Pts[1], c.Pts[last], c.Pts[last + 1], c.Side, out PlaneCut.Plane pl))
+                    return pl;
+            }
+            return new PlaneCut.Plane { Nx = 0f, Ny = 0f, Nz = 0f, D = 1f };
         }
 
         /// <summary>
@@ -4506,6 +4327,17 @@ namespace Freeforge
             }
 
             UpdateHover(args.X, args.Y);
+
+            // 划线裁切：第一个点落下后，跟着鼠标实时更新终点（空气里也照样算得到）
+            if (Mode == RefineMode.Cut && src != null && src.PointCount == 1)
+            {
+                cutHoverOk = CursorRaw(args.X, args.Y, out cutHoverX, out cutHoverZ);
+                dirty = true;
+            }
+            else if (cutHoverOk)
+            {
+                cutHoverOk = false;
+            }
 
             // 划线裁切：两点定完以后，鼠标停在哪一侧就把哪一侧先抹成红格，
             // 第三下左键只是"确认"，看到的就是会掉的那一块

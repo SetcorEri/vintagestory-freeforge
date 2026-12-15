@@ -20,6 +20,8 @@ namespace Freeforge
     {
         /// <summary>1/64 掩码：TreeAttribute{ v, w, h, b }。</summary>
         public const string MaskAttr = "ffMask";
+        /// <summary>没被刀口按格子削过的底稿掩码（只含体素轮廓 + 刷子/折线修型）：三维预览按刀口平面裁它。</summary>
+        public const string CutBaseAttr = "ffCutBase";
         /// <summary>基线体积，按 1/64 子格计。</summary>
         public const string BaseSubAttr = "ffRefineBaseSub";
         /// <summary>折线（保留侧多边形），按"体素数组下标"坐标存，用于解析式建场。</summary>
@@ -989,9 +991,12 @@ namespace Freeforge
         }
 
         public static WeaponGeometry.Mask2D LoadMask(ItemStack stack, byte[,,] voxels, WeaponGeometry.Packed p)
+            => LoadMaskNamed(stack, voxels, p, MaskAttr);
+
+        private static WeaponGeometry.Mask2D LoadMaskNamed(ItemStack stack, byte[,,] voxels, WeaponGeometry.Packed p, string attr)
         {
             if (stack?.Attributes == null || voxels == null) return null;
-            ITreeAttribute tree = stack.Attributes.GetTreeAttribute(MaskAttr);
+            ITreeAttribute tree = stack.Attributes.GetTreeAttribute(attr);
             if (tree == null) return null;
 
             int dx = voxels.GetLength(0), dz = voxels.GetLength(2);
@@ -1030,6 +1035,9 @@ namespace Freeforge
         }
 
         public static void SaveMask(ItemStack stack, byte[,,] voxels, WeaponGeometry.Packed p, WeaponGeometry.Mask2D mask)
+            => SaveMaskNamed(stack, voxels, p, mask, MaskAttr);
+
+        private static void SaveMaskNamed(ItemStack stack, byte[,,] voxels, WeaponGeometry.Packed p, WeaponGeometry.Mask2D mask, string attr)
         {
             if (stack?.Attributes == null || voxels == null || mask == null) return;
 
@@ -1068,12 +1076,71 @@ namespace Freeforge
             tree.SetBool("lz", p.LengthZ);
             tree.SetBool("grip", p.GripAtMaxEnd);
             tree["b"] = new LongArrayAttribute((long[])orig.Bits.Clone());
-            stack.Attributes[MaskAttr] = tree;
+            stack.Attributes[attr] = tree;
+        }
+
+        /// <summary>
+        /// 底稿掩码：没被刀口按格子削过的轮廓（体素自带轮廓 + 刷子 / 折线修型；没有刀口）。
+        /// 老存档没存过底稿时，用"原始体素轮廓 ∪ 当前掩码"还原：
+        /// 被刀口提前按格子挖掉的格子，在原始体素轮廓里本来就有料，并回来就是没切过的样子。
+        /// </summary>
+        public static WeaponGeometry.Mask2D LoadCutBaseMask(ItemStack stack, byte[,,] voxels, WeaponGeometry.Packed p)
+        {
+            if (stack?.Attributes == null || voxels == null || !p.Valid) return null;
+            WeaponGeometry.Mask2D b = LoadMaskNamed(stack, voxels, p, CutBaseAttr);
+            if (b != null)
+            {
+                // 早期版本的底稿还原写反了，存进去的是"被刀口按格子削过的台阶形状"。
+                // 每次读出来都把刀口磨掉那侧、原始体素轮廓里本来就有的格子补回底稿，
+                // 让底稿始终是没切过的完整轮廓（没被污染的底稿这里一格都不用补）。
+                RepairCutBase(b, p, LoadCuts(stack));
+                return b;
+            }
+
+            WeaponGeometry.Mask2D baseMask = WeaponGeometry.Mask2D.FromPacked(p);
+            WeaponGeometry.Mask2D cur = LoadMask(stack, voxels, p);
+            if (cur != null)
+            {
+                int w = Math.Min(baseMask.W, cur.W), h = Math.Min(baseMask.H, cur.H);
+                for (int z = 0; z < h; z++)
+                for (int x = 0; x < w; x++)
+                    if (cur.Get(x, z)) baseMask.Set(x, z, true);
+            }
+            return baseMask;
+        }
+
+        /// <summary>
+        /// 把底稿里被刀口削掉的格子补回来：只要原始体素轮廓里有料、且那一格落在任意一条刀口的磨掉侧，
+        /// 它在没切过的底稿里就该是实心的。这样老存档里被写坏的台阶底稿也能修回完整轮廓。
+        /// </summary>
+        private static void RepairCutBase(WeaponGeometry.Mask2D b, WeaponGeometry.Packed p, List<CutRec> hist)
+        {
+            if (b == null || hist == null || hist.Count == 0) return;
+            WeaponGeometry.Mask2D packed = WeaponGeometry.Mask2D.FromPacked(p);
+            int w = Math.Min(b.W, packed.W), h = Math.Min(b.H, packed.H);
+            int fixedCells = 0;
+            for (int z = 0; z < h; z++)
+            for (int x = 0; x < w; x++)
+            {
+                if (!packed.Get(x, z) || b.Get(x, z)) continue;
+                for (int k = 0; k < hist.Count; k++)
+                {
+                    if (CutSignedDist(hist[k], x + 0.5f, z + 0.5f) <= 0f)
+                    {
+                        b.Set(x, z, true);
+                        fixedCells++;
+                        break;
+                    }
+                }
+            }
+            if (fixedCells > 0)
+                ForgeDemo.ServerApi?.Logger?.Notification("[freeforge] 底稿补回刀口格：{0}", fixedCells);
         }
 
         public static void ClearMask(ItemStack stack)
         {
             stack?.Attributes?.RemoveAttribute(MaskAttr);
+            stack?.Attributes?.RemoveAttribute(CutBaseAttr);
             stack?.Attributes?.RemoveAttribute(StrokeAttr);
         }
 
@@ -1453,6 +1520,15 @@ namespace Freeforge
             // 6) 写回：体素 + 掩码 + 基线 + 修订号（四处网格自动重建）
             stack.Attributes.SetBytes("voxels", BlockEntityAnvil.serializeVoxels(result));
             SaveMask(stack, voxels, p, next);
+            // 折线修型的底稿也跟着削掉这次去掉的格子
+            WeaponGeometry.Mask2D baseMask = LoadCutBaseMask(stack, voxels, p);
+            if (baseMask != null)
+            {
+                for (int z = 0; z < h; z++)
+                for (int x = 0; x < w; x++)
+                    if (baseMask.Get(x, z) && !next.Get(x, z)) baseMask.Set(x, z, false);
+                SaveMaskNamed(stack, voxels, p, baseMask, CutBaseAttr);
+            }
             SaveStroke(stack, p, cx, cz, minX, maxX, minZ, maxZ, keepX0, keepZ0, closed);
             int strokeCount = 0;
             ITreeAttribute st = stack.Attributes.GetTreeAttribute(StrokeAttr);
@@ -1699,6 +1775,10 @@ namespace Freeforge
             for (int z = 0; z < h; z++)
             for (int x = 0; x < w; x++)
                 if (keepB[z * w + x]) keepMask.Set(x, z, true);
+            // 刀口只改"当前形状掩码"；另存一份没被刀口削过的底稿，
+            // 重开面板时三维预览才能拿底稿 + 刀口平面裁出直边，而不是一格格的台阶
+            WeaponGeometry.Mask2D baseMask = LoadCutBaseMask(stack, voxels, p);
+            if (baseMask != null) SaveMaskNamed(stack, voxels, p, baseMask, CutBaseAttr);
             SaveMask(stack, voxels, p, keepMask);
 
             stack.Attributes.RemoveAttribute(StrokeAttr);
@@ -1923,6 +2003,17 @@ namespace Freeforge
 
             stack.Attributes.SetBytes("voxels", BlockEntityAnvil.serializeVoxels(result));
             SaveMask(stack, voxels, p, next);
+            // 刷子磨掉的格子底稿里也要跟着去掉，不然重开面板它们又冒出来
+            WeaponGeometry.Mask2D baseMask = LoadCutBaseMask(stack, voxels, p);
+            if (baseMask != null)
+            {
+                for (int i = 0; i < xs.Length; i++)
+                {
+                    if (xs[i] < 0 || xs[i] >= w || zs[i] < 0 || zs[i] >= h) continue;
+                    baseMask.Set(xs[i], zs[i], false);
+                }
+                SaveMaskNamed(stack, voxels, p, baseMask, CutBaseAttr);
+            }
             // 刷子不看折线；留着旧折线会让建场按旧轮廓走，这里直接清掉
             stack.Attributes.RemoveAttribute(StrokeAttr);
             stack.Attributes.SetInt(BaseSubAttr, baseline);

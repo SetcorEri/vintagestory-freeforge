@@ -200,7 +200,7 @@ public static class PlaneCut
 	/// <summary>
 	/// 用一串平面裁剪渲染网格：逐平面裁掉负侧，并在切面上生成平直封盖。
 	/// 输入/输出都是每四边形 4 顶点 + 6 索引的布局（Surface Nets / EmitCubes 同款）。
-	/// 封盖顶点使用材质图集贴图，UV 固定取图集块中心，法线严格等于切面法线。
+	/// 封盖顶点用材质图集里的贴图块（u0,v0)-(u1,v1)，整块贴满切面；法线严格等于切面法线。
 	/// </summary>
 	public static MeshData ClipMesh(MeshData src, List<float[]> planes, int capTextureId, float capU, float capV)
 	{
@@ -220,10 +220,14 @@ public static class PlaneCut
 		{
 			return src;
 		}
-		return ClipMesh(src, list, capTextureId, capU, capV);
+		return ClipMesh(src, list, capTextureId, capU, capV, capU, capV, 0f);
 	}
 
-	public static MeshData ClipMesh(MeshData src, List<Plane> planes, int capTextureId, float capU, float capV)
+	/// <summary>
+	/// capUvPeriod &gt; 0：切面贴图按这个周期（模型空间单位，一张贴图铺一个周期）平铺，和方块面的 UV 密度一致；
+	/// &lt;= 0：整块贴图等比铺满切面外接框（旧行为）。
+	/// </summary>
+	public static MeshData ClipMesh(MeshData src, List<Plane> planes, int capTextureId, float capU0, float capV0, float capU1, float capV1, float capUvPeriod)
 	{
 		if (src == null || planes == null || planes.Count == 0)
 		{
@@ -268,7 +272,7 @@ public static class PlaneCut
 					}
 				}
 			}
-			AddCaps(next, segs, plane, capTextureId, capU, capV);
+			AddCaps(next, segs, plane, capTextureId, capU0, capV0, capU1, capV1, capUvPeriod);
 			tris = next;
 			segs.Clear();
 		}
@@ -531,7 +535,7 @@ public static class PlaneCut
 		return ((int)Math.Round((double)v.X * 4096.0), (int)Math.Round((double)v.Y * 4096.0), (int)Math.Round((double)v.Z * 4096.0));
 	}
 
-	private static void AddCaps(List<Tri> outTris, List<Seg> segs, Plane plane, int capTextureId, float capU, float capV)
+	private static void AddCaps(List<Tri> outTris, List<Seg> segs, Plane plane, int capTextureId, float capU0, float capV0, float capU1, float capV1, float capUvPeriod)
 	{
 		if (segs.Count < 3)
 		{
@@ -611,11 +615,11 @@ public static class PlaneCut
 			{
 				continue;
 			}
-			TriangulateCap(outTris, loop, plane, capTextureId, capU, capV);
+			TriangulateCap(outTris, loop, plane, capTextureId, capU0, capV0, capU1, capV1, capUvPeriod);
 		}
 	}
 
-	private static void TriangulateCap(List<Tri> outTris, List<V> loop, Plane plane, int capTextureId, float capU, float capV)
+	private static void TriangulateCap(List<Tri> outTris, List<V> loop, Plane plane, int capTextureId, float capU0, float capV0, float capU1, float capV1, float capUvPeriod)
 	{
 		float nx = 0f - plane.Nx;
 		float ny = 0f - plane.Ny;
@@ -637,6 +641,13 @@ public static class PlaneCut
 		float vx = ny * uz - nz * uy;
 		float vy = nz * ux - nx * uz;
 		float vz = nx * uy - ny * ux;
+		// u 的主轴取正方向（+x 或 +z），跟方块面的水平轴方向一致：
+		// 切面贴图跟相邻的胚料侧面同向、UV 原点同为 0，贴图跨过棱线能对上。
+		if (Math.Abs(ux) >= Math.Abs(uz))
+		{
+			if (ux < 0f) { ux = 0f - ux; uy = 0f - uy; uz = 0f - uz; }
+		}
+		else if (uz < 0f) { ux = 0f - ux; uy = 0f - uy; uz = 0f - uz; }
 		int n = loop.Count;
 		float[] px = new float[n];
 		float[] py = new float[n];
@@ -645,6 +656,28 @@ public static class PlaneCut
 		{
 			px[i] = loop[i].X * ux + loop[i].Y * uy + loop[i].Z * uz;
 			py[i] = loop[i].X * vx + loop[i].Y * vy + loop[i].Z * vz;
+		}
+
+		// 旧模式（capUvPeriod <= 0）：整块贴图按包围盒等比铺满切面
+		float minPx = px[0], maxPx = px[0], minPy = py[0], maxPy = py[0];
+		for (int i = 1; i < n; i++)
+		{
+			if (px[i] < minPx) minPx = px[i];
+			if (px[i] > maxPx) maxPx = px[i];
+			if (py[i] < minPy) minPy = py[i];
+			if (py[i] > maxPy) maxPy = py[i];
+		}
+		float span = Math.Max(maxPx - minPx, maxPy - minPy);
+		if (span < 1E-05f) span = 1E-05f;
+		float midPx = (minPx + maxPx) * 0.5f;
+		float midPy = (minPy + maxPy) * 0.5f;
+		float[] fitUV = new float[n * 2];
+		for (int i = 0; i < n; i++)
+		{
+			float fu = 0.5f + (px[i] - midPx) / span;
+			float fv = 0.5f + (py[i] - midPy) / span;
+			fitUV[i * 2] = capU0 + fu * (capU1 - capU0);
+			fitUV[i * 2 + 1] = capV0 + fv * (capV1 - capV0);
 		}
 		for (int i = 0; i < n; i++)
 		{
@@ -658,6 +691,8 @@ public static class PlaneCut
 		}
 		int flags = VertexFlags.PackNormal((double)nx, (double)ny, (double)nz);
 		byte face = FaceOfNormal(nx, ny, nz);
+		// 耳切：先把切面三角化成逆时针三角形表（loop 下标），贴图怎么铺下面再定
+		List<int> triIdx = new List<int>(n * 3);
 		int guard = 0;
 		while (idx.Count > 3 && guard++ < n * n + 10)
 		{
@@ -701,12 +736,9 @@ public static class PlaneCut
 				{
 					continue;
 				}
-				outTris.Add(new Tri
-				{
-					Pts = new V[3] { CapVertex(loop[ia], flags, capU, capV), CapVertex(loop[ib], flags, capU, capV), CapVertex(loop[ic], flags, capU, capV) },
-					Tex = capTextureId,
-					Face = face
-				});
+				triIdx.Add(ia);
+				triIdx.Add(ib);
+				triIdx.Add(ic);
 				idx.RemoveAt(i);
 				clipped = true;
 				break;
@@ -724,19 +756,15 @@ public static class PlaneCut
 			float cross = (px[ib] - px[ia]) * (py[ic] - py[ia]) - (py[ib] - py[ia]) * (px[ic] - px[ia]);
 			if (Math.Abs(cross) > 1E-12f)
 			{
-				V[] pts = new V[3]
-				{
-					CapVertex(loop[ia], flags, capU, capV),
-					CapVertex(loop[ib], flags, capU, capV),
-					CapVertex(loop[ic], flags, capU, capV)
-				};
 				if (cross < 0f)
 				{
-					V tmp = pts[1];
-					pts[1] = pts[2];
-					pts[2] = tmp;
+					int tmp = ib;
+					ib = ic;
+					ic = tmp;
 				}
-				outTris.Add(new Tri { Pts = pts, Tex = capTextureId, Face = face });
+				triIdx.Add(ia);
+				triIdx.Add(ib);
+				triIdx.Add(ic);
 			}
 		}
 		if (idx.Count > 3)
@@ -750,24 +778,158 @@ public static class PlaneCut
 				float cross = (px[ib] - px[ia]) * (py[ic] - py[ia]) - (py[ib] - py[ia]) * (px[ic] - px[ia]);
 				if (Math.Abs(cross) > 1E-12f)
 				{
-					V[] pts = new V[3]
-					{
-						CapVertex(loop[ia], flags, capU, capV),
-						CapVertex(loop[ib], flags, capU, capV),
-						CapVertex(loop[ic], flags, capU, capV)
-					};
 					if (cross < 0f)
 					{
-						V tmp = pts[1];
-						pts[1] = pts[2];
-						pts[2] = tmp;
+						int tmp = ib;
+						ib = ic;
+						ic = tmp;
 					}
-					outTris.Add(new Tri { Pts = pts, Tex = capTextureId, Face = face });
+					triIdx.Add(ia);
+					triIdx.Add(ib);
+					triIdx.Add(ic);
 				}
 			}
 		}
+
+		bool tiled = capUvPeriod > 1E-06f;
+		for (int t = 0; t + 2 < triIdx.Count; t += 3)
+		{
+			int ia = triIdx[t];
+			int ib = triIdx[t + 1];
+			int ic = triIdx[t + 2];
+			if (!tiled)
+			{
+				outTris.Add(new Tri
+				{
+					Pts = new V[3]
+					{
+						CapVertex(loop[ia], flags, fitUV[ia * 2], fitUV[ia * 2 + 1]),
+						CapVertex(loop[ib], flags, fitUV[ib * 2], fitUV[ib * 2 + 1]),
+						CapVertex(loop[ic], flags, fitUV[ic * 2], fitUV[ic * 2 + 1])
+					},
+					Tex = capTextureId,
+					Face = face
+				});
+				continue;
+			}
+			// 平铺模式：三角形按周期切成若干块，每块各自落在图块内，UV 与方块面同一密度
+			EmitTiledCapTriangle(outTris, px, py, ia, ib, ic, capUvPeriod,
+				capU0, capV0, capU1, capV1, flags, face, capTextureId,
+				ux, uy, uz, vx, vy, vz, plane);
+		}
 	}
 
+	private struct P2
+	{
+		public float X;
+		public float Y;
+
+		public P2(float x, float y)
+		{
+			X = x;
+			Y = y;
+		}
+	}
+
+	private static void EmitTiledCapTriangle(List<Tri> outTris, float[] px, float[] py, int ia, int ib, int ic,
+		float period, float capU0, float capV0, float capU1, float capV1,
+		int flags, byte face, int capTextureId,
+		float ux, float uy, float uz, float vx, float vy, float vz, Plane plane)
+	{
+		float ax = px[ia], ay = py[ia], bx = px[ib], by = py[ib], cx = px[ic], cy = py[ic];
+		float minX = Math.Min(ax, Math.Min(bx, cx));
+		float maxX = Math.Max(ax, Math.Max(bx, cx));
+		float minY = Math.Min(ay, Math.Min(by, cy));
+		float maxY = Math.Max(ay, Math.Max(by, cy));
+		int c0x = (int)Math.Floor(minX / period), c1x = (int)Math.Floor(maxX / period);
+		int c0y = (int)Math.Floor(minY / period), c1y = (int)Math.Floor(maxY / period);
+		for (int cyi = c0y; cyi <= c1y; cyi++)
+		for (int cxi = c0x; cxi <= c1x; cxi++)
+		{
+			float x0 = cxi * period, x1 = x0 + period;
+			float y0 = cyi * period, y1 = y0 + period;
+			List<P2> poly = new List<P2>(8)
+			{
+				new P2(ax, ay),
+				new P2(bx, by),
+				new P2(cx, cy)
+			};
+			poly = ClipHalfPlane(poly, 0, x0, true);
+			poly = ClipHalfPlane(poly, 0, x1, false);
+			poly = ClipHalfPlane(poly, 1, y0, true);
+			poly = ClipHalfPlane(poly, 1, y1, false);
+			int m = poly.Count;
+			if (m < 3)
+			{
+				continue;
+			}
+			double ar = 0.0;
+			for (int i = 0; i < m; i++)
+			{
+				P2 p = poly[i];
+				P2 q = poly[(i + 1) % m];
+				ar += (double)p.X * q.Y - (double)q.X * p.Y;
+			}
+			if (Math.Abs(ar) < 1E-10)
+			{
+				continue;
+			}
+			V[] pts = new V[m];
+			for (int i = 0; i < m; i++)
+			{
+				float qx = poly[i].X;
+				float qy = poly[i].Y;
+				float fu = qx / period - cxi;
+				float fv = qy / period - cyi;
+				// 面内坐标反算回模型空间：p = px*u + py*v - D*n（u,v,n 正交，n 是平面法线）
+				pts[i] = new V
+				{
+					X = qx * ux + qy * vx - plane.D * plane.Nx,
+					Y = qx * uy + qy * vy - plane.D * plane.Ny,
+					Z = qx * uz + qy * vz - plane.D * plane.Nz,
+					U = capU0 + fu * (capU1 - capU0),
+					Vv = capV0 + fv * (capV1 - capV0),
+					Flags = flags,
+					R = byte.MaxValue,
+					G = byte.MaxValue,
+					B = byte.MaxValue,
+					A = byte.MaxValue,
+					Custom = 0
+				};
+			}
+			outTris.Add(new Tri { Pts = pts, Tex = capTextureId, Face = face });
+		}
+	}
+
+	private static List<P2> ClipHalfPlane(List<P2> poly, int axis, float bound, bool keepGreater)
+	{
+		List<P2> res = new List<P2>(poly.Count + 2);
+		int m = poly.Count;
+		for (int i = 0; i < m; i++)
+		{
+			P2 a = poly[i];
+			P2 b = poly[(i + 1) % m];
+			float sa = (axis == 0 ? a.X : a.Y) - bound;
+			float sb = (axis == 0 ? b.X : b.Y) - bound;
+			if (!keepGreater)
+			{
+				sa = 0f - sa;
+				sb = 0f - sb;
+			}
+			bool ina = sa >= 0f;
+			bool inb = sb >= 0f;
+			if (ina)
+			{
+				res.Add(a);
+			}
+			if (ina != inb && Math.Abs(sa - sb) > 1E-12f)
+			{
+				float t = sa / (sa - sb);
+				res.Add(new P2(a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t));
+			}
+		}
+		return res;
+	}
 	private static V CapVertex(V src, int flags, float capU, float capV)
 	{
 		return new V

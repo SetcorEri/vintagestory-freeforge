@@ -1688,12 +1688,29 @@ namespace Freeforge
             bool Vox(int x, int y, int z)
                 => x >= 0 && y >= 0 && z >= 0 && x < dx && y < dy && z < dz && p.Voxels[x, y, z] != 0;
 
-            // 分区必须在"数面数"之前拿到：折缝那一列要多出一遍，数组得留够
+            // 分区必须在"数面数"之前拿到：只有没被刀口挡住的时候才原样出。先数出没分区的面数。
             List<WeaponSections.Sec> secs = null;
             try { secs = WeaponSections.Load(stack); }
             catch { secs = null; }
             if (secs != null && secs.Count == 0) secs = null;
+            // 分区宽度方向永远整条覆盖（老存档没框满的也补齐），选中的一段料才是完整一块
+            if (secs != null)
+            {
+                for (int i = 0; i < secs.Count; i++)
+                {
+                    if (secs[i] == null) continue;
+                    secs[i].Z0 = 0;
+                    secs[i].Z1 = p.Wid * 4;
+                }
+            }
             SecXform[] secSp = secs != null ? SecTree.Spaces(secs) : null;
+
+            // 刀口平面（模型坐标）：先在模型坐标里把面裁好、封好切面，再整块按分区位姿刚体旋转。
+            // 这样选中的分区整体转、不变形，跟预览的"先裁后转"完全一致。
+            List<PlaneCut.Plane> cutPlanes = null;
+            try { cutPlanes = WeaponMeshBuilder.BuildPlaneList(stack); }
+            catch { cutPlanes = null; }
+            if (cutPlanes != null && cutPlanes.Count == 0) cutPlanes = null;
 
             int faces = 0;
             for (int vx = 0; vx < dx; vx++)
@@ -1709,13 +1726,6 @@ namespace Freeforge
                              vz + (d == 4 ? -1 : d == 5 ? 1 : 0))) fc++;
                 }
                 faces += fc;
-
-                if (secSp != null)
-                {
-                    float qx = (vx + 0.5f) * SubDiv;
-                    int di = SecTree.DeepestIndex(secs, secSp, qx, (vz + 0.5f) * SubDiv);
-                    if (di >= 0 && SecTree.SeamBand(secs, di, qx)) faces += fc;
-                }
             }
             if (faces == 0) return null;
 
@@ -1754,8 +1764,7 @@ namespace Freeforge
             int vOut = 0, iOut = 0, qOut = 0;
             var cs = new float[12];
 
-            // 第一遍正常出，第二遍只补折缝那一列（按父层位姿），两遍合起来折弯处不开缝
-            for (int pass = 0; pass < 2; pass++)
+            // 先出一整张模型坐标的网格（不套分区），整张裁完刀口再按分区位姿摆过去
             for (int vx = 0; vx < dx; vx++)
             for (int vy = 0; vy < dy; vy++)
             for (int vz = 0; vz < dz; vz++)
@@ -1764,25 +1773,6 @@ namespace Freeforge
                 if (mat == 0) continue;
 
                 float cy = 0.625f + ((vy - p.MinY) + 0.5f) * cell;
-                float sx0 = (vx + 0.5f) * SubDiv, sz0 = (vz + 0.5f) * SubDiv;
-                SecXform xf = SecXform.Ident;
-                if (secSp != null)
-                {
-                    // 一层层套下去：块里套块，就成了折弯
-                    int di = SecTree.DeepestIndex(secs, secSp, sx0, sz0);
-                    if (di >= 0)
-                    {
-                        if (pass == 1)
-                        {
-                            if (SecTree.SeamBand(secs, di, sx0)) xf = secSp[secs[di].Parent];
-                            else continue;
-                        }
-                        else xf = secSp[di];
-                    }
-                    else if (pass == 1) continue;
-                }
-                else if (pass == 1) continue;
-                SecXform xfB = xf.Scaled(1f / 64f);
                 float cx = (vx + 0.5f) * cell;
                 float cz = (vz + 0.5f) * cell;
 
@@ -1815,17 +1805,6 @@ namespace Freeforge
                         cs[n * 3] = px; cs[n * 3 + 1] = py; cs[n * 3 + 2] = pz;
                     }
 
-                    if (!xfB.IsIdent)
-                    {
-                        for (int n = 0; n < 4; n++)
-                        {
-                            float ox2, oz2;
-                            xfB.Apply(cs[n * 3], cs[n * 3 + 2], out ox2, out oz2);
-                            cs[n * 3] = ox2;
-                            cs[n * 3 + 2] = oz2;
-                        }
-                    }
-
                     float e1x = cs[3] - cs[0], e1y = cs[4] - cs[1], e1z = cs[5] - cs[2];
                     float e2x = cs[6] - cs[0], e2y = cs[7] - cs[1], e2z = cs[8] - cs[2];
                     float nx = e1y * e2z - e1z * e2y;
@@ -1842,37 +1821,40 @@ namespace Freeforge
 
                     int b0 = vOut;
 
-                    // 同 EmitCubes：按面中心取周期整数倍当原点，避免一个面横跨贴图边界被斜着拉满
-                    float uCentre = 0f, vCentre = 0f;
-                    for (int n = 0; n < 4; n++)
-                    {
-                        uCentre += au == 0 ? cs[n * 3] : au == 1 ? cs[n * 3 + 1] : cs[n * 3 + 2];
-                        vCentre += av == 0 ? cs[n * 3] : av == 1 ? cs[n * 3 + 1] : cs[n * 3 + 2];
-                    }
-                    uCentre *= 0.25f;
-                    vCentre *= 0.25f;
+						// 每个角按自己的位置算 UV（连续贴图），跟切面（PlaneCut 封盖）完全同一套映射：
+						// u/v = 世界坐标 / UvPeriodCube，图块原点都从 0 起，贴图从胚料表面连续铺到切面，像素大小一致。
+						// 单个面只有 1/16 方块、跨不满一个周期：按面内最小坐标取整周期当原点，四角都落在同一张图块里。
+						float minU = float.MaxValue, minV = float.MaxValue;
+						for (int n = 0; n < 4; n++)
+						{
+							float cu = cs[n * 3 + au], cv = cs[n * 3 + av];
+							if (cu < minU) minU = cu;
+							if (cv < minV) minV = cv;
+						}
+						float baseU = (float)Math.Floor(minU / UvPeriodCube) * UvPeriodCube;
+						float baseV = (float)Math.Floor(minV / UvPeriodCube) * UvPeriodCube;
 
-                    // 整面共用一个贴图点（按面中心取样）：四角 UV 一致 = 纯色块，
-                    // 不会被双线性插值糊成一片，也不存在跨贴图周期的斜向接缝
-                    float u01 = Frac(uCentre / UvPeriodCube);
-                    float v01 = Frac(vCentre / UvPeriodCube);
-                    float uPix = tex.x1 + 0.5f * flipU + u01 * (tileU - flipU);
-                    float vPix = tex.y1 + 0.5f * flipV + v01 * (tileV - flipV);
+						for (int n = 0; n < 4; n++)
+						{
+							int vi = vOut + n;
+							float px = cs[n * 3], py = cs[n * 3 + 1], pz = cs[n * 3 + 2];
 
-                    for (int n = 0; n < 4; n++)
-                    {
-                        int vi = vOut + n;
-                        float px = cs[n * 3], py = cs[n * 3 + 1], pz = cs[n * 3 + 2];
-                        if (thin < 0.999f) py = yc + (py - yc) * thin;
+							float fu = (cs[n * 3 + au] - baseU) / UvPeriodCube;
+							float fv = (cs[n * 3 + av] - baseV) / UvPeriodCube;
+							if (fu < 0f) fu = 0f; else if (fu > 1f) fu = 1f;
+							if (fv < 0f) fv = 0f; else if (fv > 1f) fv = 1f;
+							float uPix = tex.x1 + 0.5f * flipU + fu * (tileU - flipU);
+							float vPix = tex.y1 + 0.5f * flipV + fv * (tileV - flipV);
 
-                        mesh.xyz[vi * 3] = px;
-                        mesh.xyz[vi * 3 + 1] = py;
-                        mesh.xyz[vi * 3 + 2] = pz;
-                        mesh.Flags[vi] = VertexFlags.PackNormal(ox, oy, oz);
+							if (thin < 0.999f) py = yc + (py - yc) * thin;
 
-                        mesh.Uv[vi * 2] = uPix;
-                        mesh.Uv[vi * 2 + 1] = vPix;
+							mesh.xyz[vi * 3] = px;
+							mesh.xyz[vi * 3 + 1] = py;
+							mesh.xyz[vi * 3 + 2] = pz;
+							mesh.Flags[vi] = VertexFlags.PackNormal(ox, oy, oz);
 
+							mesh.Uv[vi * 2] = uPix;
+							mesh.Uv[vi * 2 + 1] = vPix;
                         mesh.CustomBytes.Values[vi] = darken;
                         mesh.Rgba[vi * 4] = 255;
                         mesh.Rgba[vi * 4 + 1] = 255;
@@ -1899,6 +1881,36 @@ namespace Freeforge
 
             mesh.VerticesCount = vOut;
             mesh.IndicesCount = iOut;
+
+            // 模型坐标里按刀口平面裁掉多余的料，切面封平并贴金属贴图（与预览同一套平面）
+            if (cutPlanes != null)
+            {
+                float capU0 = tex.x1 + 0.5f * flipU;
+                float capV0 = tex.y1 + 0.5f * flipV;
+                float capU1 = tex.x2 - 0.5f * flipU;
+                float capV1 = tex.y2 - 0.5f * flipV;
+                MeshData clipped = PlaneCut.ClipMesh(mesh, cutPlanes, tex.atlasTextureId,
+                    capU0, capV0, capU1, capV1, UvPeriodCube);
+                if (clipped != null) mesh = clipped;
+            }
+
+            // 裁完之后再按分区位姿整块刚体摆过去：每个顶点按它所在的模型位置查属于哪一层分区。
+            // 先裁后转 = 选中的分区带着切好的轮廓整体旋转，切边不会被模型坐标的平面再削一刀。
+            if (secs != null && secSp != null)
+            {
+                for (int vi = 0; vi < mesh.VerticesCount; vi++)
+                {
+                    float px = mesh.xyz[vi * 3];
+                    float pz = mesh.xyz[vi * 3 + 2];
+                    int di = SecTree.DeepestIndex(secs, secSp, px * 64f, pz * 64f);
+                    if (di < 0) continue;
+                    SecXform xfB = secSp[di].Scaled(1f / 64f);
+                    if (xfB.IsIdent) continue;
+                    xfB.Apply(px, pz, out float ox2, out float oz2);
+                    mesh.xyz[vi * 3] = ox2;
+                    mesh.xyz[vi * 3 + 2] = oz2;
+                }
+            }
             return mesh;
         }
 
@@ -2652,10 +2664,10 @@ namespace Freeforge
         private const float UvPeriod = 0.25f;
 
         /// <summary>
-        /// 方块外观的 UV 密度：一张贴图铺满 1 个方块（16 体素），也就是一个体素正好一个贴图点。
-        /// 以前沿用平滑那套 0.25（每 4 体素一张），贴图被压得太细，看着比原版糊得多。
+        /// 方块外观的 UV 密度：一张贴图铺满半个方块（8 体素）——原先铺满 1 个方块，密度调成两倍。
+        /// 切面（PlaneCut 封盖）也用同一个周期平铺，两边贴图大小一致。
         /// </summary>
-        private const float UvPeriodCube = 1f;
+        internal const float UvPeriodCube = 0.5f;
 
         private static float Frac(float v) => v - (float)Math.Floor(v);
 
@@ -2882,7 +2894,7 @@ namespace Freeforge
             return metal;
         }
 
-        private static TextureAtlasPosition AtlasPosition(ICoreClientAPI capi, ItemStack stack)
+        internal static TextureAtlasPosition AtlasPosition(ICoreClientAPI capi, ItemStack stack)
         {
             string metal = MetalOf(stack);
             try

@@ -25,6 +25,7 @@ internal sealed class FacePoly
     public float Nx;
     public float Ny;
     public float Nz;
+		public bool IsCap;
 }
 
 /// <summary>
@@ -226,6 +227,7 @@ internal static class PlaneClip
                 {
                     Verts = cap,
                     Nx = nx,
+				IsCap = true,
                     Ny = ny,
                     Nz = nz
                 });
