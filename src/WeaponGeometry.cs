@@ -119,7 +119,9 @@ namespace Freeforge
             if (wMin == wMax) gripAtMaxEnd = false;
             if (flip != 0) gripAtMaxEnd = !gripAtMaxEnd;
 
-            byte[,,] packed = new byte[dimX, dimY, dimZ];
+            int pLen = lengthZ ? (maxZ - minZ + 1) : (maxX - minX + 1);
+            int pWid = lengthZ ? (maxX - minX + 1) : (maxZ - minZ + 1);
+            byte[,,] packed = new byte[pLen, dimY, pWid];
             int count = 0;
             for (int x = 0; x < dimX; x++)
             for (int y = 0; y < dimY; y++)
@@ -140,17 +142,17 @@ namespace Freeforge
 
             p.Valid = true;
             p.Voxels = packed;
-            p.Len = lengthZ ? (maxZ - minZ + 1) : (maxX - minX + 1);
-            p.Wid = lengthZ ? (maxX - minX + 1) : (maxZ - minZ + 1);
+            p.Len = pLen;
+            p.Wid = pWid;
             p.Thk = maxY - minY + 1;
             p.MinY = minY;
             p.MaxY = maxY;
             p.LengthZ = lengthZ;
             p.GripAtMaxEnd = gripAtMaxEnd;
             p.Size = size;
-            p.DimX = dimX;
+            p.DimX = pLen;
             p.DimY = dimY;
-            p.DimZ = dimZ;
+            p.DimZ = pWid;
             p.VoxelCount = count;
             return p;
         }
@@ -1074,13 +1076,13 @@ namespace Freeforge
                 if (smooth != null) return smooth;
                 // 平滑失败就退回方块，绝不让手上出现"没有模型"
             }
-            return BuildVoxel(capi, stack, p);
+            return BuildVoxel(capi, stack, p, voxels);
         }
 
         /// <summary>方块网格：直接交给原版 GenMesh（长件由 AnvilLong 的补丁自动切片）。</summary>
-        private static MeshData BuildVoxel(ICoreClientAPI capi, ItemStack stack, Packed p)
+        private static MeshData BuildVoxel(ICoreClientAPI capi, ItemStack stack, Packed p, byte[,,] origVoxels)
         {
-            return ItemWorkItem.GenMesh(capi, stack, p.Voxels);
+            return ItemWorkItem.GenMesh(capi, stack, origVoxels ?? p.Voxels);
         }
 
         private static readonly int[,] EdgeCorner =

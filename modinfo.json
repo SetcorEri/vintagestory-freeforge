@@ -6,7 +6,7 @@
   "authors": [
     "KitamuraEri"
   ],
-  "version": "0.8.6",
+  "version": "0.8.7",
   "side": "Universal",
   "requiredOnClient": true,
   "requiredOnServer": true

@@ -1000,6 +1000,8 @@ namespace Freeforge
             if (tree == null) return null;
 
             int dx = voxels.GetLength(0), dz = voxels.GetLength(2);
+            // 旧版（v1）在长度沿 Z 轴时把掩码坐标按打包轴写错了，读出来会缺大半，直接作废重来
+            if (tree.GetInt("v", 1) < 2 && p.LengthZ) return null;
             if (tree.GetInt("dx") != dx || tree.GetInt("dz") != dz) return null;
 
             long[] bits = (tree["b"] as LongArrayAttribute)?.value;
@@ -1026,9 +1028,8 @@ namespace Freeforge
                 for (int u = 0; u < Sub; u++)
                 for (int v = 0; v < Sub; v++)
                 {
-                    int ox = p.LengthZ ? z * Sub + u : x * Sub + u;
-                    int oz = p.LengthZ ? x * Sub + v : z * Sub + v;
-                    if (orig.Get(ox, oz)) m.Set(px * Sub + u, pz * Sub + v, true);
+                    // 掩码统一按原始体素坐标（x 横、z 纵）存，读出来再映射到打包坐标
+                    if (orig.Get(x * Sub + u, z * Sub + v)) m.Set(px * Sub + u, pz * Sub + v, true);
                 }
             }
             return m;
@@ -1063,14 +1064,12 @@ namespace Freeforge
                 for (int v = 0; v < Sub; v++)
                 {
                     if (!mask.Get(px * Sub + u, pz * Sub + v)) continue;
-                    int ox = p.LengthZ ? z * Sub + u : x * Sub + u;
-                    int oz = p.LengthZ ? x * Sub + v : z * Sub + v;
-                    orig.Set(ox, oz, true);
+                    orig.Set(x * Sub + u, z * Sub + v, true);
                 }
             }
 
             var tree = new TreeAttribute();
-            tree.SetInt("v", 1);
+            tree.SetInt("v", 2);
             tree.SetInt("dx", dx);
             tree.SetInt("dz", dz);
             tree.SetBool("lz", p.LengthZ);
