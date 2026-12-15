@@ -2579,6 +2579,11 @@ else
         {
             int gw = src.Gw;
             int vgw = src.VoxGw, vgh = src.VoxGh;
+            SecXform[] sp = null;
+            if (src.Sections != null && src.Sections.Count > 0) sp = src.Spaces();
+
+            // 按分区把体素柱分组：同一分区的料焊成一整张网格，旋转/位移整网只套一次矩阵
+            var groups = new System.Collections.Generic.SortedDictionary<int, System.Collections.Generic.List<RegionCell>>();
 
             for (int vz = 0; vz < vgh; vz++)
             for (int vx = 0; vx < vgw; vx++)
@@ -2607,8 +2612,7 @@ else
                 WeaponSections.Sec hit = null;
                 curXf = SecXform.Ident;
                 curSec = -1;
-                SecXform[] sp = src.Spaces();
-                if (src.Sections != null && src.Sections.Count > 0)
+                if (sp != null)
                 {
                     int di = SecTree.DeepestIndex(src.Sections, sp, (vx + 0.5f) * 4f, (vz + 0.5f) * 4f);
                     if (di >= 0 && di < sp.Length)
@@ -2620,24 +2624,7 @@ else
                     }
                 }
 
-                // 分区着色：选中的暖橙、没选中的淡蓝，一眼看出哪块料被切过分区
-                boxTint = 0;
-                boxTintK = 0f;
-                if (Mode == RefineMode.Section && hit != null)
-                {
-                    if (ReferenceEquals(hit, src.SelectedSection))
-                    {
-                        boxTint = unchecked((int)0xFFFFA23A);
-                        boxTintK = 0.14f;   // 只染一点点：再重就把料的明暗糊成一团橙块了
-                    }
-                    else
-                    {
-                        boxTint = unchecked((int)0xFF7FB6FF);
-                        boxTintK = 0.05f;
-                    }
-                }
-
-                // 贪心合并：整块实心就是一个箱，边缘零碎的按长条合并
+                // 拾取用的盒子：模型空间的轴对齐盒子 + 这一块的变换 + 所属分区（鼠标框选/分区工具靠它）
                 for (int dz = 0; dz < 4; dz++)
                 for (int dx = 0; dx < 4; dx++)
                 {
@@ -2653,10 +2640,65 @@ else
                     for (int zz = dz; zz <= dzEnd; zz++)
                     for (int xx = dx; xx <= dxEnd; xx++) used[zz * 4 + xx] = true;
 
-                    EmitBox(vx * 4 + dx, y0, vz * 4 + dz,
-                            vx * 4 + dxEnd + 1, y1, vz * 4 + dzEnd + 1);
+                    boxes.Add(new float[] { vx * 4 + dx, y0, vz * 4 + dz, vx * 4 + dxEnd + 1, y1, vz * 4 + dzEnd + 1,
+                        curXf.C, curXf.S, curXf.Tx, curXf.Tz, curSec });
+                }
+
+                if (!groups.TryGetValue(curSec, out var list))
+                {
+                    list = new System.Collections.Generic.List<RegionCell>();
+                    groups[curSec] = list;
+                }
+                for (int dz = 0; dz < 4; dz++)
+                for (int dx = 0; dx < 4; dx++)
+                {
+                    if (!cov[dz * 4 + dx]) continue;
+                    list.Add(new RegionCell
+                    {
+                        X = vx * 4 + dx,
+                        Z = vz * 4 + dz,
+                        Y0 = y0,
+                        Y1 = y1
+                    });
                 }
             }
+
+            // 逐分区建整块网格 → 整网按刀口平面裁一次 → 整网套一次分区旋转/位移 → 一起画
+            foreach (var kv in groups)
+            {
+                int key = kv.Key;
+                VoxelRegionMesh mesh = VoxelRegionMesh.Build(kv.Value);
+                for (int pi = 0; pi < renderPlanes.Count && !mesh.IsEmpty; pi++)
+                    mesh.Clip(renderPlanes[pi]);
+                if (hasLivePlane && !mesh.IsEmpty) mesh.Clip(livePlane);
+                if (mesh.IsEmpty) continue;
+
+                curSec = key;
+                curXf = (key >= 0 && sp != null && key < sp.Length) ? sp[key] : SecXform.Ident;
+
+                // 分区着色：选中的暖橙、没选中的淡蓝，一眼看出哪块料被切过分区
+                boxTint = 0;
+                boxTintK = 0f;
+                if (Mode == RefineMode.Section && key >= 0 && key < src.Sections.Count)
+                {
+                    WeaponSections.Sec hit = src.Sections[key];
+                    if (ReferenceEquals(hit, src.SelectedSection))
+                    {
+                        boxTint = unchecked((int)0xFFFFA23A);
+                        boxTintK = 0.14f;
+                    }
+                    else
+                    {
+                        boxTint = unchecked((int)0xFF7FB6FF);
+                        boxTintK = 0.05f;
+                    }
+                }
+
+                mesh.ApplyXform(curXf);
+                mesh.Emit(PaintPoly);
+            }
+            boxTint = 0;
+            boxTintK = 0f;
         }
 
         private bool RunFree(int dx, int dz, int dzEnd)
