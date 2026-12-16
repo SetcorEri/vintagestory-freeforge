@@ -508,6 +508,19 @@ namespace Freeforge
                     WeaponMeshBuilder.BilletSize, false);
                 if (smooth != null)
                 {
+                    // 按用户要求沿工件长度方向平移 0.5 格
+                    float minX = float.MaxValue, maxX = float.MinValue;
+                    float minZ = float.MaxValue, maxZ = float.MinValue;
+                    float[] xyz = smooth.xyz;
+                    for (int vi = 0; vi < xyz.Length; vi += 3)
+                    {
+                        if (xyz[vi] < minX) minX = xyz[vi];
+                        if (xyz[vi] > maxX) maxX = xyz[vi];
+                        if (xyz[vi + 2] < minZ) minZ = xyz[vi + 2];
+                        if (xyz[vi + 2] > maxZ) maxZ = xyz[vi + 2];
+                    }
+                    if (maxX - minX >= maxZ - minZ) smooth.Translate(-0.5f, 0f, 0f);
+                    else smooth.Translate(0f, 0f, -0.5f);
                     __result = smooth;
                     return false;
                 }
