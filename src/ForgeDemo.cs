@@ -640,6 +640,26 @@ namespace Freeforge
                 return;
             }
 
+            if (msg.Tip)
+            {
+                if (msg.Xs == null || msg.Zs == null || msg.Xs.Length < 2 || msg.Zs.Length < 2)
+                {
+                    Reply(player, Loc.L("err-refine-line"));
+                    return;
+                }
+                o = WeaponRefine.ApplyEdgeTip(stack, msg.Xs[0], msg.Zs[0], msg.Xs[1], msg.Zs[1]);
+                if (!o.Ok)
+                {
+                    ServerApi?.SendIngameError(player, o.ErrorKey, Loc.L(o.ErrorKey));
+                    SendRefineSync(player, stack);
+                    return;
+                }
+                slot.MarkDirty();
+                SendRefineSync(player, stack);
+                Reply(player, Loc.L("msg-edge-tip"));
+                return;
+            }
+
             if (msg.Edge)
             {
                 // Brush = 面板涂抹的格子；否则是老的一段折线

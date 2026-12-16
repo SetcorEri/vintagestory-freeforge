@@ -139,6 +139,7 @@ namespace Freeforge
 
         public const string EdgeAttr = "ffEdge";
         public const string EdgeSideAttr = "ffEdgeSide";
+        public const string EdgeTipAttr = "ffEdgeTip";
 
         /// <summary>
         /// 读回所有刃线，**不做坐标换算**（存的是原始体素坐标，和包裹盒无关）。
@@ -515,7 +516,75 @@ namespace Freeforge
             if (stack?.Attributes == null) return;
             stack.Attributes.RemoveAttribute(EdgeAttr);
             stack.Attributes.RemoveAttribute(EdgeSideAttr);
+            stack.Attributes.RemoveAttribute(EdgeTipAttr);
             WeaponMeshBuilder.BumpGeometryRevision(stack);
+        }
+
+        /// <summary>读回刀尖过渡线两端点（换算到当前打包 1/64 子格坐标），没有则返回 null。</summary>
+        public static float[] LoadEdgeTip(ItemStack stack, byte[,,] voxels, WeaponGeometry.Packed p)
+        {
+            float[] raw = (stack?.Attributes?[EdgeTipAttr] as FloatArrayAttribute)?.value;
+            if (raw == null || raw.Length < 4 || voxels == null || !p.Valid) return null;
+            int[] b = WeaponGeometry.Bounds(voxels);
+            if (b[1] < 0) return null;
+            int minX = b[0], maxX = b[1], minZ = b[4], maxZ = b[5];
+            var dst = new float[4];
+            for (int i = 0; i + 1 < 4; i += 2)
+            {
+                float ox = raw[i], oz = raw[i + 1];
+                if (p.LengthZ)
+                {
+                    dst[i] = Sub * (p.GripAtMaxEnd ? maxZ - oz : oz - minZ);
+                    dst[i + 1] = Sub * (ox - minX);
+                }
+                else
+                {
+                    dst[i] = Sub * (p.GripAtMaxEnd ? maxX - ox : ox - minX);
+                    dst[i + 1] = Sub * (oz - minZ);
+                }
+            }
+            return dst;
+        }
+
+        /// <summary>
+        /// 记录刀尖过渡线：保留主体刃线和主体斜面，只保存玩家画的两点红线；
+        /// 红线到刀尖外轮廓之间的过渡坡面由 EdgeBevel 按实际轮廓生成。
+        /// </summary>
+        public static Outcome ApplyEdgeTip(ItemStack stack, int x0, int z0, int x1, int z1)
+        {
+            var o = new Outcome();
+            if (!WeaponMeshBuilder.IsBillet(stack)) return Fail(o, "err-refine-billet");
+            if (ForgeDemo.GetStage(stack) > ForgeDemo.StageSharp) return Fail(o, "err-refine-stage");
+
+            byte[,,] voxels = WeaponMeshBuilder.VoxelsOf(stack);
+            if (voxels == null) return Fail(o, "err-refine-novoxels");
+            WeaponGeometry.Packed p = WeaponGeometry.Pack(voxels,
+                stack.Attributes.GetInt(ItemForgedWeapon.FlipAttr, 0), WeaponMeshBuilder.SizeFor(stack));
+            if (!p.Valid) return Fail(o, "err-refine-novoxels");
+
+            if (LoadEdgesRaw(stack).Count == 0 || LoadEdgeSide(stack) == 0)
+                return Fail(o, "err-edge-tip-need-edge");
+
+            int w = p.Len * Sub, h = p.Wid * Sub;
+            if (x0 < 0 || z0 < 0 || x0 >= w || z0 >= h || x1 < 0 || z1 < 0 || x1 >= w || z1 >= h)
+                return Fail(o, "err-edge-far");
+            float ddx = x1 - x0, ddz = z1 - z0;
+            if (ddx * ddx + ddz * ddz < 4f) return Fail(o, "err-refine-line");
+
+            int[] bnd = WeaponGeometry.Bounds(voxels);
+            PackedToOrig(p, x0, z0, bnd[0], bnd[1], bnd[4], bnd[5], out float ox0, out float oz0);
+            PackedToOrig(p, x1, z1, bnd[0], bnd[1], bnd[4], bnd[5], out float ox1, out float oz1);
+            stack.Attributes[EdgeTipAttr] = new FloatArrayAttribute(new[] { ox0, oz0, ox1, oz1 });
+
+            if (!string.Equals(WeaponMeshBuilder.ModeOf(stack), WeaponGeometry.ModeSmooth,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                stack.Attributes.SetString(WeaponGeometry.RenderModeAttr, WeaponGeometry.ModeSmooth);
+            }
+
+            WeaponMeshBuilder.BumpGeometryRevision(stack);
+            o.Ok = true;
+            return o;
         }
 
         /// <summary>刃线选中的开刃侧：+1/-1，和 PolySide 同号。</summary>

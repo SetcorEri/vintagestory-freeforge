@@ -161,6 +161,7 @@ else
                 WeaponSections.Load(stack),
                 colLo, colHi, voxGw, voxGh, minLo, thkSub,
                 WeaponGeometry.ThinTargetOf(stack), WeaponRefine.LoadEdgeSide(stack));
+            canvas.TipLine = WeaponRefine.LoadEdgeTip(stack, voxels, p);
 
             preview = new GuiElementRefinePreview(capi, ElementBounds.Fixed(0, TopY, TotalW, PanelH), canvas);
 
@@ -496,11 +497,31 @@ else
                 return;
             }
 
-            // 刃口：两下点两端生成一条与模型轴（= 旋转分区边）平行的刃线，第三下点哪侧开哪侧
+            // 刃口：没有刃线时两下点两端、第三下选开刃侧；
+            // 已有主体刃线后，再点两下画刀尖过渡线（红线），第二下自动提交。
             if (mode == RefineMode.Edge)
             {
                 int[] exs = canvas.PointXs();
                 int[] ezs = canvas.PointZs();
+                if (canvas.Edges.Count > 0)
+                {
+                    if (exs.Length < 2)
+                    {
+                        capi.ShowChatMessage(Loc.L("err-refine-line"));
+                        return;
+                    }
+                    capi.Network.GetChannel(ForgeDemo.ChannelName).SendPacket(new RefineStrokeMessage
+                    {
+                        Xs = new[] { exs[0], exs[1] },
+                        Zs = new[] { ezs[0], ezs[1] },
+                        ExpectHash = hash,
+                        Tip = true
+                    });
+                    canvas.ClearPoints();
+                    TryClose();
+                    return;
+                }
+
                 if (exs.Length < 2)
                 {
                     capi.ShowChatMessage(Loc.L("err-refine-empty-edge"));
@@ -695,6 +716,7 @@ else
         private readonly List<float[]> edges;   // 已经存下来的刃线（1/64 子格，x/z 交替）
         public int EdgeSide { get; private set; }   // 刃线选中的开刃侧（+1/-1）
         public int EdgeChoice { get; set; }        // 第三下选的刃线哪一侧开刃（+1/-1）
+        public float[] TipLine { get; set; }       // 刀尖过渡红线两端点（1/64 子格 x0,z0,x1,z1）
 
         // ---------------- 三维预览要读的东西 ----------------
 
@@ -769,6 +791,7 @@ else
         public void ClearEdges()
         {
             edges.Clear();
+            TipLine = null;
             BuildPreview();
         }
 
@@ -2691,6 +2714,11 @@ else
             };
             var edgeDCache = new System.Collections.Generic.Dictionary<int, float>();
             float edgeWidth = eline.Valid ? EdgeBevel.ComputeWidth(eline, psolid) : 0f;
+            EdgeBevel.TipBevel tipBevel = eline.Valid && edgeWidth > 0.05f
+                && src.TipLine != null && src.TipLine.Length >= 4
+                ? EdgeBevel.MakeTipBevel(src.TipLine[0], src.TipLine[1], src.TipLine[2], src.TipLine[3],
+                    eline, psolid, 0f, 0f, gw, gh)
+                : default;
             float yBotSub = 0f, yTopSub = src.ThkSub;
 
             // 逐分区、逐体素柱按自己的平面裁成凸多面体 → 再整块套一次分区旋转/位移 → 一起画
@@ -2702,13 +2730,15 @@ else
                     List<PlaneCut.Plane> pls = null;
                     if (eline.Valid)
                     {
-                        var ep = new System.Collections.Generic.List<PlaneCut.Plane>(2);
-                        if (EdgeBevel.AddCellPlanes(eline,
+                        var ep = new System.Collections.Generic.List<PlaneCut.Plane>(4);
+                        bool anyPlane = EdgeBevel.AddCellPlanes(eline,
+                            cell.X, yBotSub, cell.Z, cell.X + 1f, yTopSub, cell.Z + 1f,
+                            1f, yTopSub, yBotSub, edgeWidth, ep);
+                        if (tipBevel.Valid && EdgeBevel.AddTipPlanes(tipBevel,
                                 cell.X, yBotSub, cell.Z, cell.X + 1f, yTopSub, cell.Z + 1f,
-                                1f, yTopSub, yBotSub, edgeWidth, ep))
-                        {
-                            pls = ep;
-                        }
+                                1f, yTopSub, yBotSub, ep))
+                            anyPlane = true;
+                        if (anyPlane) pls = ep;
                     }
                     float bx0 = cell.X, bx1 = cell.X + 1f, bz0 = cell.Z, bz1 = cell.Z + 1f;
                     for (int pi = 0; pi < renderPlanes.Count; pi++)
@@ -2995,6 +3025,8 @@ else
             List<float[]> edges = src.Edges;
             for (int i = 0; i < edges.Count; i++)
                 MarkPolyline(edges[i], unchecked((int)0xFFB4611F));   // 已经存下的刃线画暗一档
+            if (src.TipLine != null && src.TipLine.Length >= 4)
+                MarkPolyline(src.TipLine, unchecked((int)0xFFD24A4A));   // 已存下的刀尖过渡线（红线）
 
             // 刃口模式：涂到哪就亮到哪
             if (src.Mode == RefineMode.Edge)
@@ -4277,9 +4309,21 @@ else
                 return;
             }
 
-            // 刃口模式：前两下点两端生成一条与分区边平行的刃线，第三下点哪一侧就在哪一侧开刃
+            // 刃口模式：没有刃线时前两下点两端、第三下选开刃侧；
+            // 已有主体刃线后，再点两下画刀尖过渡线（任意走向、不吸坐标轴），第二下自动提交。
             if (Mode == RefineMode.Edge)
             {
+                if (src.Edges.Count > 0)
+                {
+                    if (CursorCellPoint(args.X, args.Y, out int tgx, out int tgz))
+                    {
+                        src.AddPointAt(tgx, tgz);
+                        if (src.PointCount >= 2) OnSubmit?.Invoke();
+                    }
+                    args.Handled = true;
+                    return;
+                }
+
                 if (src.PointCount >= 2)
                 {
                     if (CursorRaw(args.X, args.Y, out float erx, out float erz))

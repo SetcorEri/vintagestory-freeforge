@@ -1743,6 +1743,9 @@ namespace Freeforge
 
             var edgeCols = new Dictionary<long, List<PlaneCut.Plane>>();
             float edgeWidth = edgeOn ? EdgeBevel.ComputeWidth(eline, solidFn) : 0f;
+            EdgeBevel.TipBevel tipBevel = edgeOn && edgeWidth > 0.05f
+                ? EdgeBevel.TipFromStack(stack, p.Voxels, p, eline, solidFn)
+                : default;
             if (edgeOn && edgeWidth > 0.05f)
             {
                 for (int vx = 0; vx < dx; vx++)
@@ -1751,11 +1754,15 @@ namespace Freeforge
                     bool any = false;
                     for (int vy = 0; vy < dy; vy++) if (p.Voxels[vx, vy, vz] != 0) { any = true; break; }
                     if (!any) continue;
-                    var pl = new List<PlaneCut.Plane>(2);
+                    var pl = new List<PlaneCut.Plane>(4);
                     float x0 = vx * cell, x1 = (vx + 1) * cell;
                     float z0 = vz * cell, z1 = (vz + 1) * cell;
-                    if (EdgeBevel.AddCellPlanes(eline, x0, yBot, z0, x1, yTop, z1,
-                            1f / 64f, yTop, yBot, edgeWidth, pl))
+                    bool anyPlane = EdgeBevel.AddCellPlanes(eline, x0, yBot, z0, x1, yTop, z1,
+                        1f / 64f, yTop, yBot, edgeWidth, pl);
+                    if (tipBevel.Valid && EdgeBevel.AddTipPlanes(tipBevel, x0, yBot, z0, x1, yTop, z1,
+                            1f / 64f, yTop, yBot, pl))
+                        anyPlane = true;
+                    if (anyPlane)
                         edgeCols[((long)vx << 32) ^ (uint)vz] = pl;
                 }
             }

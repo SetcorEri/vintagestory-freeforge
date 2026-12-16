@@ -70,6 +70,10 @@ namespace Freeforge
         /// <summary>true = 清掉这块料上所有刃线。</summary>
         [ProtoMember(12)]
         public bool ClearEdge { get; set; }
+
+        /// <summary>true = 刀尖过渡线：Xs/Zs 的前两个点是玩家画的红线端点。</summary>
+        [ProtoMember(13)]
+        public bool Tip { get; set; }
     }
 
     /// <summary>玩家选定的挥砍动作组 id；空字符串表示回到武器自带动作。</summary>

@@ -42,6 +42,32 @@ namespace Freeforge
             return ln;
         }
 
+        public struct TipBevel
+        {
+            public bool Valid;
+            public Line Ln;          // 玩家画的刀尖内侧红线，法线朝刀尖外轮廓（外侧）
+            public float[] Ws;       // 沿红线各采样点到外轮廓的实际宽度
+            public float WStep;      // 采样间距（子格）
+            public float W;          // 参考宽度
+
+            public float WidthAt(float t)
+            {
+                if (Ws == null || Ws.Length == 0) return W;
+                if (Ws.Length == 1 || WStep <= 1e-5f) return Ws[0];
+                float f = t / WStep;
+                if (f <= 0f) return Ws[0];
+                int i = (int)f;
+                if (i >= Ws.Length - 1) return Ws[Ws.Length - 1];
+                float k = f - i;
+                return Ws[i] * (1f - k) + Ws[i + 1] * k;
+            }
+        }
+
+        public static Line MakeSegment(float x0, float z0, float x1, float z1, int side)
+        {
+            return MakeLine(new[] { x0, z0, x1, z1 }, side);
+        }
+
         public static Line FromStack(ItemStack stack,
             byte[,,] voxels, WeaponGeometry.Packed p)
         {
@@ -101,6 +127,152 @@ namespace Freeforge
             if (vals.Count == 0) return 0f;
             vals.Sort();
             return vals[vals.Count / 2];
+        }
+
+        /// <summary>
+        /// 刀尖过渡坡面：保留主体刃线，玩家再画一根红线作为内侧边线；
+        /// 红线到实际外轮廓（绿线）之间按局部距离生成上下坡面，
+        /// 外轮廓处厚度收到 0，红线处保持全厚并与主体刃线衔接。
+        /// </summary>
+        public static TipBevel MakeTipBevel(float x0, float z0, float x1, float z1,
+            in Line baseLn, SolidFn solid, float minX, float minZ, float maxX, float maxZ)
+        {
+            var tip = new TipBevel();
+            if (!baseLn.Valid || solid == null) return tip;
+            float dx = x1 - x0, dz = z1 - z0;
+            float len = (float)Math.Sqrt(dx * dx + dz * dz);
+            if (len < 1f || float.IsNaN(len) || float.IsInfinity(len)) return tip;
+            dx /= len; dz /= len;
+
+            // 有一头靠近主体刃线时自动搭到主体刃线上，保证与主体斜面接上
+            float d0 = DistToLineSegment(baseLn, x0, z0);
+            float d1 = DistToLineSegment(baseLn, x1, z1);
+            const float snapTol = 6f; // 约 1.5 体素
+            bool snap0 = d0 <= snapTol * snapTol;
+            bool snap1 = d1 <= snapTol * snapTol;
+            if (snap0) ClosestOnSegment(baseLn, x0, z0, out x0, out z0);
+            if (snap1) ClosestOnSegment(baseLn, x1, z1, out x1, out z1);
+            dx = x1 - x0; dz = z1 - z0;
+            len = (float)Math.Sqrt(dx * dx + dz * dz);
+            if (len < 1f) return tip;
+            dx /= len; dz /= len;
+
+            // 外法线：红线的法线取远离刀身质心的一侧（朝刀尖外轮廓），
+            // 不能只比较两侧到轮廓的厚度，斜切刀尖的内侧可能很快碰到刀背。
+            float nxA = -dz, nzA = dx;
+            bool plusSide;
+            float ccx = 0f, ccz = 0f;
+            int cn = 0;
+            for (float z = minZ + 0.5f; z < maxZ; z += 1f)
+            for (float x = minX + 0.5f; x < maxX; x += 1f)
+            {
+                if (!solid(x, z)) continue;
+                ccx += x; ccz += z; cn++;
+            }
+            if (cn > 1)
+            {
+                float mx = (x0 + x1) * 0.5f, mz = (z0 + z1) * 0.5f;
+                float vx = mx - ccx / cn, vz = mz - ccz / cn;
+                float vl = (float)Math.Sqrt(vx * vx + vz * vz);
+                if (vl > 1e-3f)
+                {
+                    vx /= vl; vz /= vl;
+                    plusSide = vx * nxA + vz * nzA > 0f;
+                }
+                else plusSide = true;
+            }
+            else plusSide = true;
+
+            // 两头各伸出去一点：接主体刃线的一头重叠进主体斜面，刀尖一头包过转角不留残料
+            const float ext = 3f;
+            float sx0 = x0 - dx * ext, sz0 = z0 - dz * ext;
+            float sx1 = x1 + dx * ext, sz1 = z1 + dz * ext;
+            Line ln = MakeSegment(sx0, sz0, sx1, sz1, plusSide ? 1 : -1);
+            if (!ln.Valid) return tip;
+
+            // 沿红线采样每一处到外轮廓的实际宽度，外轮廓处正好收到 0
+            const float step = 1f;
+            int cnt = Math.Max(2, (int)Math.Ceiling(ln.Len / step) + 1);
+            var ws = new float[cnt];
+            int valid = 0;
+            for (int i = 0; i < cnt; i++)
+            {
+                float t = (float)i / (cnt - 1) * ln.Len;
+                float w = FindDMax(ln, t, solid);
+                if (w > 0.05f)
+                {
+                    if (w > 80f) w = 80f;
+                    ws[i] = w;
+                    valid++;
+                }
+            }
+            if (valid == 0) return tip;
+
+            // 线头落在料外等无效采样，用最近的有效宽度补齐
+            int last = -1;
+            for (int i = 0; i < cnt; i++)
+            {
+                if (ws[i] > 0.05f) { last = i; continue; }
+                if (last >= 0) ws[i] = ws[last];
+            }
+            int next = -1;
+            for (int i = cnt - 1; i >= 0; i--)
+            {
+                if (ws[i] > 0.05f) { next = i; continue; }
+                if (next >= 0) ws[i] = ws[next];
+            }
+
+            var sorted = new List<float>(ws);
+            sorted.Sort();
+            tip.W = sorted[sorted.Count / 2];
+            if (tip.W <= 0.05f) return tip;
+            tip.Ln = ln;
+            tip.Ws = ws;
+            tip.WStep = ln.Len / (cnt - 1);
+            tip.Valid = true;
+            return tip;
+        }
+
+        public static TipBevel TipFromStack(ItemStack stack, byte[,,] voxels,
+            WeaponGeometry.Packed p, in Line baseLn, SolidFn solid)
+        {
+            if (stack?.Attributes == null || !p.Valid || !baseLn.Valid) return new TipBevel();
+            byte[,,] raw = WeaponMeshBuilder.VoxelsOf(stack);
+            if (raw == null) return new TipBevel();
+            float[] pts = WeaponRefine.LoadEdgeTip(stack, raw, p);
+            if (pts == null || pts.Length < 4) return new TipBevel();
+            return MakeTipBevel(pts[0], pts[1], pts[2], pts[3], baseLn, solid,
+                0f, 0f, p.Len * 4, p.Wid * 4);
+        }
+
+        public static bool AddTipPlanes(in TipBevel tip,
+            float x0, float y0, float z0, float x1, float y1, float z1,
+            float scale, float yTop, float yBot, List<PlaneCut.Plane> planes)
+        {
+            if (!tip.Valid || scale <= 1e-9f || planes == null) return false;
+            // 用这一列在红线上的局部宽度，外轮廓处才会准确收到 0
+            float cx = (x0 + x1) * 0.5f / scale;
+            float cz = (z0 + z1) * 0.5f / scale;
+            float t = (cx - tip.Ln.X0) * tip.Ln.Dx + (cz - tip.Ln.Z0) * tip.Ln.Dz;
+            float w = tip.WidthAt(t);
+            if (w <= 0.05f) w = tip.W;
+            return AddCellPlanes(tip.Ln, x0, y0, z0, x1, y1, z1,
+                scale, yTop, yBot, w, planes);
+        }
+
+        private static float DistToLineSegment(in Line ln, float x, float z)
+        {
+            ClosestOnSegment(ln, x, z, out float qx, out float qz);
+            float ddx = x - qx, ddz = z - qz;
+            return ddx * ddx + ddz * ddz;
+        }
+
+        private static void ClosestOnSegment(in Line ln, float x, float z, out float qx, out float qz)
+        {
+            float t = (x - ln.X0) * ln.Dx + (z - ln.Z0) * ln.Dz;
+            if (t < 0f) t = 0f; else if (t > ln.Len) t = ln.Len;
+            qx = ln.X0 + ln.Dx * t;
+            qz = ln.Z0 + ln.Dz * t;
         }
 
         /// <summary>
