@@ -147,13 +147,8 @@ namespace Freeforge
             // 1. 打磨开刃：对着原版砂轮方块右键
             if (IsGrindingWheel(block)) return OnGrind(api, slot, stack, entity.Player);
 
-            // 2. 整体敲薄：潜行 + 手持烧热胚料右键武器砧。
-            //    普通右键还是"把料放上砧锤"，只有蹲着才进敲薄面板，两条路不抢键
-            if (block is BlockAnvil && IsWeaponAnvilAt(api, blockSel?.Position)
-                && (entity.Player?.Entity?.Controls?.Sneak ?? false))
-            {
-                return OnThinStart(api, stack, entity.Player);
-            }
+            // 2. 整体敲薄：烧热的胚料直接右键武器砧，走砧上的「敲薄胚料」配方（见 ThinAnvil）。
+            //    普通右键把胚料放上砧，之后用锤子敲击推进厚度，不再弹厚度选择框。
 
             // 4. 淬火：水方块、装水的桶/水缸，都是原版的 ICoolingMedium，这里只负责判断和启动
             BlockPos coolPos;

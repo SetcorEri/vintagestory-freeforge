@@ -204,6 +204,19 @@ namespace Freeforge
         public bool cubeRender = true;
     }
 
+    /// <summary>武器砧「整体敲薄」配方参数。</summary>
+    public class ThinBalance
+    {
+        /// <summary>每敲多少下减薄一档，默认 5。</summary>
+        public int hitsPerStep = 5;
+
+        /// <summary>每档减薄多少格厚度，默认 0.25 格（敲 5 下 -> 0.75，10 下 -> 0.5，15 下 -> 0.25）。</summary>
+        public float stepVox = 0.25f;
+
+        /// <summary>允许敲到的最薄厚度（体素），防止把料压没。</summary>
+        public float minVox = 0.25f;
+    }
+
     /// <summary>
     /// 数值表。字段名用 public field 而不是 property，Json.NET 默认就能读写，少一层样板。
     /// </summary>
@@ -219,6 +232,7 @@ namespace Freeforge
         public CombatBalance combat = new CombatBalance();
         public GeometryBalance geometry = new GeometryBalance();
         public RefineBalance refine = new RefineBalance();
+        public ThinBalance thin = new ThinBalance();
     }
 
     /// <summary>

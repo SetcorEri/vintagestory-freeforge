@@ -29,6 +29,7 @@
   "itemdesc-weapon-*": "",
   "info-attackspeed": "攻击速度：×{0}",
   "recipe-freesmith": "自由锻造",
+  "recipe-thinbillet": "敲薄胚料",
   "item-workitem-billet-chromium": "锻造铬胚料",
   "item-workitem-billet-meteoriciron": "锻造陨铁胚料",
   "item-workitem-billet-tin": "锻造锡胚料",

@@ -103,41 +103,86 @@ namespace Freeforge
 
         // ---------------- 网格：把长件切成 16 宽的小段，分别用原版 GenMesh 生成再拼起来 ----------------
 
+        internal static bool InThinGen;
+
         public static MeshData GenLongMesh(ICoreClientAPI capi, ItemStack stack, byte[,,] voxels)
         {
             if (stack == null) return null;
 
             int lx = voxels.GetLength(0), ly = voxels.GetLength(1), lz = voxels.GetLength(2);
             MeshData result = null;
-
-            for (int ox = 0; ox < lx; ox += 16)
+            bool prevIn = InThinGen;
+            InThinGen = true;
+            try
             {
-                for (int oz = 0; oz < lz; oz += 16)
+                for (int ox = 0; ox < lx; ox += 16)
                 {
-                    int ex = Math.Min(16, lx - ox);
-                    int ez = Math.Min(16, lz - oz);
+                    for (int oz = 0; oz < lz; oz += 16)
+                    {
+                        int ex = Math.Min(16, lx - ox);
+                        int ez = Math.Min(16, lz - oz);
 
-                    byte[,,] slice = new byte[16, ly, 16];
-                    bool any = false;
-                    for (int x = 0; x < ex; x++)
-                        for (int y = 0; y < ly; y++)
-                            for (int z = 0; z < ez; z++)
-                            {
-                                byte b = voxels[ox + x, y, oz + z];
-                                if (b == 0) continue;
-                                slice[x, y, z] = b;
-                                any = true;
-                            }
-                    if (!any) continue;
+                        byte[,,] slice = new byte[16, ly, 16];
+                        bool any = false;
+                        for (int x = 0; x < ex; x++)
+                            for (int y = 0; y < ly; y++)
+                                for (int z = 0; z < ez; z++)
+                                {
+                                    byte b = voxels[ox + x, y, oz + z];
+                                    if (b == 0) continue;
+                                    slice[x, y, z] = b;
+                                    any = true;
+                                }
+                        if (!any) continue;
 
-                    MeshData part = ItemWorkItem.GenMesh(capi, stack, slice);
-                    if (part == null) continue;
+                        MeshData part = ItemWorkItem.GenMesh(capi, stack, slice);
+                        if (part == null) continue;
 
-                    if (result == null) result = part;
-                    else result.AddMeshData(part, ox / 16f, 0f, oz / 16f);
+                        if (result == null) result = part;
+                        else result.AddMeshData(part, ox / 16f, 0f, oz / 16f);
+                    }
                 }
             }
+            finally
+            {
+                InThinGen = prevIn;
+            }
+            ApplyThinScale(result, stack, voxels);
             return result;
+        }
+
+        /// <summary>
+        /// 武器砧上的工件也要按 ffThinVox 变薄显示：只缩放厚度轴 y，围绕占用厚度的中心压扁，
+        /// 不改体素排列，也不动长度/宽度/落点。
+        /// </summary>
+        private static void ApplyThinScale(MeshData mesh, ItemStack stack, byte[,,] voxels)
+        {
+            if (mesh?.xyz == null || stack == null || voxels == null) return;
+            float tgt = WeaponGeometry.ThinTargetOf(stack);
+            if (tgt <= 0.01f) return;
+
+            int minY = int.MaxValue, maxY = -1;
+            int lx = voxels.GetLength(0), ly = voxels.GetLength(1), lz = voxels.GetLength(2);
+            for (int x = 0; x < lx; x++)
+                for (int y = 0; y < ly; y++)
+                    for (int z = 0; z < lz; z++)
+                    {
+                        if (voxels[x, y, z] == 0) continue;
+                        if (y < minY) minY = y;
+                        if (y > maxY) maxY = y;
+                    }
+            if (maxY < minY) return;
+
+            int orig = maxY - minY + 1;
+            float ratio = tgt / orig;
+            if (ratio >= 0.999f) return;
+            if (ratio < 0.03f) ratio = 0.03f;
+
+            // 和 ItemWorkItem.GenMesh 一致：第 y 层从 0.625 + y/16 开始，每层高 1/16
+            float center = 0.625f + (minY + maxY + 1) * 0.5f / 16f;
+            float[] xyz = mesh.xyz;
+            for (int i = 1; i < xyz.Length; i += 3)
+                xyz[i] = center + (xyz[i] - center) * ratio;
         }
 
         // ---------------- 砧上工件网格 + 每体素选择框 ----------------
@@ -452,7 +497,25 @@ namespace Freeforge
         static bool Prefix(ICoreClientAPI capi, ItemStack workitemStack, byte[,,] voxels, ref MeshData __result)
         {
             if (voxels == null || workitemStack == null) return true;
-            if (voxels.GetLength(0) <= 16 && voxels.GetLength(2) <= 16) return true;
+            if (AnvilLong.InThinGen) return true;
+
+            // 敲薄配方放在武器砧上的工件：直接渲染和手持完全相同的平滑切割网格
+            // （同一套 WeaponMeshBuilder / WeaponGeometry，含平面切割、刃口和敲薄后的厚度）。
+            // 用 anchorToHand=false 保留铁砧坐标（x/z 从原位起、y 从 0.625 起）。
+            if (workitemStack.Attributes?.GetBool(ThinAnvil.ActiveAttr, false) == true)
+            {
+                MeshData smooth = WeaponMeshBuilder.BuildRaw(capi, workitemStack, voxels,
+                    WeaponMeshBuilder.BilletSize, false);
+                if (smooth != null)
+                {
+                    __result = smooth;
+                    return false;
+                }
+            }
+
+            bool longVox = voxels.GetLength(0) > 16 || voxels.GetLength(2) > 16;
+            // 敲薄过的工件统一走 GenLongMesh，最后按 ffThinVox 压厚度显示
+            if (!longVox && WeaponGeometry.ThinTargetOf(workitemStack) <= 0.01f) return true;
 
             __result = AnvilLong.GenLongMesh(capi, workitemStack, voxels);
             return false;
@@ -565,6 +628,13 @@ namespace Freeforge
         static bool Prefix(BlockEntityAnvil __instance, Vec3i voxelPos)
         {
             if (!AnvilFreeforge.IsWeaponAnvil(__instance)) return true;
+            // 敲薄配方：锤击只压整体厚度，不动体素排列
+            if (AnvilFreeforge.IsThinRecipe(__instance))
+            {
+                ThinAnvil.Strike(__instance);
+                AnvilFreeforge.MarkWorked(__instance);
+                return false;
+            }
             if (!AnvilLong.IsLong(__instance.Voxels)) return true;
             AnvilLong.Hit(__instance, voxelPos);
             AnvilFreeforge.MarkWorked(__instance);
@@ -578,6 +648,7 @@ namespace Freeforge
         static bool Prefix(BlockEntityAnvil __instance, Vec3i voxelPos)
         {
             if (!AnvilFreeforge.IsWeaponAnvil(__instance)) return true;
+            if (AnvilFreeforge.IsThinRecipe(__instance)) return false;
             if (!AnvilLong.IsLong(__instance.Voxels)) return true;
             AnvilLong.Split(__instance, voxelPos);
             AnvilFreeforge.MarkWorked(__instance);
@@ -591,6 +662,7 @@ namespace Freeforge
         static bool Prefix(BlockEntityAnvil __instance, Vec3i voxelPos, BlockFacing towardsFace)
         {
             if (!AnvilFreeforge.IsWeaponAnvil(__instance)) return true;
+            if (AnvilFreeforge.IsThinRecipe(__instance)) return false;
             if (!AnvilLong.IsLong(__instance.Voxels)) return true;
             AnvilLong.Upset(__instance, voxelPos, towardsFace);
             AnvilFreeforge.MarkWorked(__instance);
@@ -618,6 +690,7 @@ namespace Freeforge
         static bool Prefix(BlockEntityAnvil __instance, bool ccw, ref bool __result)
         {
             if (!AnvilFreeforge.IsWeaponAnvil(__instance)) return true;
+            if (AnvilFreeforge.IsThinRecipe(__instance)) { __result = false; return false; }
             if (!AnvilLong.IsLong(__instance.Voxels)) return true;
             __result = AnvilLong.Rotate(__instance, ccw);
             return false;

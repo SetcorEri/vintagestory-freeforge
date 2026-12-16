@@ -47,10 +47,35 @@ namespace Freeforge
             if (be == null) return false;
             try
             {
-                AssetLocation code = be.SelectedRecipe?.Output?.Code;
+                SmithingRecipe recipe = be.SelectedRecipe;
+                AssetLocation outCode = recipe?.Output?.Code;
+                if (outCode == null
+                    || outCode.Domain != "freeforge"
+                    || !outCode.Path.StartsWith(BilletPrefix))
+                    return false;
+                // 敲薄配方同样产出胚料，但它是另一条配方，不能按自由锻造成型处理
+                AssetLocation code2 = recipe.Code;
+                if (code2 != null && code2.Path.StartsWith("thinbillet", System.StringComparison.OrdinalIgnoreCase))
+                    return false;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>选中的是不是武器砧上的「整体敲薄」配方。</summary>
+        public static bool IsThinRecipe(BlockEntityAnvil be)
+        {
+            if (be == null) return false;
+            try
+            {
+                AssetLocation code = be.SelectedRecipe?.Code;
+                if (be.WorkItemStack?.Attributes?.GetBool(ThinAnvil.ActiveAttr, false) == true) return true;
                 return code != null
-                    && code.Domain == "freeforge"
-                    && code.Path.StartsWith(BilletPrefix);
+                    && string.Equals(code.Domain, "freeforge", System.StringComparison.OrdinalIgnoreCase)
+                    && code.Path.StartsWith("thinbillet", System.StringComparison.OrdinalIgnoreCase);
             }
             catch
             {
@@ -189,8 +214,8 @@ namespace Freeforge
         static bool Prefix(BlockEntityAnvil __instance)
         {
             if (!AnvilFreeforge.IsWeaponAnvil(__instance)) return true;
-            // 选的是自由锻造配方：不自动完成，取下来才变成胚料
-            return !AnvilFreeforge.IsFreeRecipe(__instance);
+            // 自由锻造 / 敲薄配方都不自动完成，取下来才产出胚料
+            return !AnvilFreeforge.IsFreeRecipe(__instance) && !AnvilFreeforge.IsThinRecipe(__instance);
         }
     }
 
@@ -201,7 +226,7 @@ namespace Freeforge
     {
         static void Prefix(BlockEntityAnvil __instance)
         {
-            AnvilFreeforge.SuppressOutline = AnvilFreeforge.IsFreeRecipe(__instance);
+            AnvilFreeforge.SuppressOutline = AnvilFreeforge.IsFreeRecipe(__instance) || AnvilFreeforge.IsThinRecipe(__instance);
         }
 
         static void Postfix()
@@ -219,6 +244,11 @@ namespace Freeforge
         {
             __result = false;
             if (!AnvilFreeforge.IsWeaponAnvil(__instance)) return true;
+            if (AnvilFreeforge.IsThinRecipe(__instance))
+            {
+                __result = ThinAnvil.TryTake(world, byPlayer, __instance);
+                return false;
+            }
             if (!AnvilFreeforge.IsFreeRecipe(__instance)) return true;
             if (!AnvilFreeforge.WasWorked(__instance)) return true;
 

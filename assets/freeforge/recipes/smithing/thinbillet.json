@@ -1,0 +1,25 @@
+{
+	// 武器砧上的整体敲薄配方：把已经锻好的胚料放回武器砧，
+	// 锤击只按配方次数把整块料压薄，不改体素排列；次数在 config/weaponbalance.json 的 thin.hits 配置。
+	ingredient: {
+		type: "item",
+		code: "freeforge:workitem-billet-*",
+		name: "metal",
+		allowedVariants: [
+			"bismuth", "bismuthbronze", "blackbronze", "brass", "chromium", "copper",
+			"cupronickel", "electrum", "gold", "iron", "meteoriciron", "lead",
+			"molybdochalkos", "platinum", "nickel", "silver", "stainlesssteel", "steel",
+			"tin", "tinbronze", "titanium", "uranium", "zinc", "blistersteel"
+		]
+	},
+	// 占位图案：真正形状和属性沿用胚料自身的 voxels，绿/红线框会被隐藏
+	pattern: [[ "#" ]],
+	anviltype: "beakhorn",
+	name: "thinbillet",
+	code: "thinbillet-{metal}",
+	output: {
+		type: "item",
+		code: "freeforge:workitem-billet-{metal}",
+		attributes: { customName: "freeforge:recipe-thinbillet" }
+	}
+}
