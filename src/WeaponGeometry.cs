@@ -1723,8 +1723,6 @@ namespace Freeforge
             catch { cutPlanes = null; }
             if (cutPlanes != null && cutPlanes.Count == 0) cutPlanes = null;
 
-            EdgeBevel.Line eline = EdgeBevel.FromStack(stack, p.Voxels, p);
-            bool edgeOn = eline.Valid;
             EdgeBevel.SolidFn solidFn = (xs, zs) =>
             {
                 int vx = (int)Math.Floor(xs / 4f);
@@ -1743,11 +1741,10 @@ namespace Freeforge
             };
 
             var edgeCols = new Dictionary<long, List<PlaneCut.Plane>>();
-            float edgeWidth = edgeOn ? EdgeBevel.ComputeWidth(eline, solidFn) : 0f;
-            EdgeBevel.EdgePlan plan = edgeOn && edgeWidth > 0.05f
-                ? EdgeBevel.PlanFromStack(stack, p.Voxels, p, eline, edgeWidth, solidFn)
-                : default;
-            if (plan.Valid)
+            List<EdgeBevel.EdgePlan> edgePlans = EdgeBevel.PlansFromStack(stack, p.Voxels, p, solidFn,
+                0f, 0f, dx * 4f, dz * 4f);
+            bool edgeOn = edgePlans != null && edgePlans.Count > 0;
+            if (edgeOn)
             {
                 for (int vx = 0; vx < dx; vx++)
                 for (int vz = 0; vz < dz; vz++)
@@ -1760,8 +1757,13 @@ namespace Freeforge
                     float z0 = vz * cell, z1 = (vz + 1) * cell;
                     float cxSub = (x0 + x1) * 0.5f * 64f;
                     float czSub = (z0 + z1) * 0.5f * 64f;
-                    bool anyPlane = EdgeBevel.AddPlanPlanes(plan, cxSub, czSub,
-                        x0, yBot, z0, x1, yTop, z1, 1f / 64f, yTop, yBot, pl);
+                    bool anyPlane = false;
+                    for (int epi = 0; epi < edgePlans.Count; epi++)
+                    {
+                        if (EdgeBevel.AddPlanPlanes(edgePlans[epi], cxSub, czSub,
+                                x0, yBot, z0, x1, yTop, z1, 1f / 64f, yTop, yBot, pl))
+                            anyPlane = true;
+                    }
                     if (anyPlane)
                         edgeCols[((long)vx << 32) ^ (uint)vz] = pl;
                 }

@@ -139,6 +139,7 @@ namespace Freeforge
 
         public const string EdgeAttr = "ffEdge";
         public const string EdgeSideAttr = "ffEdgeSide";
+        public const string EdgeSidesAttr = "ffEdgeSides";
         public const string EdgeTipAttr = "ffEdgeTip";
 
         /// <summary>修型（划线切掉的部分）是否已经在淬火前的砂轮上打磨生效。</summary>
@@ -178,8 +179,38 @@ namespace Freeforge
             return res;
         }
 
-        /// <summary>
-        /// 读回所有刃线，换算到当前打包坐标（1/64 子格，x/z 交替），建场直接用。
+        public static List<int> LoadEdgeSidesRaw(ItemStack stack)
+        {
+            var res = new List<int>();
+            float[] raw = (stack?.Attributes?[EdgeSidesAttr] as FloatArrayAttribute)?.value;
+            if (raw == null) return res;
+            for (int i = 0; i < raw.Length; i++)
+                res.Add(raw[i] >= 0f ? 1 : -1);
+            return res;
+        }
+
+        /// <summary>第 index 条刃线自己的开刃侧；老存档没有逐条记录就退回全局刃侧。</summary>
+        public static int EdgeSideAt(ItemStack stack, int index)
+        {
+            List<int> sides = LoadEdgeSidesRaw(stack);
+            if (index >= 0 && index < sides.Count) return sides[index];
+            return LoadEdgeSide(stack);
+        }
+
+        public static void SaveEdgeSides(ItemStack stack, List<int> sides)
+        {
+            if (stack?.Attributes == null) return;
+            if (sides == null || sides.Count == 0)
+            {
+                stack.Attributes.RemoveAttribute(EdgeSidesAttr);
+                return;
+            }
+            var raw = new float[sides.Count];
+            for (int i = 0; i < sides.Count; i++) raw[i] = sides[i] >= 0 ? 1f : -1f;
+            stack.Attributes[EdgeSidesAttr] = new FloatArrayAttribute(raw);
+        }
+
+        /// <summary>读回所有刃线，换算到当前打包坐标（1/64 子格，x/z 交替），建场直接用。</summary>
         /// 存原始体素坐标的原因和折线一样：磨掉一端会让包围盒变，按打包坐标存会整体错位。
         /// </summary>
         public static List<float[]> LoadEdges(ItemStack stack, byte[,,] voxels, WeaponGeometry.Packed p)
@@ -365,8 +396,16 @@ namespace Freeforge
                 orig[i + 1] = oz;
             }
 
-            // 一条刃线 + 选中的开刃侧；再画一条就是替换旧刃口
-            SaveEdges(stack, new List<float[]> { orig });
+            // 多条刃线：追加到已有刃线后面，每条刃线分别记录自己的开刃侧（双刃两侧各一条）
+            List<float[]> edgeList = LoadEdgesRaw(stack);
+            List<int> edgeSides = LoadEdgeSidesRaw(stack);
+            int oldGlobal = LoadEdgeSide(stack);
+            while (edgeSides.Count < edgeList.Count)
+                edgeSides.Add(oldGlobal != 0 ? oldGlobal : 1);
+            edgeList.Add(orig);
+            edgeSides.Add(side > 0 ? 1 : -1);
+            SaveEdges(stack, edgeList);
+            SaveEdgeSides(stack, edgeSides);
             stack.Attributes.SetInt(EdgeSideAttr, side > 0 ? 1 : -1);
             stack.Attributes.SetInt(EdgeGrindDoneAttr, 0);
 
@@ -486,6 +525,10 @@ namespace Freeforge
             // 按行把连着的格子串成折线（一格太密，串起来数据小、长度也对）
             int[] bnd = WeaponGeometry.Bounds(voxels);
             List<float[]> edges = LoadEdgesRaw(stack);
+            List<int> brushSides = LoadEdgeSidesRaw(stack);
+            int brushGlobal = LoadEdgeSide(stack);
+            while (brushSides.Count < edges.Count)
+                brushSides.Add(brushGlobal != 0 ? brushGlobal : 1);
             for (int z = 0; z < h; z++)
             {
                 int x = 0;
@@ -504,10 +547,12 @@ namespace Freeforge
                     PackedToOrig(p, ax, az, bnd[0], bnd[1], bnd[4], bnd[5], out orig[0], out orig[1]);
                     PackedToOrig(p, bx2, az, bnd[0], bnd[1], bnd[4], bnd[5], out orig[2], out orig[3]);
                     edges.Add(orig);
+                    brushSides.Add(brushGlobal != 0 ? brushGlobal : 1);
                 }
             }
 
             SaveEdges(stack, edges);
+            SaveEdgeSides(stack, brushSides);
             stack.Attributes.SetInt(EdgeGrindDoneAttr, 0);
             o.RemovedSub = 0;
             o.BeforeSub = solid.Count;
@@ -530,8 +575,18 @@ namespace Freeforge
             if (stack?.Attributes == null) return;
             stack.Attributes.RemoveAttribute(EdgeAttr);
             stack.Attributes.RemoveAttribute(EdgeSideAttr);
+            stack.Attributes.RemoveAttribute(EdgeSidesAttr);
             stack.Attributes.RemoveAttribute(EdgeTipAttr);
             stack.Attributes.RemoveAttribute(EdgeGrindDoneAttr);
+            WeaponMeshBuilder.BumpGeometryRevision(stack);
+        }
+
+        /// <summary>只清掉刀尖过渡线，主体刃线保留。</summary>
+        public static void ClearEdgeTip(ItemStack stack)
+        {
+            if (stack?.Attributes == null) return;
+            stack.Attributes.RemoveAttribute(EdgeTipAttr);
+            stack.Attributes.SetInt(EdgeGrindDoneAttr, 0);
             WeaponMeshBuilder.BumpGeometryRevision(stack);
         }
 

@@ -325,6 +325,37 @@ namespace Freeforge
             return plan;
         }
 
+        public static List<EdgePlan> PlansFromStack(ItemStack stack,
+            byte[,,] voxels, WeaponGeometry.Packed p, SolidFn solid,
+            float minX, float minZ, float maxX, float maxZ)
+        {
+            var plans = new List<EdgePlan>();
+            if (stack?.Attributes == null || !p.Valid || solid == null) return plans;
+            // 开刃提交后先只是记录，淬火后在砂轮上打磨过才会显示开刃模型
+            if (!WeaponRefine.EdgeVisible(stack)) return plans;
+            byte[,,] raw = WeaponMeshBuilder.VoxelsOf(stack);
+            if (raw == null) return plans;
+
+            List<float[]> edges = WeaponRefine.LoadEdges(stack, raw, p);
+            if (edges.Count == 0) return plans;
+            float[] tipPts = WeaponRefine.LoadEdgeTip(stack, raw, p);
+
+            for (int i = 0; i < edges.Count; i++)
+            {
+                int side = WeaponRefine.EdgeSideAt(stack, i);
+                if (side == 0) continue;
+                Line ln = MakeLine(edges[i], side);
+                if (!ln.Valid) continue;
+                float width = ComputeWidth(ln, solid);
+                if (width <= 0.05f) continue;
+                // 刀尖过渡线只挂在第一条主体刃线上，其余刃线各自做自己的斜面
+                EdgePlan plan = BuildPlan(ln, width, i == 0 ? tipPts : null,
+                    solid, minX, minZ, maxX, maxZ);
+                if (plan.Valid) plans.Add(plan);
+            }
+            return plans;
+        }
+
         public static EdgePlan PlanFromStack(ItemStack stack, byte[,,] voxels,
             WeaponGeometry.Packed p, in Line baseLn, float baseWidth, SolidFn solid)
         {

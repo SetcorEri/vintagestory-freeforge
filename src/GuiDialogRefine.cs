@@ -8,7 +8,7 @@ using Vintagestory.API.MathTools;
 namespace Freeforge
 {
     /// <summary>面板的工作方式：划线裁剪 / 单格擦除 / 画刃线 / 分区形变，以及"没选"（None）。</summary>
-    public enum RefineMode { Cut = 0, Erase = 1, Edge = 2, Section = 3, None = 4 }
+    public enum RefineMode { Cut = 0, Erase = 1, Edge = 2, Section = 3, Tip = 4, None = 5 }
 
     /// <summary>
     /// 精修面板。
@@ -34,8 +34,8 @@ namespace Freeforge
         private const int TotalW = 936;
         private const int TabsY = TopY + PanelH + 10;
         private const int TabH = 30;
-        private const int TabW = 156;
-        private const int TabGap = 6;
+        private const int TabW = 124;
+        private const int TabGap = 4;
         private const int UndoX = 650, ClearX = 746, ApplyX = 842, ActW = 90;
         private const int StatY = TabsY + TabH + 10;
         private const int HintY = StatY + 24;
@@ -52,9 +52,9 @@ namespace Freeforge
         private GuiComposer compo;
         private GuiElementDynamicText statText, hintText, viewText;
 
-        private GuiElementTextButton btnCut, btnErase, btnEdge, btnSection, btnClear, btnSubmit, btnUndo;
-        private string lblCut, lblErase, lblEdge, lblSection;
-        private string lastCutText, lastEraseText, lastEdgeText, lastSectionText;
+        private GuiElementTextButton btnCut, btnErase, btnEdge, btnSection, btnTip, btnClear, btnSubmit, btnUndo;
+        private string lblCut, lblErase, lblEdge, lblSection, lblTip;
+        private string lastCutText, lastEraseText, lastEdgeText, lastSectionText, lastTipText;
 
         public GuiDialogRefine(ICoreClientAPI capi, ItemStack stack) : base(capi)
         {
@@ -155,12 +155,14 @@ else
 
             // 平面网格已经撤掉：这个对象只当数据层用（点线、涂格、分区、厚度表都在它身上），
             // 不再加进合成器，所以既不绘制也不吃鼠标。
+            List<float[]> loadedEdges = WeaponRefine.LoadEdges(stack, voxels, p);
+            List<int> loadedEdgeSides = WeaponRefine.LoadEdgeSidesRaw(stack);
             canvas = new GuiElementRefineCanvas(capi, ElementBounds.Fixed(0, TopY, TotalW, PanelH),
                 gridW, gridH, raw, solid, cuts,
-                WeaponRefine.LoadEdges(stack, voxels, p),
+                loadedEdges,
                 WeaponSections.Load(stack),
                 colLo, colHi, voxGw, voxGh, minLo, thkSub,
-                WeaponGeometry.ThinTargetOf(stack), WeaponRefine.LoadEdgeSide(stack));
+                WeaponGeometry.ThinTargetOf(stack), WeaponRefine.LoadEdgeSide(stack), loadedEdgeSides);
             canvas.TipLine = WeaponRefine.LoadEdgeTip(stack, voxels, p);
 
             preview = new GuiElementRefinePreview(capi, ElementBounds.Fixed(0, TopY, TotalW, PanelH), canvas);
@@ -176,8 +178,9 @@ else
             lblErase = Loc.L("ui-refine-mode-erase");
             lblEdge = Loc.L("ui-refine-mode-edge");
             lblSection = Loc.L("ui-refine-mode-section");
+            lblTip = Loc.L("ui-refine-mode-tip");
 
-            overlay = new GuiElementRefineOverlay(capi, ElementBounds.Fixed(0, TabsY, TotalW, TabH), 4);
+            overlay = new GuiElementRefineOverlay(capi, ElementBounds.Fixed(0, TabsY, TotalW, TabH), 5);
 
             ElementBounds bg = ElementStdBounds.DialogBackground()
                 .WithFixedPadding(GuiStyle.ElementToDialogPadding, GuiStyle.ElementToDialogPadding);
@@ -199,6 +202,8 @@ else
                     ElementBounds.Fixed((TabW + TabGap) * 2, TabsY, TabW, TabH), EnumButtonStyle.Normal, "btnEdge")
                 .AddSmallButton(lblSection, () => SetMode(RefineMode.Section),
                     ElementBounds.Fixed((TabW + TabGap) * 3, TabsY, TabW, TabH), EnumButtonStyle.Normal, "btnSection")
+                .AddSmallButton(lblTip, () => SetMode(RefineMode.Tip),
+                    ElementBounds.Fixed((TabW + TabGap) * 4, TabsY, TabW, TabH), EnumButtonStyle.Normal, "btnTip")
                 .AddSmallButton(Loc.L("ui-refine-undo"), OnUndoButton,
                     ElementBounds.Fixed(UndoX, TabsY, ActW, TabH), EnumButtonStyle.Normal, "btnUndo")
                 .AddSmallButton(Loc.L("ui-refine-clear"), OnClearCurrent,
@@ -216,11 +221,12 @@ else
                 btnErase = compo.GetElement("btnErase") as GuiElementTextButton;
                 btnEdge = compo.GetElement("btnEdge") as GuiElementTextButton;
                 btnSection = compo.GetElement("btnSection") as GuiElementTextButton;
+                btnTip = compo.GetElement("btnTip") as GuiElementTextButton;
                 btnClear = compo.GetElement("btnClear") as GuiElementTextButton;
                 btnUndo = compo.GetElement("btnUndo") as GuiElementTextButton;
                 btnSubmit = compo.GetElement("btnSubmit") as GuiElementTextButton;
 
-                overlay.Tabs = new[] { btnCut, btnErase, btnEdge, btnSection };
+                overlay.Tabs = new[] { btnCut, btnErase, btnEdge, btnSection, btnTip };
             }
             catch (Exception e)
             {
@@ -270,6 +276,7 @@ else
              : mode == RefineMode.Edge ? lblEdge
              : mode == RefineMode.Erase ? lblErase
              : mode == RefineMode.Section ? lblSection
+             : mode == RefineMode.Tip ? lblTip
              : lblCut;
 
         /// <summary>
@@ -287,18 +294,21 @@ else
                     overlay.Disabled[1] = shapeLocked;
                     overlay.Disabled[2] = false;
                     overlay.Disabled[3] = shapeLocked;
+                    overlay.Disabled[4] = false;
                 }
 
-                // 页签本身永远可点（未选状态也要能点回来），只有开刃后锁住外形类
+                // 页签本身永远可点（未选状态也要能点回来），只有修型打磨后锁住外形类
                 SetTabText(ref btnCut, ref lastCutText, lblCut, false, !shapeLocked);
                 SetTabText(ref btnErase, ref lastEraseText, lblErase, false, !shapeLocked);
                 SetTabText(ref btnEdge, ref lastEdgeText, lblEdge, false, true);
                 SetTabText(ref btnSection, ref lastSectionText, lblSection, false, !shapeLocked);
+                SetTabText(ref btnTip, ref lastTipText, lblTip, false, true);
 
                 if (btnClear != null)
                 {
                     bool on = mode == RefineMode.None ? false
                             : mode == RefineMode.Edge ? (canvas.EdgeCount > 0 || canvas.EdgePaintCount > 0)
+                            : mode == RefineMode.Tip ? (canvas.TipLine != null || canvas.HasLine)
                             : mode == RefineMode.Section ? canvas.SectionCount > 0
                             : mode == RefineMode.Erase ? canvas.EraseCount > 0
                             : canvas.HasLine;
@@ -329,7 +339,7 @@ else
         private bool SetMode(RefineMode m)
         {
             // 已经开过刃就不能再改外形了，只能改刃线
-            if (shapeLocked && m != RefineMode.Edge)
+            if (shapeLocked && m != RefineMode.Edge && m != RefineMode.Tip)
             {
                 capi.TriggerIngameError(this, "err-refine-stage", Loc.L("err-refine-stage"));
                 return true;
@@ -370,6 +380,7 @@ else
         {
             if (mode == RefineMode.None) return true;
             if (mode == RefineMode.Edge) return OnClearEdge();
+            if (mode == RefineMode.Tip) return OnClearTip();
             if (mode == RefineMode.Section) return OnClearSection();
             if (mode == RefineMode.Erase)
             {
@@ -399,6 +410,23 @@ else
 
             canvas.ClearEdges();
             canvas.ClearEdgePaint();
+            RefreshModeUi();
+            UpdateStat();
+            return true;
+        }
+
+        private bool OnClearTip()
+        {
+            capi.Network.GetChannel(ForgeDemo.ChannelName).SendPacket(new RefineStrokeMessage
+            {
+                Xs = new int[0],
+                Zs = new int[0],
+                ExpectHash = hash,
+                ClearTip = true
+            });
+
+            canvas.TipLine = null;
+            canvas.ClearPoints();
             RefreshModeUi();
             UpdateStat();
             return true;
@@ -436,6 +464,10 @@ else
                         : Loc.L("ui-refine-stat-section", canvas.SectionCount, canvas.SectionMaxAngle());
                     if (!string.IsNullOrEmpty(canvas.DragInfo)) s = s + "    " + canvas.DragInfo;
                 }
+                else if (mode == RefineMode.Tip)
+                {
+                    s = Loc.L("ui-refine-stat-tip", canvas.TipLine != null ? 1 : 0);
+                }
                 else if (mode == RefineMode.Edge)
                 {
                     s = canvas.EdgePaintCount > 0
@@ -470,6 +502,7 @@ else
                         : mode == RefineMode.Edge ? Loc.L("ui-refine-hint-edge")
                         : mode == RefineMode.Erase ? Loc.L("ui-refine-hint-erase")
                         : mode == RefineMode.Section ? Loc.L("ui-refine-hint-section")
+                        : mode == RefineMode.Tip ? Loc.L("ui-refine-hint-tip")
                         : Loc.L("ui-refine-hint-cut");
                     hintText.SetNewText(hint);
                 }
@@ -497,31 +530,33 @@ else
                 return;
             }
 
-            // 刃口：没有刃线时两下点两端、第三下选开刃侧；
-            // 已有主体刃线后，再点两下画刀尖过渡线（红线），第二下自动提交。
+            // 刀尖过渡线独立成一个模式：点两下自动提交，不影响画多条刃线
+            if (mode == RefineMode.Tip)
+            {
+                int[] txs = canvas.PointXs();
+                int[] tzs = canvas.PointZs();
+                if (txs.Length < 2)
+                {
+                    capi.ShowChatMessage(Loc.L("err-refine-line"));
+                    return;
+                }
+                capi.Network.GetChannel(ForgeDemo.ChannelName).SendPacket(new RefineStrokeMessage
+                {
+                    Xs = new[] { txs[0], txs[1] },
+                    Zs = new[] { tzs[0], tzs[1] },
+                    ExpectHash = hash,
+                    Tip = true
+                });
+                canvas.ClearPoints();
+                TryClose();
+                return;
+            }
+
+            // 开刃：每次两下点两端、第三下选开刃侧；可以重复画多条刃线（双刃两侧各画一条）
             if (mode == RefineMode.Edge)
             {
                 int[] exs = canvas.PointXs();
                 int[] ezs = canvas.PointZs();
-                if (canvas.Edges.Count > 0)
-                {
-                    if (exs.Length < 2)
-                    {
-                        capi.ShowChatMessage(Loc.L("err-refine-line"));
-                        return;
-                    }
-                    capi.Network.GetChannel(ForgeDemo.ChannelName).SendPacket(new RefineStrokeMessage
-                    {
-                        Xs = new[] { exs[0], exs[1] },
-                        Zs = new[] { ezs[0], ezs[1] },
-                        ExpectHash = hash,
-                        Tip = true
-                    });
-                    canvas.ClearPoints();
-                    TryClose();
-                    return;
-                }
-
                 if (exs.Length < 2)
                 {
                     capi.ShowChatMessage(Loc.L("err-refine-empty-edge"));
@@ -714,7 +749,8 @@ else
         private readonly List<int> eraseCells = new List<int>();
         private readonly List<int> edgeCells = new List<int>();   // 刃口模式涂抹的格子（一格 = 1/4 体素）
         private readonly List<float[]> edges;   // 已经存下来的刃线（1/64 子格，x/z 交替）
-        public int EdgeSide { get; private set; }   // 刃线选中的开刃侧（+1/-1）
+        private readonly List<int> edgeSides;  // 每条刃线各自的开刃侧
+        public int EdgeSide { get; private set; }   // 老存档全局开刃侧（+1/-1）
         public int EdgeChoice { get; set; }        // 第三下选的刃线哪一侧开刃（+1/-1）
         public float[] TipLine { get; set; }       // 刀尖过渡红线两端点（1/64 子格 x0,z0,x1,z1）
 
@@ -750,6 +786,13 @@ else
         public int EdgePaintCount => edgeCells.Count;
 
         public int EdgeCount => edges.Count;
+
+        /// <summary>第 i 条刃线自己的开刃侧；缺省退回全局刃侧。</summary>
+        public int EdgeSideAt(int i)
+        {
+            if (i >= 0 && i < edgeSides.Count && edgeSides[i] != 0) return edgeSides[i];
+            return EdgeSide;
+        }
 
         /// <summary>已保存的刃线总长（1/64 子格）。</summary>
         public float EdgeLenTotalSub => WeaponRefine.EdgeLengthSub(edges);
@@ -865,7 +908,8 @@ else
         public GuiElementRefineCanvas(ICoreClientAPI capi, ElementBounds bounds,
             int gw, int gh, bool[] raw, bool[] solid, List<WeaponRefine.CutRec> cuts,
             List<float[]> edges, List<WeaponSections.Sec> sections,
-            int[] colLo, int[] colHi, int voxGw, int voxGh, int minLo, int thkSub, float thinY = 1f, int edgeSide = 0) : base(capi, bounds)
+            int[] colLo, int[] colHi, int voxGw, int voxGh, int minLo, int thkSub, float thinY = 1f, int edgeSide = 0,
+            List<int> edgeSides = null) : base(capi, bounds)
         {
             EdgeSide = edgeSide > 0 ? 1 : (edgeSide < 0 ? -1 : 0);
             this.gw = gw;
@@ -876,6 +920,7 @@ else
             this.logicSolid = solid != null ? (bool[])solid.Clone() : null;
             this.cuts = cuts;
             this.edges = edges ?? new List<float[]>();
+            this.edgeSides = edgeSides != null ? new List<int>(edgeSides) : new List<int>();
             this.sections = sections ?? new List<WeaponSections.Sec>();
             // 分区沿长度取一段、宽度方向永远整条覆盖：老存档里宽度没框满的一律补齐，
             // 不然同一段料会被切成"选中的半条跟着转、剩下的半条原地留"的碎条
@@ -2051,7 +2096,7 @@ else
             }
 
             // 刃口 / 分区模式不磨料：没有红格，也不参与磨除额度统计
-            if (Mode == RefineMode.Edge || Mode == RefineMode.Section)
+            if (Mode == RefineMode.Edge || Mode == RefineMode.Section || Mode == RefineMode.Tip)
             {
                 OnPreviewChanged?.Invoke();
                 return;
@@ -2351,7 +2396,7 @@ else
             }
 
             // 第一点落下后，像"画图"的直线工具：实时显示起点到当前鼠标的直线
-            if ((Mode == RefineMode.Cut || Mode == RefineMode.Edge) && src.PointCount == 1 && cutHoverOk)
+            if ((Mode == RefineMode.Cut || Mode == RefineMode.Edge || Mode == RefineMode.Tip) && src.PointCount == 1 && cutHoverOk)
             {
                 int[] lpx = src.PointXs(), lpz = src.PointZs();
                 CellScreen(lpx[0], lpz[0], out float lsx, out float lsy);
@@ -2691,17 +2736,6 @@ else
                 }
             }
 
-            // 刃口：刃线 + 选中的开刃侧。只在选中侧的刃口窄带内，从刃线到厚度中心面收薄
-            EdgeBevel.Line eline = default;
-            if (src.EdgeSide != 0)
-            {
-                List<float[]> edgeList = src.Edges;
-                for (int i = 0; i < edgeList.Count; i++)
-                {
-                    EdgeBevel.Line ln = EdgeBevel.MakeLine(edgeList[i], src.EdgeSide);
-                    if (ln.Valid) { eline = ln; break; }
-                }
-            }
             EdgeBevel.SolidFn psolid = (xs, zs) =>
             {
                 int ix = (int)Math.Floor(xs), iz = (int)Math.Floor(zs);
@@ -2712,11 +2746,21 @@ else
                 if (hasLivePlane && livePlane.Signed(xs, 0f, zs) < -1e-4f) return false;
                 return true;
             };
-            var edgeDCache = new System.Collections.Generic.Dictionary<int, float>();
-            float edgeWidth = eline.Valid ? EdgeBevel.ComputeWidth(eline, psolid) : 0f;
-            EdgeBevel.EdgePlan plan = eline.Valid && edgeWidth > 0.05f
-                ? EdgeBevel.BuildPlan(eline, edgeWidth, src.TipLine, psolid, 0f, 0f, gw, gh)
-                : default;
+            // 开刃：支持多条刃线（每条用各自的开刃侧），刀尖过渡线只挂在第一条主体刃线上
+            var edgePlans = new System.Collections.Generic.List<EdgeBevel.EdgePlan>();
+            List<float[]> edgeList = src.Edges;
+            for (int i = 0; i < edgeList.Count; i++)
+            {
+                int eside = src.EdgeSideAt(i);
+                if (eside == 0) continue;
+                EdgeBevel.Line eline = EdgeBevel.MakeLine(edgeList[i], eside);
+                if (!eline.Valid) continue;
+                float edgeWidth = EdgeBevel.ComputeWidth(eline, psolid);
+                if (edgeWidth <= 0.05f) continue;
+                EdgeBevel.EdgePlan eplan = EdgeBevel.BuildPlan(eline, edgeWidth,
+                    i == 0 ? src.TipLine : null, psolid, 0f, 0f, gw, gh);
+                if (eplan.Valid) edgePlans.Add(eplan);
+            }
             float yBotSub = 0f, yTopSub = src.ThkSub;
 
             // 逐分区、逐体素柱按自己的平面裁成凸多面体 → 再整块套一次分区旋转/位移 → 一起画
@@ -2726,12 +2770,17 @@ else
                 VoxelRegionMesh mesh = VoxelRegionMesh.BuildClipped(kv.Value, cell =>
                 {
                     List<PlaneCut.Plane> pls = null;
-                    if (plan.Valid)
+                    if (edgePlans.Count > 0)
                     {
                         var ep = new System.Collections.Generic.List<PlaneCut.Plane>(4);
-                        bool anyPlane = EdgeBevel.AddPlanPlanes(plan, cell.X + 0.5f, cell.Z + 0.5f,
-                            cell.X, yBotSub, cell.Z, cell.X + 1f, yTopSub, cell.Z + 1f,
-                            1f, yTopSub, yBotSub, ep);
+                        bool anyPlane = false;
+                        for (int epi = 0; epi < edgePlans.Count; epi++)
+                        {
+                            if (EdgeBevel.AddPlanPlanes(edgePlans[epi], cell.X + 0.5f, cell.Z + 0.5f,
+                                    cell.X, yBotSub, cell.Z, cell.X + 1f, yTopSub, cell.Z + 1f,
+                                    1f, yTopSub, yBotSub, ep))
+                                anyPlane = true;
+                        }
                         if (anyPlane) pls = ep;
                     }
                     float bx0 = cell.X, bx1 = cell.X + 1f, bz0 = cell.Z, bz1 = cell.Z + 1f;
@@ -4303,21 +4352,22 @@ else
                 return;
             }
 
-            // 刃口模式：没有刃线时前两下点两端、第三下选开刃侧；
-            // 已有主体刃线后，再点两下画刀尖过渡线（任意走向、不吸坐标轴），第二下自动提交。
+            // 刀尖线模式：点两下画刀尖过渡线（任意走向、不吸坐标轴），第二下自动提交。
+            if (Mode == RefineMode.Tip)
+            {
+                if (CursorCellPoint(args.X, args.Y, out int tgx, out int tgz))
+                {
+                    src.AddPointAt(tgx, tgz);
+                    if (src.PointCount >= 2) OnSubmit?.Invoke();
+                }
+                args.Handled = true;
+                return;
+            }
+
+            // 开刃模式：每次前两下点一条新刃线的两端、第三下选这条刃线的开刃侧；
+            // 多条刃线会依次追加（双刃两侧各画一条），不会再被当成刀尖过渡线。
             if (Mode == RefineMode.Edge)
             {
-                if (src.Edges.Count > 0)
-                {
-                    if (CursorCellPoint(args.X, args.Y, out int tgx, out int tgz))
-                    {
-                        src.AddPointAt(tgx, tgz);
-                        if (src.PointCount >= 2) OnSubmit?.Invoke();
-                    }
-                    args.Handled = true;
-                    return;
-                }
-
                 if (src.PointCount >= 2)
                 {
                     if (CursorRaw(args.X, args.Y, out float erx, out float erz))
@@ -4518,8 +4568,9 @@ else
 
             UpdateHover(args.X, args.Y);
 
-            // 划线/刃线：第一个点落下后，跟着鼠标实时更新终点（空气里也照样算得到）
-            if ((Mode == RefineMode.Cut || Mode == RefineMode.Edge) && src != null && src.PointCount == 1)
+            // 划线/刃线/刀尖线：第一个点落下后，跟着鼠标实时更新终点（空气里也照样算得到）
+            if ((Mode == RefineMode.Cut || Mode == RefineMode.Edge || Mode == RefineMode.Tip)
+                && src != null && src.PointCount == 1)
             {
                 cutHoverOk = CursorRaw(args.X, args.Y, out cutHoverX, out cutHoverZ);
                 if (cutHoverOk && Mode == RefineMode.Edge)
