@@ -169,7 +169,7 @@ namespace Freeforge
                 h ^= (long)Math.Round(raw[i] * 1000.0);
                 h *= 1099511628211L;
             }
-            return "ed" + (raw.Length / 2) + "-" + h;
+            return "ed" + (raw.Length / 2) + "-" + h + "-s" + WeaponRefine.LoadEdgeSide(stack);
         }
 
         /// <summary>

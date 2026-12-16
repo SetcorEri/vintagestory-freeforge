@@ -1670,7 +1670,405 @@ namespace Freeforge
         /// 所以锤出来的刀茎、宽窄台阶、只有 1 格宽的东西都原样保留。
         /// 敲薄（thin）与分区旋转只作用在整块上，不改形状。
         /// </summary>
+        private struct FFEmitQuad
+        {
+            public float X0, Y0, Z0, X1, Y1, Z1, X2, Y2, Z2, X3, Y3, Z3;
+            public float Nx, Ny, Nz;
+            public byte Darken;
+        }
+
+        /// <summary>
+        /// 手持网格：逐个体素按刃口上下斜面 + 刀口竖直平面裁成凸块再出网格。
+        /// 不拆整网、不做跨轮廓封盖，切面天然贴在各自体素上，贴图沿用连续映射。
+        /// 刃线/斜面都在模型坐标里裁，最后才套分区矩阵，所以分区转过的刃口会跟着转。
+        /// </summary>
         private static MeshData EmitVoxelBoxes(ICoreClientAPI capi, ItemStack stack, Packed p, float thin)
+        {
+            TextureAtlasPosition tex = AtlasPosition(capi, stack);
+            if (tex == null) return null;
+
+            int atlasW = capi.BlockTextureAtlas.Size.Width;
+            int atlasH = capi.BlockTextureAtlas.Size.Height;
+            float tileU = tex.x2 - tex.x1;
+            float tileV = tex.y2 - tex.y1;
+            float flipU = 2f / atlasW;
+            float flipV = 2f / atlasH;
+
+            int dx = p.DimX, dy = p.DimY, dz = p.DimZ;
+            const float cell = 1f / 16f;
+            float yBot = 0.625f;
+            float yTop = 0.625f + p.Thk * cell;
+            float yc = 0.625f + p.Thk * cell * 0.5f;
+
+            bool Vox(int x, int y, int z)
+                => x >= 0 && y >= 0 && z >= 0 && x < dx && y < dy && z < dz && p.Voxels[x, y, z] != 0;
+
+            List<WeaponSections.Sec> secs = null;
+            try { secs = WeaponSections.Load(stack); }
+            catch { secs = null; }
+            if (secs != null && secs.Count == 0) secs = null;
+            if (secs != null)
+            {
+                for (int i = 0; i < secs.Count; i++)
+                {
+                    if (secs[i] == null) continue;
+                    secs[i].Z0 = 0; secs[i].Z1 = p.Wid * 4;
+                }
+            }
+            SecXform[] secSp = secs != null ? SecTree.Spaces(secs) : null;
+
+            List<PlaneCut.Plane> cutPlanes = null;
+            try { cutPlanes = WeaponMeshBuilder.BuildPlaneList(stack); }
+            catch { cutPlanes = null; }
+            if (cutPlanes != null && cutPlanes.Count == 0) cutPlanes = null;
+
+            EdgeBevel.Line eline = EdgeBevel.FromStack(stack, p.Voxels, p);
+            bool edgeOn = eline.Valid;
+            EdgeBevel.SolidFn solidFn = (xs, zs) =>
+            {
+                int vx = (int)Math.Floor(xs / 4f);
+                int vz = (int)Math.Floor(zs / 4f);
+                if (vx < 0 || vz < 0 || vx >= dx || vz >= dz) return false;
+                bool any = false;
+                for (int vy = 0; vy < dy; vy++) if (p.Voxels[vx, vy, vz] != 0) { any = true; break; }
+                if (!any) return false;
+                if (cutPlanes != null)
+                {
+                    float bx = xs / 64f, bz = zs / 64f;
+                    for (int k = 0; k < cutPlanes.Count; k++)
+                        if (cutPlanes[k].Signed(bx, 0.625f, bz) < -1e-4f) return false;
+                }
+                return true;
+            };
+
+            var edgeCols = new Dictionary<long, List<PlaneCut.Plane>>();
+            float edgeWidth = edgeOn ? EdgeBevel.ComputeWidth(eline, solidFn) : 0f;
+            if (edgeOn && edgeWidth > 0.05f)
+            {
+                for (int vx = 0; vx < dx; vx++)
+                for (int vz = 0; vz < dz; vz++)
+                {
+                    bool any = false;
+                    for (int vy = 0; vy < dy; vy++) if (p.Voxels[vx, vy, vz] != 0) { any = true; break; }
+                    if (!any) continue;
+                    var pl = new List<PlaneCut.Plane>(2);
+                    float x0 = vx * cell, x1 = (vx + 1) * cell;
+                    float z0 = vz * cell, z1 = (vz + 1) * cell;
+                    if (EdgeBevel.AddCellPlanes(eline, x0, yBot, z0, x1, yTop, z1,
+                            1f / 64f, yTop, yBot, edgeWidth, pl))
+                        edgeCols[((long)vx << 32) ^ (uint)vz] = pl;
+                }
+            }
+
+            int nVox = dx * dy * dz;
+            var removed = new bool[nVox];
+            var touched = new bool[nVox];
+            var occupied = new bool[nVox];
+            int Idx(int x, int y, int z) => (y * dx + x) * dz + z;
+
+            for (int vx = 0; vx < dx; vx++)
+            for (int vy = 0; vy < dy; vy++)
+            for (int vz = 0; vz < dz; vz++)
+            {
+                if (p.Voxels[vx, vy, vz] == 0) continue;
+                int id = Idx(vx, vy, vz);
+                occupied[id] = true;
+                bool edgeCol = edgeCols.ContainsKey(((long)vx << 32) ^ (uint)vz);
+                if (edgeCol) touched[id] = true;
+
+                if (cutPlanes != null)
+                {
+                    float x0 = vx * cell, x1 = x0 + cell;
+                    float y0 = 0.625f + (vy - p.MinY) * cell, y1 = y0 + cell;
+                    float z0 = vz * cell, z1 = z0 + cell;
+                    for (int k = 0; k < cutPlanes.Count; k++)
+                    {
+                        PlaneCut.Plane pl = cutPlanes[k];
+                        float minS = float.MaxValue, maxS = float.MinValue;
+                        for (int cx = 0; cx < 2; cx++)
+                        for (int cy = 0; cy < 2; cy++)
+                        for (int cz = 0; cz < 2; cz++)
+                        {
+                            float s = pl.Signed(cx == 0 ? x0 : x1, cy == 0 ? y0 : y1, cz == 0 ? z0 : z1);
+                            if (s < minS) minS = s;
+                            if (s > maxS) maxS = s;
+                        }
+                        if (maxS < -1e-4f) { removed[id] = true; touched[id] = true; break; }
+                        if (minS < 1e-4f) touched[id] = true;
+                    }
+                }
+            }
+            var open = new bool[nVox];
+            for (int vx = 0; vx < dx; vx++)
+            for (int vy = 0; vy < dy; vy++)
+            for (int vz = 0; vz < dz; vz++)
+            {
+                int id = Idx(vx, vy, vz);
+                if (!occupied[id] || removed[id]) continue;
+                if (touched[id]) { open[id] = true; continue; }
+                for (int d = 0; d < 6 && !open[id]; d++)
+                {
+                    int nx = vx + (d == 0 ? -1 : d == 1 ? 1 : 0);
+                    int ny = vy + (d == 2 ? -1 : d == 3 ? 1 : 0);
+                    int nz = vz + (d == 4 ? -1 : d == 5 ? 1 : 0);
+                    if (nx < 0 || ny < 0 || nz < 0 || nx >= dx || ny >= dy || nz >= dz) continue;
+                    int nid = Idx(nx, ny, nz);
+                    if (occupied[nid] && touched[nid]) open[id] = true;
+                }
+            }
+
+            var quads = new List<FFEmitQuad>(1024);
+            var boxFaces = new List<PlaneCut.Plane>(8);
+
+            void AddPoly(List<V3> vs, float nx, float ny, float nz, byte darken)
+            {
+                if (vs == null || vs.Count < 3) return;
+                // 顶点顺序纠正成和法线同向
+                float e1x = vs[1].X - vs[0].X, e1y = vs[1].Y - vs[0].Y, e1z = vs[1].Z - vs[0].Z;
+                float e2x = vs[2].X - vs[0].X, e2y = vs[2].Y - vs[0].Y, e2z = vs[2].Z - vs[0].Z;
+                float cx = e1y * e2z - e1z * e2y;
+                float cy = e1z * e2x - e1x * e2z;
+                float cz = e1x * e2y - e1y * e2x;
+                if (cx * nx + cy * ny + cz * nz < 0f) vs.Reverse();
+
+                if (vs.Count == 4)
+                {
+                    quads.Add(new FFEmitQuad
+                    {
+                        X0 = vs[0].X, Y0 = vs[0].Y, Z0 = vs[0].Z,
+                        X1 = vs[1].X, Y1 = vs[1].Y, Z1 = vs[1].Z,
+                        X2 = vs[2].X, Y2 = vs[2].Y, Z2 = vs[2].Z,
+                        X3 = vs[3].X, Y3 = vs[3].Y, Z3 = vs[3].Z,
+                        Nx = nx, Ny = ny, Nz = nz, Darken = darken
+                    });
+                    return;
+                }
+                for (int i = 1; i + 1 < vs.Count; i++)
+                {
+                    V3 a = vs[0], b = vs[i], c = vs[i + 1];
+                    quads.Add(new FFEmitQuad
+                    {
+                        X0 = a.X, Y0 = a.Y, Z0 = a.Z,
+                        X1 = b.X, Y1 = b.Y, Z1 = b.Z,
+                        X2 = c.X, Y2 = c.Y, Z2 = c.Z,
+                        X3 = c.X, Y3 = c.Y, Z3 = c.Z,
+                        Nx = nx, Ny = ny, Nz = nz, Darken = darken
+                    });
+                }
+            }
+
+            var cs = new float[12];
+            for (int vx = 0; vx < dx; vx++)
+            for (int vy = 0; vy < dy; vy++)
+            for (int vz = 0; vz < dz; vz++)
+            {
+                int id = Idx(vx, vy, vz);
+                if (!occupied[id] || removed[id]) continue;
+                byte mat = p.Voxels[vx, vy, vz];
+                float cy = 0.625f + ((vy - p.MinY) + 0.5f) * cell;
+                float cxC = (vx + 0.5f) * cell;
+                float czC = (vz + 0.5f) * cell;
+                byte darken = 0;
+                if (mat != 1)
+                    darken = (byte)GameMath.Clamp(10 * (Math.Abs(vx - 8) + Math.Abs(vz - 8) + Math.Abs(vy - 2)), 100, 250);
+
+                float bx0 = vx * cell, bx1 = (vx + 1) * cell;
+                float by0 = 0.625f + (vy - p.MinY) * cell, by1 = by0 + cell;
+                float bz0 = vz * cell, bz1 = (vz + 1) * cell;
+
+                if (open[id])
+                {
+                    boxFaces.Clear();
+                    if (edgeCols.TryGetValue(((long)vx << 32) ^ (uint)vz, out List<PlaneCut.Plane> ep))
+                        boxFaces.AddRange(ep);
+                    if (cutPlanes != null)
+                    {
+                        for (int k = 0; k < cutPlanes.Count; k++)
+                        {
+                            PlaneCut.Plane pl = cutPlanes[k];
+                            float minS = float.MaxValue;
+                            for (int cx = 0; cx < 2; cx++)
+                            for (int cy2 = 0; cy2 < 2; cy2++)
+                            for (int cz = 0; cz < 2; cz++)
+                            {
+                                float s = pl.Signed(cx == 0 ? bx0 : bx1, cy2 == 0 ? by0 : by1,
+                                    cz == 0 ? bz0 : bz1);
+                                if (s < minS) minS = s;
+                            }
+                            if (minS < 1e-4f) boxFaces.Add(pl);
+                        }
+                    }
+                    List<FacePoly> fs = EdgeBevel.ClipBox(bx0, by0, bz0, bx1, by1, bz1, boxFaces);
+                    for (int fi = 0; fi < fs.Count; fi++)
+                        AddPoly(fs[fi].Verts, fs[fi].Nx, fs[fi].Ny, fs[fi].Nz, darken);
+                    continue;
+                }
+
+                // 普通体素：只出露在外面的 6 个方向
+                for (int d = 0; d < 6; d++)
+                {
+                    if (Vox(vx + (d == 0 ? -1 : d == 1 ? 1 : 0),
+                            vy + (d == 2 ? -1 : d == 3 ? 1 : 0),
+                            vz + (d == 4 ? -1 : d == 5 ? 1 : 0))) continue;
+                    int axis = d < 2 ? AxisX : d < 4 ? AxisY : AxisZ;
+                    float sgn = (d & 1) == 0 ? -1f : 1f;
+                    int au = axis == AxisX ? 2 : 0;
+                    int av = axis == AxisY ? 2 : 1;
+                    float half = cell * 0.5f;
+                    for (int n = 0; n < 4; n++)
+                    {
+                        float su = (n == 1 || n == 2) ? half : -half;
+                        float sv = n >= 2 ? half : -half;
+                        float px = cxC, py = cy, pz = czC;
+                        if (axis == AxisX) px += sgn * half;
+                        else if (axis == AxisY) py += sgn * half;
+                        else pz += sgn * half;
+                        if (au == 0) px += su; else if (au == 1) py += su; else pz += su;
+                        if (av == 0) px += sv; else if (av == 1) py += sv; else pz += sv;
+                        cs[n * 3] = px; cs[n * 3 + 1] = py; cs[n * 3 + 2] = pz;
+                    }
+                    float e1x = cs[3] - cs[0], e1y = cs[4] - cs[1], e1z = cs[5] - cs[2];
+                    float e2x = cs[6] - cs[0], e2y = cs[7] - cs[1], e2z = cs[8] - cs[2];
+                    float nx = e1y * e2z - e1z * e2y;
+                    float ny = e1z * e2x - e1x * e2z;
+                    float nz = e1x * e2y - e1y * e2x;
+                    float ox = axis == AxisX ? sgn : 0f, oy = axis == AxisY ? sgn : 0f, oz = axis == AxisZ ? sgn : 0f;
+                    if (nx * ox + ny * oy + nz * oz < 0f)
+                    {
+                        for (int t = 0; t < 3; t++)
+                        {
+                            float tmp = cs[3 + t]; cs[3 + t] = cs[9 + t]; cs[9 + t] = tmp;
+                        }
+                    }
+                    quads.Add(new FFEmitQuad
+                    {
+                        X0 = cs[0], Y0 = cs[1], Z0 = cs[2],
+                        X1 = cs[3], Y1 = cs[4], Z1 = cs[5],
+                        X2 = cs[6], Y2 = cs[7], Z2 = cs[8],
+                        X3 = cs[9], Y3 = cs[10], Z3 = cs[11],
+                        Nx = nx, Ny = ny, Nz = nz, Darken = darken
+                    });
+                }
+            }
+
+            int qCount = quads.Count;
+            if (qCount == 0) return null;
+
+            Diag.Log(capi, "vox-prof-" + (stack?.Collectible?.Code?.Path ?? "?") + "-" + p.Len + "x" + p.Wid,
+                string.Format("len={0} wid={1} thk={2} thin={3:0.##} faces={4} edge={5}",
+                    p.Len, p.Wid, p.Thk, thin, qCount, edgeOn ? "on" : "off"));
+
+            MeshData mesh = new MeshData(4 * qCount, 6 * qCount, false, true, true, true);
+            mesh.XyzFaces = new byte[qCount];
+            mesh.XyzFacesCount = qCount;
+            mesh.CustomBytes = new CustomMeshDataPartByte
+            {
+                Conversion = DataConversion.NormalizedFloat,
+                Count = 4 * qCount,
+                InterleaveSizes = new[] { 1 },
+                InterleaveOffsets = new[] { 0 },
+                InterleaveStride = 1,
+                Values = new byte[4 * qCount]
+            };
+            int vOut = 0, iOut = 0, qOut = 0;
+
+            for (int qi = 0; qi < qCount; qi++)
+            {
+                FFEmitQuad q = quads[qi];
+                float ax = Math.Abs(q.Nx), ay = Math.Abs(q.Ny), az = Math.Abs(q.Nz);
+                int au, av;
+                byte facing;
+                if (ay >= ax && ay >= az)
+                {
+                    au = 0; av = 2;
+                    facing = (byte)(q.Ny >= 0f ? BlockFacing.UP : BlockFacing.DOWN).MeshDataIndex;
+                }
+                else if (ax >= az)
+                {
+                    au = 2; av = 1;
+                    facing = (byte)(q.Nx >= 0f ? BlockFacing.EAST : BlockFacing.WEST).MeshDataIndex;
+                }
+                else
+                {
+                    au = 0; av = 1;
+                    facing = (byte)(q.Nz >= 0f ? BlockFacing.SOUTH : BlockFacing.NORTH).MeshDataIndex;
+                }
+
+                float[] px = { q.X0, q.X1, q.X2, q.X3 };
+                float[] py = { q.Y0, q.Y1, q.Y2, q.Y3 };
+                float[] pz = { q.Z0, q.Z1, q.Z2, q.Z3 };
+                // 用未 thin 的位置算 UV，贴图像素密度不受敲薄影响
+                float[] pos = new float[12];
+                for (int n = 0; n < 4; n++) { pos[n * 3] = px[n]; pos[n * 3 + 1] = py[n]; pos[n * 3 + 2] = pz[n]; }
+
+                float minU = float.MaxValue, minV = float.MaxValue;
+                for (int n = 0; n < 4; n++)
+                {
+                    float cu = pos[n * 3 + au], cv = pos[n * 3 + av];
+                    if (cu < minU) minU = cu;
+                    if (cv < minV) minV = cv;
+                }
+                float baseU = (float)Math.Floor(minU / UvPeriodCube) * UvPeriodCube;
+                float baseV = (float)Math.Floor(minV / UvPeriodCube) * UvPeriodCube;
+
+                int b0 = vOut;
+                for (int n = 0; n < 4; n++)
+                {
+                    int vi = vOut + n;
+                    float vx2 = pos[n * 3], vy2 = pos[n * 3 + 1], vz2 = pos[n * 3 + 2];
+                    float fu = (pos[n * 3 + au] - baseU) / UvPeriodCube;
+                    float fv = (pos[n * 3 + av] - baseV) / UvPeriodCube;
+                    if (fu < 0f) fu = 0f; else if (fu > 1f) fu = 1f;
+                    if (fv < 0f) fv = 0f; else if (fv > 1f) fv = 1f;
+                    float uPix = tex.x1 + 0.5f * flipU + fu * (tileU - flipU);
+                    float vPix = tex.y1 + 0.5f * flipV + fv * (tileV - flipV);
+                    if (thin < 0.999f) vy2 = yc + (vy2 - yc) * thin;
+
+                    mesh.xyz[vi * 3] = vx2;
+                    mesh.xyz[vi * 3 + 1] = vy2;
+                    mesh.xyz[vi * 3 + 2] = vz2;
+                    mesh.Flags[vi] = VertexFlags.PackNormal(q.Nx, q.Ny, q.Nz);
+                    mesh.Uv[vi * 2] = uPix;
+                    mesh.Uv[vi * 2 + 1] = vPix;
+                    mesh.CustomBytes.Values[vi] = q.Darken;
+                    mesh.Rgba[vi * 4] = 255;
+                    mesh.Rgba[vi * 4 + 1] = 255;
+                    mesh.Rgba[vi * 4 + 2] = 255;
+                    mesh.Rgba[vi * 4 + 3] = 255;
+                }
+
+                mesh.AddTextureId(tex.atlasTextureId);
+                mesh.XyzFaces[qOut++] = facing;
+                mesh.Indices[iOut++] = b0;
+                mesh.Indices[iOut++] = b0 + 1;
+                mesh.Indices[iOut++] = b0 + 2;
+                mesh.Indices[iOut++] = b0;
+                mesh.Indices[iOut++] = b0 + 2;
+                mesh.Indices[iOut++] = b0 + 3;
+                vOut += 4;
+            }
+            mesh.VerticesCount = vOut;
+            mesh.IndicesCount = iOut;
+
+            if (secs != null && secSp != null)
+            {
+                for (int vi = 0; vi < mesh.VerticesCount; vi++)
+                {
+                    float px = mesh.xyz[vi * 3];
+                    float pz = mesh.xyz[vi * 3 + 2];
+                    int di = SecTree.DeepestIndex(secs, secSp, px * 64f, pz * 64f);
+                    if (di < 0) continue;
+                    SecXform xfB = secSp[di].Scaled(1f / 64f);
+                    if (xfB.IsIdent) continue;
+                    xfB.Apply(px, pz, out float ox2, out float oz2);
+                    mesh.xyz[vi * 3] = ox2;
+                    mesh.xyz[vi * 3 + 2] = oz2;
+                }
+            }
+            return mesh;
+        }
+
+        private static MeshData EmitVoxelBoxesOld(ICoreClientAPI capi, ItemStack stack, Packed p, float thin)
         {
             TextureAtlasPosition tex = AtlasPosition(capi, stack);
             if (tex == null) return null;

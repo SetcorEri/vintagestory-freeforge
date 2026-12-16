@@ -557,7 +557,7 @@ namespace Freeforge
             // 渲染模式和翻转也要带过去：不然胚料是平滑的、淬完火突然变方块，尺寸也会跟着跳
             foreach (string key in new[] { WeaponRefine.CutHistAttr, WeaponRefine.CutPtsAttr,
                                            WeaponRefine.MaskAttr, WeaponRefine.BaseSubAttr,
-                                           WeaponRefine.EdgeAttr, WeaponGeometry.RenderModeAttr,
+                                           WeaponRefine.EdgeAttr, WeaponRefine.EdgeSideAttr, WeaponGeometry.RenderModeAttr,
                                            WeaponGeometry.ThinAttr,
                                            WeaponSections.Attr, WeaponSections.AttrVer,
                                            ItemForgedWeapon.FlipAttr })
@@ -655,7 +655,7 @@ namespace Freeforge
                         return;
                     }
 
-                    o = WeaponRefine.ApplyEdge(stack, msg.Xs, msg.Zs);
+                    o = WeaponRefine.ApplyEdge(stack, msg.Xs, msg.Zs, msg.Side);
                 }
 
                 if (!o.Ok)

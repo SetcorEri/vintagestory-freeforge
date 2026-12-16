@@ -138,6 +138,7 @@ namespace Freeforge
         // 一条折线一段刃，双面开刃就存两条；都不会动体素，只影响网格。
 
         public const string EdgeAttr = "ffEdge";
+        public const string EdgeSideAttr = "ffEdgeSide";
 
         /// <summary>
         /// 读回所有刃线，**不做坐标换算**（存的是原始体素坐标，和包裹盒无关）。
@@ -257,7 +258,7 @@ namespace Freeforge
         /// 提交一段刃线。不磨料、不动体素，只记录"这一段边界要开刃"。
         /// 线必须贴着已有轮廓（最近轮廓格在 edgeFeatherSub 之内），否则提示离得太远。
         /// </summary>
-        public static Outcome ApplyEdge(ItemStack stack, int[] xs, int[] zs)
+        public static Outcome ApplyEdge(ItemStack stack, int[] xs, int[] zs, int side)
         {
             var o = new Outcome();
 
@@ -277,6 +278,18 @@ namespace Freeforge
             o.GridH = h;
 
             if (xs == null || zs == null || xs.Length < 2 || xs.Length != zs.Length)
+                return Fail(o, "err-refine-line");
+            if (side == 0) return Fail(o, "err-refine-line");
+
+            // 刃线只取两个端点；方向吸附到最近的模型坐标轴。
+            // 旋转过的分区是在模型坐标上套分区矩阵，所以模型坐标轴方向就是分区边方向。
+            xs = (int[])xs.Clone();
+            zs = (int[])zs.Clone();
+            if (xs.Length > 2) { xs = new[] { xs[0], xs[xs.Length - 1] }; zs = new[] { zs[0], zs[zs.Length - 1] }; }
+            int ddx = xs[1] - xs[0], ddz = zs[1] - zs[0];
+            if (Math.Abs(ddx) >= Math.Abs(ddz)) zs[1] = zs[0];
+            else xs[1] = xs[0];
+            if (Math.Abs(xs[1] - xs[0]) < 2 && Math.Abs(zs[1] - zs[0]) < 2)
                 return Fail(o, "err-refine-line");
 
             float[] curve = SampleCurve(xs, zs);
@@ -339,9 +352,9 @@ namespace Freeforge
                 orig[i + 1] = oz;
             }
 
-            List<float[]> edges = LoadEdgesRaw(stack);
-            edges.Add(orig);
-            SaveEdges(stack, edges);
+            // 一条刃线 + 选中的开刃侧；再画一条就是替换旧刃口
+            SaveEdges(stack, new List<float[]> { orig });
+            stack.Attributes.SetInt(EdgeSideAttr, side > 0 ? 1 : -1);
 
             // 方块外观下看不到楔形，第一次画刃线顺手切到平滑；玩家可用 /freeforge geom voxel 切回
             if (!string.Equals(WeaponMeshBuilder.ModeOf(stack), WeaponGeometry.ModeSmooth,
@@ -501,7 +514,16 @@ namespace Freeforge
         {
             if (stack?.Attributes == null) return;
             stack.Attributes.RemoveAttribute(EdgeAttr);
+            stack.Attributes.RemoveAttribute(EdgeSideAttr);
             WeaponMeshBuilder.BumpGeometryRevision(stack);
+        }
+
+        /// <summary>刃线选中的开刃侧：+1/-1，和 PolySide 同号。</summary>
+        public static int LoadEdgeSide(ItemStack stack)
+        {
+            if (stack?.Attributes == null) return 0;
+            int s = stack.Attributes.GetInt(EdgeSideAttr, 0);
+            return s > 0 ? 1 : (s < 0 ? -1 : 0);
         }
 
         // ---------------- 孤立料：只留和主体相连的最大一块 ----------------

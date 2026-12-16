@@ -99,6 +99,101 @@ internal sealed class VoxelRegionMesh
         return m;
     }
 
+    /// <summary>
+    /// 和 Build 一样生成焊接整网，但每个小体素柱可以按自己的平面先裁成凸多面体。
+    /// 只裁真正被平面碰到（或落在刃口窄带里）的柱子；它们和紧挨着的柱子保留全部面，
+    /// 避免削掉一部分后露出漏面。没有平面的柱子仍走原来的内部面剔除。
+    /// </summary>
+    public static VoxelRegionMesh BuildClipped(List<RegionCell> cells,
+        System.Func<RegionCell, List<PlaneCut.Plane>> planesFor)
+    {
+        var m = new VoxelRegionMesh();
+        var map = new Dictionary<long, int>();
+        for (int i = 0; i < cells.Count; i++)
+        {
+            RegionCell c = cells[i];
+            map[((long)c.X << 32) ^ (uint)c.Z] = i;
+        }
+
+        int n = cells.Count;
+        var touched = new bool[n];
+        var clipFaces = new List<FacePoly>[n];
+        for (int i = 0; i < n; i++)
+        {
+            RegionCell c = cells[i];
+            if (c.Y1 <= c.Y0 + 1e-5f) continue;
+            List<PlaneCut.Plane> pls = planesFor != null ? planesFor(c) : null;
+            if (pls == null || pls.Count == 0) continue;
+            touched[i] = true;
+            clipFaces[i] = EdgeBevel.ClipBox(c.X, c.Y0, c.Z, c.X + 1f, c.Y1, c.Z + 1f, pls);
+        }
+
+        var full = new bool[n];
+        for (int i = 0; i < n; i++)
+        {
+            if (!touched[i]) continue;
+            RegionCell c = cells[i];
+            full[i] = true;
+            int[] ddx = { 1, -1, 0, 0 };
+            int[] ddz = { 0, 0, 1, -1 };
+            for (int k = 0; k < 4; k++)
+            {
+                long key = ((long)(c.X + ddx[k]) << 32) ^ (uint)(c.Z + ddz[k]);
+                if (map.TryGetValue(key, out int ni)) full[ni] = true;
+            }
+        }
+
+        for (int i = 0; i < n; i++)
+        {
+            RegionCell c = cells[i];
+            if (c.Y1 <= c.Y0 + 1e-5f) continue;
+            float x0 = c.X, x1 = c.X + 1;
+            float z0 = c.Z, z1 = c.Z + 1;
+            float y0 = c.Y0, y1 = c.Y1;
+
+            if (touched[i])
+            {
+                List<FacePoly> fs = clipFaces[i];
+                if (fs == null) continue;
+                for (int fi = 0; fi < fs.Count; fi++)
+                {
+                    FacePoly fp = fs[fi];
+                    if (fp?.Verts == null || fp.Verts.Count < 3) continue;
+                    var idx = new int[fp.Verts.Count];
+                    for (int j = 0; j < fp.Verts.Count; j++)
+                    {
+                        V3 v = fp.Verts[j];
+                        idx[j] = m.Vert(v.X, v.Y, v.Z);
+                    }
+                    m.faces.Add(new Face
+                    {
+                        Idx = idx, Nx = fp.Nx, Ny = fp.Ny, Nz = fp.Nz, IsCap = fp.IsCap
+                    });
+                }
+                continue;
+            }
+
+            if (full[i])
+            {
+                m.Quad(x0, y0, z0, x1, y1, z1, 3, 7, 6, 2, 0f, 1f, 0f);
+                m.Quad(x0, y0, z0, x1, y1, z1, 0, 1, 5, 4, 0f, -1f, 0f);
+                m.Quad(x0, y0, z0, x1, y1, z1, 1, 2, 6, 5, 1f, 0f, 0f);
+                m.Quad(x0, y0, z0, x1, y1, z1, 0, 4, 7, 3, -1f, 0f, 0f);
+                m.Quad(x0, y0, z0, x1, y1, z1, 4, 5, 6, 7, 0f, 0f, 1f);
+                m.Quad(x0, y0, z0, x1, y1, z1, 0, 3, 2, 1, 0f, 0f, -1f);
+                continue;
+            }
+
+            m.Quad(x0, y0, z0, x1, y1, z1, 3, 7, 6, 2, 0f, 1f, 0f);
+            m.Quad(x0, y0, z0, x1, y1, z1, 0, 1, 5, 4, 0f, -1f, 0f);
+            Side(m, map, cells, c, 1, 0, x1, true, y0, y1);
+            Side(m, map, cells, c, -1, 0, x0, true, y0, y1);
+            Side(m, map, cells, c, 0, 1, z1, false, y0, y1);
+            Side(m, map, cells, c, 0, -1, z0, false, y0, y1);
+        }
+        return m;
+    }
+
     private static void Side(VoxelRegionMesh m, Dictionary<long, int> map, List<RegionCell> cells,
         RegionCell c, int dx, int dz, float plane, bool isX, float y0, float y1)
     {
