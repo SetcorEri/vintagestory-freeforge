@@ -160,7 +160,7 @@ else
             canvas = new GuiElementRefineCanvas(capi, ElementBounds.Fixed(0, TopY, TotalW, PanelH),
                 gridW, gridH, raw, solid, cuts,
                 loadedEdges,
-                WeaponSections.Load(stack),
+                WeaponBends.PanelSections(stack),
                 colLo, colHi, voxGw, voxGh, minLo, thkSub,
                 WeaponGeometry.ThinTargetOf(stack), WeaponRefine.LoadEdgeSide(stack), loadedEdgeSides);
             canvas.TipLine = WeaponRefine.LoadEdgeTip(stack, voxels, p);
@@ -309,12 +309,16 @@ else
                     bool on = mode == RefineMode.None ? false
                             : mode == RefineMode.Edge ? (canvas.EdgeCount > 0 || canvas.EdgePaintCount > 0)
                             : mode == RefineMode.Tip ? (canvas.TipLine != null || canvas.HasLine)
-                            : mode == RefineMode.Section ? canvas.SectionCount > 0
+                            : mode == RefineMode.Section ? (canvas.SectionCount > 0 || WeaponBends.PendingCount(stack) > 0)
                             : mode == RefineMode.Erase ? canvas.EraseCount > 0
                             : canvas.HasLine;
                     btnClear.Enabled = on;
                 }
-                if (btnSubmit != null) btnSubmit.Enabled = mode != RefineMode.None;
+                if (btnSubmit != null)
+                {
+                    btnSubmit.Enabled = mode != RefineMode.None;
+                    btnSubmit.Text = mode == RefineMode.Section ? Loc.L("ui-refine-record") : Loc.L("ui-refine-apply");
+                }
                 // 撤销：现在所有动作都能退（划线、涂抹、选区），有得退就亮
                 if (btnUndo != null) btnUndo.Enabled = canvas.CanUndoNow;
             }
@@ -434,10 +438,12 @@ else
 
         private bool OnClearSection()
         {
-            canvas.ClearSections();
+            // 只清掉还没锻打的弯折记录；已经锤击生效的分区保持原样，面板回到生效后的形状
+            canvas.ReplaceSections(WeaponSections.Load(stack));
+            canvas.ClearHistory();
             capi.Network.GetChannel(ForgeDemo.ChannelName).SendPacket(new WeaponSectionMessage
             {
-                Data = new float[0]
+                ClearPending = true
             });
             RefreshModeUi();
             UpdateStat();
@@ -459,9 +465,10 @@ else
                 else if (mode == RefineMode.Section)
                 {
                     WeaponSections.Sec sel = canvas.SelectedSection;
+                    int pending = WeaponBends.PendingCount(stack);
                     s = sel != null
-                        ? Loc.L("ui-refine-stat-section-sel", canvas.SectionCount, (int)Math.Round(sel.Angle))
-                        : Loc.L("ui-refine-stat-section", canvas.SectionCount, canvas.SectionMaxAngle());
+                        ? Loc.L("ui-refine-stat-section-sel", canvas.SectionCount, (int)Math.Round(sel.Angle), pending)
+                        : Loc.L("ui-refine-stat-section", canvas.SectionCount, canvas.SectionMaxAngle(), pending);
                     if (!string.IsNullOrEmpty(canvas.DragInfo)) s = s + "    " + canvas.DragInfo;
                 }
                 else if (mode == RefineMode.Tip)
@@ -501,7 +508,7 @@ else
                     string hint = mode == RefineMode.None ? Loc.L("ui-refine-hint-none")
                         : mode == RefineMode.Edge ? Loc.L("ui-refine-hint-edge")
                         : mode == RefineMode.Erase ? Loc.L("ui-refine-hint-erase")
-                        : mode == RefineMode.Section ? Loc.L("ui-refine-hint-section")
+                        : mode == RefineMode.Section ? Loc.L("ui-refine-hint-section", WeaponBends.HitsPerBend)
                         : mode == RefineMode.Tip ? Loc.L("ui-refine-hint-tip")
                         : Loc.L("ui-refine-hint-cut");
                     hintText.SetNewText(hint);
@@ -518,15 +525,28 @@ else
         {
             if (mode == RefineMode.None) return;
 
-            // 分区模式：把摆好的分区交给服务端存进这块自己的属性
+            // 弯折模式：把这次新增的每个选区各记成一段弯折；实际渲染要等烧热后在武器砧上逐段锤满次数才生效
             if (mode == RefineMode.Section)
             {
+                List<WeaponSections.Sec[]> snapshots = canvas.NewBendSnapshots();
+                if (snapshots.Count == 0)
+                {
+                    capi.ShowChatMessage(Loc.L("err-bend-none"));
+                    return;
+                }
+
                 capi.Network.GetChannel(ForgeDemo.ChannelName).SendPacket(new WeaponSectionMessage
                 {
-                    Data = canvas.SectionData()
+                    Data = canvas.SectionData(),
+                    QueueData = WeaponBends.EncodeQueue(snapshots)
                 });
 
-                TryClose();
+                // 这一笔已经报给服务端排队；清掉本地撤销栈，防止撤销后下一次记录和队列顺序对不上
+                canvas.MarkRecorded(canvas.SectionData());
+                canvas.ClearHistory();
+                RefreshModeUi();
+                UpdateStat();
+                if (preview != null) preview.Invalidate();
                 return;
             }
 
@@ -932,6 +952,7 @@ else
                 s.Z1 = gh;
             }
             RebuildSpaces();
+            MarkRecorded(SectionData());
             ColLo = colLo ?? new int[1] { -1 };
             ColHi = colHi ?? new int[1] { -1 };
             VoxGw = voxGw;
@@ -965,6 +986,8 @@ else
 
         private readonly List<WeaponSections.Sec> sections;
         private readonly float thin = 1f;
+        private float[] lastRecordedData;
+        private int lastRecordedCount;
         public float ThinScale => thin;
         private bool selDragging, rotDragging;
         private int selX0, selZ0, selX1, selZ1;
@@ -1062,11 +1085,17 @@ else
             return m;
         }
 
-        /// <summary>交给服务端保存的分区数据：每块 8 个数（框 4 + 角度 + 位移 2 + 父层）。</summary>
+        /// <summary>交给服务端解析的全部分区（每块 8 个数：框 4 + 角度 + 位移 2 + 父层）。</summary>
         public float[] SectionData()
         {
-            var raw2 = new float[sections.Count * 8];
-            for (int i = 0; i < sections.Count; i++)
+            return SectionDataOf(sections.Count);
+        }
+
+        private float[] SectionDataOf(int count)
+        {
+            int n = Math.Max(0, Math.Min(count, sections.Count));
+            var raw2 = new float[n * 8];
+            for (int i = 0; i < n; i++)
             {
                 WeaponSections.Sec s = sections[i];
                 raw2[i * 8] = s.X0;
@@ -1081,6 +1110,45 @@ else
             return raw2;
         }
 
+        private static bool SameData(float[] a, float[] b)
+        {
+            if (a == null || b == null) return a == b;
+            if (a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; i++)
+                if (Math.Abs(a[i] - b[i]) > 0.0001f) return false;
+            return true;
+        }
+
+        /// <summary>
+        /// 这一次点击「记录」要入队的弯折列表：每新框选一段就各自生成一份累计快照，
+        /// 顺序就是框选顺序；只改了已有选区时则记录一份最终形状。
+        /// </summary>
+        public List<WeaponSections.Sec[]> NewBendSnapshots()
+        {
+            var res = new List<WeaponSections.Sec[]>();
+            if (sections.Count == 0) return res;
+
+            float[] prev = lastRecordedData;
+            if (sections.Count > lastRecordedCount)
+            {
+                for (int n = lastRecordedCount + 1; n <= sections.Count; n++)
+                {
+                    float[] data = SectionDataOf(n);
+                    if (SameData(data, prev)) continue;
+                    res.Add(WeaponBends.SnapshotOf(sections.GetRange(0, n)));
+                    prev = data;
+                }
+            }
+
+            if (res.Count == 0)
+            {
+                float[] cur = SectionData();
+                if (!SameData(cur, lastRecordedData))
+                    res.Add(WeaponBends.SnapshotOf(sections));
+            }
+            return res;
+        }
+
         public void ClearSections()
         {
             if (sections.Count == 0) return;
@@ -1089,6 +1157,54 @@ else
             SelectedSection = null;
             RebuildSpaces();
             OnPreviewChanged?.Invoke();
+        }
+
+        /// <summary>把当前区域换成给定分区（清除待锻打记录后回到已生效的形状）。</summary>
+        public void ReplaceSections(List<WeaponSections.Sec> src)
+        {
+            sections.Clear();
+            if (src != null)
+            {
+                for (int i = 0; i < src.Count; i++)
+                {
+                    WeaponSections.Sec s = src[i];
+                    if (s == null) continue;
+                    sections.Add(new WeaponSections.Sec
+                    {
+                        X0 = s.X0,
+                        X1 = s.X1,
+                        Z0 = 0,
+                        Z1 = gh,
+                        Angle = s.Angle,
+                        OffX = s.OffX,
+                        OffZ = s.OffZ,
+                        Parent = s.Parent
+                    });
+                }
+            }
+            SelectedSection = null;
+            moveTarget = null;
+            rotTarget = null;
+            selDragging = false;
+            DragInfo = null;
+            RebuildSpaces();
+            MarkRecorded(SectionData());
+            OnPreviewChanged?.Invoke();
+        }
+
+        /// <summary>这一次「记录」已经发给服务端排队，记下当时的快照防止重复提交。</summary>
+        public void MarkRecorded(float[] data)
+        {
+            lastRecordedData = data == null ? new float[0] : (float[])data.Clone();
+            lastRecordedCount = sections.Count;
+        }
+
+        /// <summary>记录完一段弯折后清掉本地撤销/重做，避免撤销到已经排进服务端队列的状态。</summary>
+        public void ClearHistory()
+        {
+            undoStack.Clear();
+            redoStack.Clear();
+            pendingUndo = null;
         }
 
         // ---------------- 撤销 / 重做（选区很容易点错，必须能退一步） ----------------

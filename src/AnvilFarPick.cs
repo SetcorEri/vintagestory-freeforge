@@ -491,6 +491,12 @@ namespace Freeforge
         private static void Prefix(EntityAgent byEntity)
         {
             AnvilFarPick.EnsureSelectionForStrike(byEntity as EntityPlayer);
+            WeaponBends.CurrentStriker = (byEntity as EntityPlayer)?.Player;
+        }
+
+        private static void Postfix()
+        {
+            WeaponBends.CurrentStriker = null;
         }
     }
 }

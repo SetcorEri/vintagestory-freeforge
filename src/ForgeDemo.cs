@@ -105,7 +105,7 @@ namespace Freeforge
             stack.Attributes.SetInt(KStage, stage);
         }
 
-        private static void Tell(IPlayer player, string text)
+        public static void Tell(IPlayer player, string text)
         {
             if (player is IServerPlayer sp && ServerApi != null)
             {
@@ -234,8 +234,8 @@ namespace Freeforge
         }
 
         /// <summary>
-        /// 客户端摆好的分区形变：写成这块料自己的属性并重建网格。
-        /// 已经是成品武器也允许改（不再要求温度），因为这是"形状"不是"锻打"。
+        /// 精修面板「弯折」页签：把玩家这次记录的一段选区弯折排进待锻打队列，
+        /// 不立刻改实际渲染用的 ffSections；必须烧热后到武器砧上逐下锤击才按顺序生效。
         /// </summary>
         private static void OnSectionMessage(IServerPlayer player, WeaponSectionMessage msg)
         {
@@ -249,12 +249,24 @@ namespace Freeforge
                 return;
             }
 
-            float[] data = msg?.Data;
-            var list = new List<WeaponSections.Sec>();
-            if (data != null && data.Length > 0)
+            if (msg?.ClearPending == true)
             {
-                // 客户端发的是 8 列（框 4 + 角度 + 位移 2 + 父层）。这里以前按 7 列解析、还丢了父层，
-                // 结果"应用"出来的分区全是散的——实物和预览当然对不上。
+                WeaponBends.ClearPending(stack);
+                slot.MarkDirty();
+                SendRefineSync(player, stack);
+                Reply(player, Loc.L("msg-bend-cleared"));
+                return;
+            }
+
+            var incoming = new List<WeaponSections.Sec[]>();
+            if (msg?.QueueData != null && msg.QueueData.Length > 0)
+            {
+                incoming = WeaponBends.ParseQueue(msg.QueueData);
+            }
+            else if (msg?.Data != null && msg.Data.Length > 0)
+            {
+                float[] data = msg.Data;
+                var list = new List<WeaponSections.Sec>();
                 int stride = 8;
                 if (data.Length % 8 != 0) stride = data.Length % 7 == 0 ? 7 : 5;
                 for (int i = 0; i + 4 < data.Length; i += stride)
@@ -271,18 +283,24 @@ namespace Freeforge
                         Parent = stride >= 8 && i + 7 < data.Length ? (int)Math.Round(data[i + 7]) : -1
                     });
                 }
+                if (list.Count > 0) incoming.Add(WeaponBends.SnapshotOf(list));
             }
 
-            WeaponSections.Save(stack, list);
-            if (list.Count > 0 && !string.Equals(WeaponMeshBuilder.ModeOf(stack),
+            if (incoming.Count == 0)
+            {
+                Reply(player, Loc.L("err-bend-none"));
+                return;
+            }
+
+            WeaponBends.RecordMany(stack, incoming);
+            if (!string.Equals(WeaponMeshBuilder.ModeOf(stack),
                     WeaponGeometry.ModeSmooth, StringComparison.OrdinalIgnoreCase))
             {
                 stack.Attributes.SetString(WeaponGeometry.RenderModeAttr, WeaponGeometry.ModeSmooth);
             }
-            WeaponMeshBuilder.BumpGeometryRevision(stack, slot);
-            Reply(player, list.Count > 0
-                ? Loc.L("msg-section-done", list.Count)
-                : Loc.L("msg-section-cleared"));
+            slot.MarkDirty();
+            SendRefineSync(player, stack);
+            Reply(player, Loc.L("msg-bend-recorded", WeaponBends.PendingCount(stack), WeaponBends.HitsPerBend));
         }
 
         /// <summary>可锻温度兜底值，取不到物品属性时用（和原版工件一个量级）。</summary>

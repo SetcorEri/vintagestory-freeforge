@@ -108,12 +108,20 @@ namespace Freeforge
         public float Thin { get; set; }
     }
 
-    /// <summary>玩家在精修界面里摆好的分区：每块 5 个数（x0,x1,z0,z1,角度）。</summary>
+    /// <summary>玩家在精修界面「弯折」页签记录的一段选区弯折：每块 8 个数（x0,x1,z0,z1,角度,位移x,位移z,父层）。</summary>
     [ProtoContract]
     public class WeaponSectionMessage : INetworkMessage
     {
         [ProtoMember(1)]
         public float[] Data { get; set; }
+
+        /// <summary>true = 只清除还没锻打的弯折记录，不影响已生效的分区。</summary>
+        [ProtoMember(2)]
+        public bool ClearPending { get; set; }
+
+        /// <summary>一次提交多段选区弯折时的队列（格式同 ffBendQueue：段数 + 每段块数 + 每块 8 个数）。</summary>
+        [ProtoMember(3)]
+        public float[] QueueData { get; set; }
     }
 
     /// <summary>服务端喊客户端开精修面板（聊天指令走服务端，客户端注册的指令根本收不到）。</summary>
@@ -208,6 +216,8 @@ namespace Freeforge
                 // 刚切完一刀：数据已经换成新的，把面板原地重开，不要退出去
                 if (ForgeDemoClient.ConsumeRefineReopen())
                     ForgeDemoClient.ReopenRefine(api);
+                else
+                    ForgeDemoClient.RefreshRefineStat();
             }
             catch (Exception e)
             {
@@ -225,6 +235,18 @@ namespace Freeforge
 
         private static GuiDialogThinPick thinDialog;
         private static int thinOpenRetry;
+
+        /// <summary>精修面板还开着时（比如弯折记录同步回来），刷新一下状态行上的待锻打数量。</summary>
+        public static void RefreshRefineStat()
+        {
+            try
+            {
+                if (refineDialog != null && refineDialog.IsOpened()) refineDialog.RefreshStat();
+            }
+            catch
+            {
+            }
+        }
 
         private static bool reopenRefine;
 

@@ -78,6 +78,10 @@
 		"edgeApexSub": 0.25,
 		"edgeWedgePow": 2.0
 	},
+	"bend": {
+		"_note": "精修面板弯折：每记录一段选区弯折，需要在加热后到武器砧上实际锤击 hitsPerBend 下才生效（默认 3）。",
+		"hitsPerBend": 3
+	},
 	"thin": {
 		"_note": "武器砧上的整体敲薄配方：每敲 hitsPerStep 下整体变薄 stepVox 格（默认 5 下 0.25 格：5 下 0.75 格，10 下 0.5 格，15 下 0.25 格），minVox = 允许的最薄厚度。只缩放厚度，不改体素排列；取下保留当前厚度和累计敲击数。",
 		"hitsPerStep": 5,

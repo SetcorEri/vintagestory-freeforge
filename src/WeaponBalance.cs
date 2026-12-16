@@ -204,6 +204,13 @@ namespace Freeforge
         public bool cubeRender = true;
     }
 
+    /// <summary>精修面板「弯折」页签参数。</summary>
+    public class BendBalance
+    {
+        /// <summary>每一段选区弯折需要在武器砧上实际敲多少下才生效，默认 3。</summary>
+        public int hitsPerBend = 3;
+    }
+
     /// <summary>武器砧「整体敲薄」配方参数。</summary>
     public class ThinBalance
     {
@@ -232,6 +239,7 @@ namespace Freeforge
         public CombatBalance combat = new CombatBalance();
         public GeometryBalance geometry = new GeometryBalance();
         public RefineBalance refine = new RefineBalance();
+        public BendBalance bend = new BendBalance();
         public ThinBalance thin = new ThinBalance();
     }
 

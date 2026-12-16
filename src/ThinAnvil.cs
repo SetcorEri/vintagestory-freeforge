@@ -223,6 +223,9 @@ namespace Freeforge
             ItemStack ws = be.WorkItemStack;
             if (ws?.Attributes == null) return;
 
+            // 有未锻打的弯折记录时，锤击先推进弯折（每段敲满 N 下才生效），不顺便敲薄
+            if (WeaponBends.Strike(be)) return;
+
             try
             {
                 // 基准厚度只在第一次敲时记一次；旧版已经敲薄过的胚料以当前厚度为基准，不会反向变厚
