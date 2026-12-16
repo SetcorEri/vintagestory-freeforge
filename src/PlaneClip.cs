@@ -172,7 +172,8 @@ internal static class PlaneClip
                     Verts = clipped,
                     Nx = faces[i].Nx,
                     Ny = faces[i].Ny,
-                    Nz = faces[i].Nz
+                    Nz = faces[i].Nz,
+                    IsCap = faces[i].IsCap
                 });
             }
         }

@@ -2714,10 +2714,8 @@ else
             };
             var edgeDCache = new System.Collections.Generic.Dictionary<int, float>();
             float edgeWidth = eline.Valid ? EdgeBevel.ComputeWidth(eline, psolid) : 0f;
-            EdgeBevel.TipBevel tipBevel = eline.Valid && edgeWidth > 0.05f
-                && src.TipLine != null && src.TipLine.Length >= 4
-                ? EdgeBevel.MakeTipBevel(src.TipLine[0], src.TipLine[1], src.TipLine[2], src.TipLine[3],
-                    eline, psolid, 0f, 0f, gw, gh)
+            EdgeBevel.EdgePlan plan = eline.Valid && edgeWidth > 0.05f
+                ? EdgeBevel.BuildPlan(eline, edgeWidth, src.TipLine, psolid, 0f, 0f, gw, gh)
                 : default;
             float yBotSub = 0f, yTopSub = src.ThkSub;
 
@@ -2728,16 +2726,12 @@ else
                 VoxelRegionMesh mesh = VoxelRegionMesh.BuildClipped(kv.Value, cell =>
                 {
                     List<PlaneCut.Plane> pls = null;
-                    if (eline.Valid)
+                    if (plan.Valid)
                     {
                         var ep = new System.Collections.Generic.List<PlaneCut.Plane>(4);
-                        bool anyPlane = EdgeBevel.AddCellPlanes(eline,
+                        bool anyPlane = EdgeBevel.AddPlanPlanes(plan, cell.X + 0.5f, cell.Z + 0.5f,
                             cell.X, yBotSub, cell.Z, cell.X + 1f, yTopSub, cell.Z + 1f,
-                            1f, yTopSub, yBotSub, edgeWidth, ep);
-                        if (tipBevel.Valid && EdgeBevel.AddTipPlanes(tipBevel,
-                                cell.X, yBotSub, cell.Z, cell.X + 1f, yTopSub, cell.Z + 1f,
-                                1f, yTopSub, yBotSub, ep))
-                            anyPlane = true;
+                            1f, yTopSub, yBotSub, ep);
                         if (anyPlane) pls = ep;
                     }
                     float bx0 = cell.X, bx1 = cell.X + 1f, bz0 = cell.Z, bz1 = cell.Z + 1f;

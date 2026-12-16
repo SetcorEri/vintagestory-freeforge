@@ -1675,6 +1675,7 @@ namespace Freeforge
             public float X0, Y0, Z0, X1, Y1, Z1, X2, Y2, Z2, X3, Y3, Z3;
             public float Nx, Ny, Nz;
             public byte Darken;
+            public bool EdgeTex;
         }
 
         /// <summary>
@@ -1687,10 +1688,10 @@ namespace Freeforge
             TextureAtlasPosition tex = AtlasPosition(capi, stack);
             if (tex == null) return null;
 
+            TextureAtlasPosition edgeTex = EdgeAtlasPosition(capi, stack, tex);
+
             int atlasW = capi.BlockTextureAtlas.Size.Width;
             int atlasH = capi.BlockTextureAtlas.Size.Height;
-            float tileU = tex.x2 - tex.x1;
-            float tileV = tex.y2 - tex.y1;
             float flipU = 2f / atlasW;
             float flipV = 2f / atlasH;
 
@@ -1743,10 +1744,10 @@ namespace Freeforge
 
             var edgeCols = new Dictionary<long, List<PlaneCut.Plane>>();
             float edgeWidth = edgeOn ? EdgeBevel.ComputeWidth(eline, solidFn) : 0f;
-            EdgeBevel.TipBevel tipBevel = edgeOn && edgeWidth > 0.05f
-                ? EdgeBevel.TipFromStack(stack, p.Voxels, p, eline, solidFn)
+            EdgeBevel.EdgePlan plan = edgeOn && edgeWidth > 0.05f
+                ? EdgeBevel.PlanFromStack(stack, p.Voxels, p, eline, edgeWidth, solidFn)
                 : default;
-            if (edgeOn && edgeWidth > 0.05f)
+            if (plan.Valid)
             {
                 for (int vx = 0; vx < dx; vx++)
                 for (int vz = 0; vz < dz; vz++)
@@ -1757,11 +1758,10 @@ namespace Freeforge
                     var pl = new List<PlaneCut.Plane>(4);
                     float x0 = vx * cell, x1 = (vx + 1) * cell;
                     float z0 = vz * cell, z1 = (vz + 1) * cell;
-                    bool anyPlane = EdgeBevel.AddCellPlanes(eline, x0, yBot, z0, x1, yTop, z1,
-                        1f / 64f, yTop, yBot, edgeWidth, pl);
-                    if (tipBevel.Valid && EdgeBevel.AddTipPlanes(tipBevel, x0, yBot, z0, x1, yTop, z1,
-                            1f / 64f, yTop, yBot, pl))
-                        anyPlane = true;
+                    float cxSub = (x0 + x1) * 0.5f * 64f;
+                    float czSub = (z0 + z1) * 0.5f * 64f;
+                    bool anyPlane = EdgeBevel.AddPlanPlanes(plan, cxSub, czSub,
+                        x0, yBot, z0, x1, yTop, z1, 1f / 64f, yTop, yBot, pl);
                     if (anyPlane)
                         edgeCols[((long)vx << 32) ^ (uint)vz] = pl;
                 }
@@ -1827,7 +1827,7 @@ namespace Freeforge
             var quads = new List<FFEmitQuad>(1024);
             var boxFaces = new List<PlaneCut.Plane>(8);
 
-            void AddPoly(List<V3> vs, float nx, float ny, float nz, byte darken)
+            void AddPoly(List<V3> vs, float nx, float ny, float nz, byte darken, bool edgeTexFace = false)
             {
                 if (vs == null || vs.Count < 3) return;
                 // 顶点顺序纠正成和法线同向
@@ -1846,7 +1846,7 @@ namespace Freeforge
                         X1 = vs[1].X, Y1 = vs[1].Y, Z1 = vs[1].Z,
                         X2 = vs[2].X, Y2 = vs[2].Y, Z2 = vs[2].Z,
                         X3 = vs[3].X, Y3 = vs[3].Y, Z3 = vs[3].Z,
-                        Nx = nx, Ny = ny, Nz = nz, Darken = darken
+                        Nx = nx, Ny = ny, Nz = nz, Darken = darken, EdgeTex = edgeTexFace
                     });
                     return;
                 }
@@ -1859,7 +1859,7 @@ namespace Freeforge
                         X1 = b.X, Y1 = b.Y, Z1 = b.Z,
                         X2 = c.X, Y2 = c.Y, Z2 = c.Z,
                         X3 = c.X, Y3 = c.Y, Z3 = c.Z,
-                        Nx = nx, Ny = ny, Nz = nz, Darken = darken
+                        Nx = nx, Ny = ny, Nz = nz, Darken = darken, EdgeTex = edgeTexFace
                     });
                 }
             }
@@ -1886,8 +1886,9 @@ namespace Freeforge
                 if (open[id])
                 {
                     boxFaces.Clear();
-                    if (edgeCols.TryGetValue(((long)vx << 32) ^ (uint)vz, out List<PlaneCut.Plane> ep))
-                        boxFaces.AddRange(ep);
+                    List<PlaneCut.Plane> bevelPlanes = null;
+                    if (edgeCols.TryGetValue(((long)vx << 32) ^ (uint)vz, out bevelPlanes))
+                        boxFaces.AddRange(bevelPlanes);
                     if (cutPlanes != null)
                     {
                         for (int k = 0; k < cutPlanes.Count; k++)
@@ -1907,7 +1908,29 @@ namespace Freeforge
                     }
                     List<FacePoly> fs = EdgeBevel.ClipBox(bx0, by0, bz0, bx1, by1, bz1, boxFaces);
                     for (int fi = 0; fi < fs.Count; fi++)
-                        AddPoly(fs[fi].Verts, fs[fi].Nx, fs[fi].Ny, fs[fi].Nz, darken);
+                    {
+                        bool useEdge = false;
+                        if (bevelPlanes != null && bevelPlanes.Count > 0 && fs[fi].IsCap)
+                        {
+                            float fnx = fs[fi].Nx, fny = fs[fi].Ny, fnz = fs[fi].Nz;
+                            float fl = (float)Math.Sqrt(fnx * fnx + fny * fny + fnz * fnz);
+                            if (fl > 1e-5f)
+                            {
+                                fnx /= fl; fny /= fl; fnz /= fl;
+                                for (int bi = 0; bi < bevelPlanes.Count; bi++)
+                                {
+                                    PlaneCut.Plane bp = bevelPlanes[bi];
+                                    // 切割面外法线 = -平面法线；法线吻合才算是刃口斜面
+                                    if (fnx * -bp.Nx + fny * -bp.Ny + fnz * -bp.Nz > 0.995f)
+                                    {
+                                        useEdge = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        AddPoly(fs[fi].Verts, fs[fi].Nx, fs[fi].Ny, fs[fi].Nz, darken, useEdge);
+                    }
                     continue;
                 }
 
@@ -2018,6 +2041,10 @@ namespace Freeforge
                 float baseU = (float)Math.Floor(minU / UvPeriodCube) * UvPeriodCube;
                 float baseV = (float)Math.Floor(minV / UvPeriodCube) * UvPeriodCube;
 
+                TextureAtlasPosition qTex = q.EdgeTex ? edgeTex : tex;
+                float tileU = qTex.x2 - qTex.x1;
+                float tileV = qTex.y2 - qTex.y1;
+
                 int b0 = vOut;
                 for (int n = 0; n < 4; n++)
                 {
@@ -2027,8 +2054,8 @@ namespace Freeforge
                     float fv = (pos[n * 3 + av] - baseV) / UvPeriodCube;
                     if (fu < 0f) fu = 0f; else if (fu > 1f) fu = 1f;
                     if (fv < 0f) fv = 0f; else if (fv > 1f) fv = 1f;
-                    float uPix = tex.x1 + 0.5f * flipU + fu * (tileU - flipU);
-                    float vPix = tex.y1 + 0.5f * flipV + fv * (tileV - flipV);
+                    float uPix = qTex.x1 + 0.5f * flipU + fu * (tileU - flipU);
+                    float vPix = qTex.y1 + 0.5f * flipV + fv * (tileV - flipV);
                     if (thin < 0.999f) vy2 = yc + (vy2 - yc) * thin;
 
                     mesh.xyz[vi * 3] = vx2;
@@ -2044,7 +2071,7 @@ namespace Freeforge
                     mesh.Rgba[vi * 4 + 3] = 255;
                 }
 
-                mesh.AddTextureId(tex.atlasTextureId);
+                mesh.AddTextureId(qTex.atlasTextureId);
                 mesh.XyzFaces[qOut++] = facing;
                 mesh.Indices[iOut++] = b0;
                 mesh.Indices[iOut++] = b0 + 1;
@@ -3314,6 +3341,37 @@ namespace Freeforge
             {
                 return null;
             }
+        }
+
+        /// <summary>
+        /// 刃口斜面贴图：走开局就登记进方块图集的隐藏方块 edgeproxy，
+        /// 和原版 ingotpile 一样在 textures 里逐个金属列好，确保开局合成图集时就入册。
+        /// 运行期再往图集插图会新增渲染器没绑定的页，不能那样做。
+        /// 取不到或落到未知贴图就退回刀身贴图，至少不影响刀正常显示。
+        /// </summary>
+        internal static TextureAtlasPosition EdgeAtlasPosition(ICoreClientAPI capi, ItemStack stack,
+            TextureAtlasPosition fallback)
+        {
+            string metal = MetalOf(stack);
+            try
+            {
+                Block proxy = capi.World.GetBlock(new AssetLocation("freeforge:edgeproxy"));
+                if (proxy != null)
+                {
+                    TextureAtlasPosition p = capi.BlockTextureAtlas.GetPosition(proxy, metal, true);
+                    TextureAtlasPosition unknown = capi.BlockTextureAtlas.UnknownTexturePosition;
+                    bool isUnknown = unknown != null && p != null
+                        && p.atlasTextureId == unknown.atlasTextureId
+                        && Math.Abs(p.x1 - unknown.x1) < 1e-6f
+                        && Math.Abs(p.y1 - unknown.y1) < 1e-6f;
+                    if (p != null && !isUnknown) return p;
+                }
+            }
+            catch
+            {
+                // 缺贴图/方块时退回刀身贴图
+            }
+            return fallback;
         }
 
         private static void Link(int from, int to, float[] sum, int[] deg, float[] vert, bool[] has)
