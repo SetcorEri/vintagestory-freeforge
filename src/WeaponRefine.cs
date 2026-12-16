@@ -141,6 +141,18 @@ namespace Freeforge
         public const string EdgeSideAttr = "ffEdgeSide";
         public const string EdgeTipAttr = "ffEdgeTip";
 
+        /// <summary>修型（划线切掉的部分）是否已经在淬火前的砂轮上打磨生效。</summary>
+        public const string TrimGrindDoneAttr = "ffTrimGrindDone";
+        /// <summary>开刃（刃线斜面）是否已经在淬火后的砂轮上打磨生效。</summary>
+        public const string EdgeGrindDoneAttr = "ffEdgeGrindDone";
+
+        /// <summary>没写过标记的老存档按已经生效处理，只有新提交还没打磨的才是 0。</summary>
+        public static bool TrimVisible(ItemStack stack)
+            => stack?.Attributes == null || stack.Attributes.GetInt(TrimGrindDoneAttr, 1) > 0;
+
+        public static bool EdgeVisible(ItemStack stack)
+            => stack?.Attributes == null || stack.Attributes.GetInt(EdgeGrindDoneAttr, 1) > 0;
+
         /// <summary>
         /// 读回所有刃线，**不做坐标换算**（存的是原始体素坐标，和包裹盒无关）。
         /// 只用来数段数、量长度——长度在轴向重排下不变。
@@ -356,6 +368,7 @@ namespace Freeforge
             // 一条刃线 + 选中的开刃侧；再画一条就是替换旧刃口
             SaveEdges(stack, new List<float[]> { orig });
             stack.Attributes.SetInt(EdgeSideAttr, side > 0 ? 1 : -1);
+            stack.Attributes.SetInt(EdgeGrindDoneAttr, 0);
 
             // 方块外观下看不到楔形，第一次画刃线顺手切到平滑；玩家可用 /freeforge geom voxel 切回
             if (!string.Equals(WeaponMeshBuilder.ModeOf(stack), WeaponGeometry.ModeSmooth,
@@ -495,6 +508,7 @@ namespace Freeforge
             }
 
             SaveEdges(stack, edges);
+            stack.Attributes.SetInt(EdgeGrindDoneAttr, 0);
             o.RemovedSub = 0;
             o.BeforeSub = solid.Count;
             o.AfterSub = solid.Count;
@@ -517,6 +531,7 @@ namespace Freeforge
             stack.Attributes.RemoveAttribute(EdgeAttr);
             stack.Attributes.RemoveAttribute(EdgeSideAttr);
             stack.Attributes.RemoveAttribute(EdgeTipAttr);
+            stack.Attributes.RemoveAttribute(EdgeGrindDoneAttr);
             WeaponMeshBuilder.BumpGeometryRevision(stack);
         }
 
@@ -575,6 +590,7 @@ namespace Freeforge
             PackedToOrig(p, x0, z0, bnd[0], bnd[1], bnd[4], bnd[5], out float ox0, out float oz0);
             PackedToOrig(p, x1, z1, bnd[0], bnd[1], bnd[4], bnd[5], out float ox1, out float oz1);
             stack.Attributes[EdgeTipAttr] = new FloatArrayAttribute(new[] { ox0, oz0, ox1, oz1 });
+            stack.Attributes.SetInt(EdgeGrindDoneAttr, 0);
 
             if (!string.Equals(WeaponMeshBuilder.ModeOf(stack), WeaponGeometry.ModeSmooth,
                     StringComparison.OrdinalIgnoreCase))
@@ -1874,6 +1890,7 @@ namespace Freeforge
             stack.Attributes.RemoveAttribute(StrokeAttr);
             stack.Attributes[CutPtsAttr] = new FloatArrayAttribute(curve);
             AppendCutHistory(stack, curve, side, extend, xs, zs);
+            stack.Attributes.SetInt(TrimGrindDoneAttr, 0);
             stack.Attributes.SetInt(BaseSubAttr, baseline);
 
             // 切边是解析式算的（一条连续直线），只有平滑管线用得上；

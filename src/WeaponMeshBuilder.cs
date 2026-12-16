@@ -313,6 +313,8 @@ namespace Freeforge
         {
             var planes = new List<PlaneCut.Plane>();
             if (stack?.Attributes == null) return planes;
+            // 修型提交后先只是记录，淬火前在砂轮上打磨过才会渲染裁剪后的模型
+            if (!WeaponRefine.TrimVisible(stack)) return planes;
 
             List<WeaponRefine.CutRec> cuts = WeaponRefine.LoadCuts(stack);
             if (cuts == null || cuts.Count == 0) return planes;

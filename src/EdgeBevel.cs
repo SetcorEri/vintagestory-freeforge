@@ -97,6 +97,8 @@ namespace Freeforge
             byte[,,] voxels, WeaponGeometry.Packed p)
         {
             if (stack?.Attributes == null || !p.Valid) return default;
+            // 开刃提交后先只是记录，淬火后在砂轮上打磨过才会显示开刃模型
+            if (!WeaponRefine.EdgeVisible(stack)) return default;
             int side = WeaponRefine.LoadEdgeSide(stack);
             if (side == 0) return default;
             // 刃线是按原始体素包围盒存的，必须拿原始体素读，不能用打包数组

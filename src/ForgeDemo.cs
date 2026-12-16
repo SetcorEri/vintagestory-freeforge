@@ -341,7 +341,13 @@ namespace Freeforge
                 if (api.Side == EnumAppSide.Server) Tell(player, Loc.L("demo-need-first", Loc.L("demo-step-shape")));
                 return true;
             }
-            if (stage >= StageSharp)
+            bool postQuench = stage >= StageQuenched && stage < StageDone;
+            if (!postQuench && stage >= StageSharp)
+            {
+                if (api.Side == EnumAppSide.Server) Tell(player, Loc.L("demo-trim-already"));
+                return true;
+            }
+            if (postQuench && stack.Attributes.GetInt(WeaponRefine.EdgeGrindDoneAttr, 0) > 0)
             {
                 if (api.Side == EnumAppSide.Server) Tell(player, Loc.L("demo-already-sharp"));
                 return true;
@@ -364,9 +370,24 @@ namespace Freeforge
 
             if (hits >= GrindHits)
             {
-                SetStage(stack, StageSharp);
                 stack.Attributes.SetInt(KGrind, 0);
-                Tell(player, Loc.L("demo-sharp-done"));
+                if (!postQuench)
+                {
+                    // 淬火前的砂轮打磨：把待处理的修型刀口正式变成可见的裁剪模型
+                    stack.Attributes.SetInt(WeaponRefine.TrimGrindDoneAttr, 1);
+                    SetStage(stack, StageSharp);
+                    WeaponMeshBuilder.BumpGeometryRevision(stack, slot);
+                    if (player is IServerPlayer spTrim) SendRefineSync(spTrim, stack);
+                    Tell(player, Loc.L("demo-trim-done"));
+                }
+                else
+                {
+                    // 淬火后的砂轮打磨：开刃斜面到这里才显示
+                    stack.Attributes.SetInt(WeaponRefine.EdgeGrindDoneAttr, 1);
+                    WeaponMeshBuilder.BumpGeometryRevision(stack, slot);
+                    if (player is IServerPlayer spEdge) SendRefineSync(spEdge, stack);
+                    Tell(player, Loc.L("demo-sharp-done"));
+                }
             }
             else
             {
@@ -383,6 +404,13 @@ namespace Freeforge
 
             if (stage == StageQuenched)
             {
+                // 淬火后先在砂轮上打磨开刃，才能继续装手柄成型
+                if (stack.Attributes.GetInt(WeaponRefine.EdgeGrindDoneAttr, 0) <= 0)
+                {
+                    if (api.Side == EnumAppSide.Server) Tell(player, Loc.L("demo-need-first", Loc.L("demo-step-sharp")));
+                    return true;
+                }
+
                 ItemSlot off = player.InventoryManager?.OffhandHotbarSlot;
                 ItemStack offStack = off?.Itemstack;
                 bool offIsStick = offStack != null
@@ -553,6 +581,8 @@ namespace Freeforge
             foreach (string key in new[] { WeaponRefine.CutHistAttr, WeaponRefine.CutPtsAttr,
                                            WeaponRefine.MaskAttr, WeaponRefine.BaseSubAttr,
                                            WeaponRefine.EdgeAttr, WeaponRefine.EdgeSideAttr, WeaponGeometry.RenderModeAttr,
+                                           WeaponRefine.EdgeTipAttr,
+                                           WeaponRefine.TrimGrindDoneAttr, WeaponRefine.EdgeGrindDoneAttr,
                                            WeaponGeometry.ThinAttr,
                                            WeaponSections.Attr, WeaponSections.AttrVer,
                                            ItemForgedWeapon.FlipAttr })
@@ -845,6 +875,7 @@ namespace Freeforge
             if (stack.Collectible.GetTemperature(ServerApi.World, stack) > 21f) return;
 
             stack.Attributes.SetInt(KQuenchArm, 0);
+            stack.Attributes.SetInt(KGrind, 0);
             SetStage(stack, StageQuenched);
             slot.MarkDirty();
             ServerApi.Logger.Notification("[freeforge] 淬火完成：{0} 金属={1}",
