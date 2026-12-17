@@ -5,9 +5,10 @@ using Vintagestory.API.Common;
 namespace Freeforge
 {
     /// <summary>
-    /// 刃口斜面：玩家两点的刃线 + 第三下选的刃侧。
-    /// 只在选中侧的刃口窄带内，从刃线处的原厚度收到厚度中心面，
-    /// 用上下两张斜面把多余体素裁掉。所有坐标都是打包后的 1/4 体素子格（1 格 = 1/64 方块）。
+    /// 刃口斜面：玩家两点的刃线 + 刀尖过渡线 + 刃侧。
+    /// 刃线（最厚处）沿外法线平移同一个宽度得到与它平行的刃边缘线（最薄处），
+    /// 两条平行线确定上下两张坡面平面，交给 PlaneCut / PlaneClip 裁掉多余体素。
+    /// 所有坐标都是打包后的 1/4 体素子格（1 格 = 1/64 方块）。
     /// </summary>
     public static class EdgeBevel
     {
@@ -42,50 +43,15 @@ namespace Freeforge
             return ln;
         }
 
-        public struct TipBevel
-        {
-            public bool Valid;
-            public Line Ln;          // 刀尖折段刃线，从折角顶点 J 指向另一端，法线朝刀尖外轮廓（外侧）
-            public float[] Ws;       // 沿红线各采样点到外轮廓的实际宽度
-            public float WStep;      // 采样间距（子格）
-            public float W;          // 参考宽度
-            public float JoinWidth;  // 折角顶点处与主体共用外轮廓顶点时的宽度
-        }
-
-        public struct WidthRamp
-        {
-            public bool Valid;
-            public float BaseW;
-            public float JoinW;
-            public float Len;
-            public bool AtStart;   // 折角在刃线起点还是终点
-            public float Hold;     // 折角附近保持共用宽度的长度
-            public float BlendLen; // 过渡到主体原宽度的长度
-
-            public float WidthAt(float t)
-            {
-                if (!Valid) return BaseW;
-                float d = AtStart ? t : Len - t;
-                if (d <= Hold) return JoinW;
-                if (d >= Hold + BlendLen) return BaseW;
-                float a = (d - Hold) / Math.Max(1e-5f, BlendLen);
-                a = a * a * (3f - 2f * a);
-                return JoinW * (1f - a) + BaseW * a;
-            }
-        }
-
         public struct EdgePlan
         {
             public bool Valid;
-            public Line MainLn;      // 主体刃线；有刀尖折线时截断到折角顶点 J
-            public float BaseWidth;  // 主体刃线原始宽度
-            public WidthRamp MainWidth;
-            public TipBevel Tip;
-
-            public float MainWidthAt(float t)
-            {
-                return MainWidth.Valid ? MainWidth.WidthAt(t) : BaseWidth;
-            }
+            public Line MainLn;      // 主体刃线
+            public Line TipLn;       // 刀尖刃线：从折角 J 指向刀尖另一端
+            public bool HasTip;
+            public float Width;      // 统一刃面宽度（子格）：刃线到刃边缘线的垂直距离
+            public float MainTMin, MainTMax;   // 主体段纵向生效范围
+            public float TipTMin, TipTMax;     // 刀尖段纵向生效范围
         }
 
         public static Line MakeSegment(float x0, float z0, float x1, float z1, int side)
@@ -150,32 +116,43 @@ namespace Freeforge
         }
 
         /// <summary>
-        /// 整条刃线只用同一个刃口宽度：斜率一致的平面才是真正的“斜面平面”。
-        /// 逐列各自量宽度会让不同列斜率不同，手持网格就会碎成一排锯齿台阶。
-        /// 取沿刃线各处到外轮廓距离的中位数，忽略刃线伸出料外的两端。
+        /// 整条刃线只用一个统一刃口宽度：刃边缘线取刃线的平行线，刃面才是均匀的直坡面。
+        /// 取沿刃线各处到外轮廓距离的最小值，保证刃边缘线整条都落在料内，
+        /// 研磨平面能把超出这条线的轮廓余料切干净，亮出的刃面边缘就是一条与刃线平行的直线。
+        /// 两端各留一小段不参与取值，避免刃线端点刚好压在轮廓上把整条刃口压没。
         /// </summary>
         public static float ComputeWidth(in Line ln, SolidFn solid)
         {
             if (!ln.Valid || solid == null) return 0f;
-            int n = (int)Math.Ceiling(ln.Len);
+            float margin = Math.Min(6f, ln.Len * 0.08f);
+            float span = ln.Len - margin * 2f;
+            if (span < 1f) { margin = 0f; span = ln.Len; }
+            int n = (int)Math.Ceiling(span * 2f);
             if (n < 8) n = 8;
-            if (n > 256) n = 256;
-            var vals = new List<float>(n);
+            if (n > 512) n = 512;
+            float min = float.MaxValue;
             for (int i = 0; i < n; i++)
             {
-                float t = (i + 0.5f) / n * ln.Len;
+                float t = margin + (i + 0.5f) / n * span;
                 float w = FindDMax(ln, t, solid);
-                if (w > 0.25f) vals.Add(w);
+                if (w <= 0.5f) continue;   // 不在料里或贴边擦过的采样不算
+                if (w < min) min = w;
             }
-            if (vals.Count == 0) return 0f;
-            vals.Sort();
-            return vals[vals.Count / 2];
+            return min < float.MaxValue ? min : 0f;
         }
 
         public static EdgePlan BuildPlan(in Line baseLn, float baseWidth, float[] tipPts,
             SolidFn solid, float minX, float minZ, float maxX, float maxZ)
         {
-            var plan = new EdgePlan { BaseWidth = baseWidth, MainLn = baseLn };
+            var plan = new EdgePlan
+            {
+                MainLn = baseLn,
+                MainTMin = 0f,
+                MainTMax = baseLn.Len,
+                TipTMin = 0f,
+                TipTMax = 0f,
+                Width = baseWidth
+            };
             if (!baseLn.Valid || baseWidth <= 0.05f || solid == null) return plan;
             plan.Valid = true;
             if (tipPts == null || tipPts.Length < 4) return plan;
@@ -240,88 +217,16 @@ namespace Freeforge
             float joinT = (jx - baseLn.X0) * baseLn.Dx + (jz - baseLn.Z0) * baseLn.Dz;
             if (joinT < 0f) joinT = 0f; else if (joinT > baseLn.Len) joinT = baseLn.Len;
 
-            // 折角外轮廓顶点 C：从 J 沿两段外法线角平分方向量到实际外轮廓。
-            // 主体段和刀尖段的收零边界都经过 C，这样两段坡面共用同一条边界线和折角顶点。
-            float nbx = baseLn.Nx + tipLn.Nx, nbz = baseLn.Nz + tipLn.Nz;
-            float nbl = (float)Math.Sqrt(nbx * nbx + nbz * nbz);
-            if (nbl < 1e-4f) { nbx = tipLn.Nx; nbz = tipLn.Nz; }
-            else { nbx /= nbl; nbz /= nbl; }
-            float dC = FindDMaxDir(jx, jz, nbx, nbz, solid);
-            if (dC <= 0.05f) dC = FindDMax(baseLn, joinT, solid);
-            if (dC <= 0.05f) return plan;
-            float cx = jx + nbx * dC, cz = jz + nbz * dC;
-            float wJmain = (cx - jx) * baseLn.Nx + (cz - jz) * baseLn.Nz;
-            float wJtip = (cx - jx) * tipLn.Nx + (cz - jz) * tipLn.Nz;
-            if (wJmain < 0.1f) wJmain = Math.Max(0.1f, FindDMax(baseLn, joinT, solid));
-            if (wJtip < 0.1f) wJtip = Math.Max(0.1f, FindDMax(tipLn, 0f, solid));
-            if (wJmain > 80f) wJmain = 80f;
-            if (wJtip > 80f) wJtip = 80f;
-
-            // 刀尖折段沿局部轮廓采样宽度
-            const float step = 1f;
-            int cnt = Math.Max(2, (int)Math.Ceiling(tlen / step) + 1);
-            var ws = new float[cnt];
-            int valid = 0;
-            for (int i = 0; i < cnt; i++)
-            {
-                float t = (float)i / (cnt - 1) * tlen;
-                float w = FindDMax(tipLn, t, solid);
-                if (w > 0.05f)
-                {
-                    if (w > 80f) w = 80f;
-                    ws[i] = w;
-                    valid++;
-                }
-            }
-            if (valid == 0) return plan;
-
-            // 中间断样插值，外端轮廓零宽度保留
-            int prev = -1;
-            for (int i = 0; i < cnt; i++)
-            {
-                if (ws[i] > 0.05f)
-                {
-                    if (prev >= 0 && i - prev > 1)
-                    {
-                        float a = ws[prev], b = ws[i];
-                        for (int j = prev + 1; j < i; j++)
-                            ws[j] = a + (b - a) * ((float)(j - prev) / (i - prev));
-                    }
-                    prev = i;
-                }
-            }
-            // 轻微平滑内部宽度，避免单点擦边跳变
-            if (cnt >= 3)
-            {
-                var cp = (float[])ws.Clone();
-                for (int i = 1; i < cnt - 1; i++)
-                {
-                    if (cp[i] <= 0.05f) continue;
-                    int n = 1; float sum = cp[i];
-                    if (cp[i - 1] > 0.05f) { sum += cp[i - 1]; n++; }
-                    if (cp[i + 1] > 0.05f) { sum += cp[i + 1]; n++; }
-                    ws[i] = sum / n;
-                }
-            }
-
-            // 刀尖折段完全按局部外轮廓宽度走；起点宽度直接取折角处的局部轮廓宽度。
-            // 不再用角平分线宽度硬拉，否则会把靠近刀尖这一段刃口整体削薄，还会在恢复原宽度处留下台阶。
-            if (ws[0] <= 0.05f) ws[0] = Math.Max(0.1f, baseWidth);
-            if (ws[cnt - 1] <= 0.05f) ws[cnt - 1] = ws[0];
-
-            plan.Tip = new TipBevel
-            {
-                Valid = true,
-                Ln = tipLn,
-                Ws = ws,
-                WStep = tlen / (cnt - 1),
-                W = ws[0],
-                JoinWidth = ws[0]
-            };
-
-            // 主体刃线保持原样：不截断、不改宽度，和 0.8.9 完全一致。
-            plan.MainLn = baseLn;
-            plan.MainWidth = new WidthRamp { Valid = false, BaseW = baseWidth };
+            // 折角在折线内侧共用同一片坡面：两段各用自己的刃线 + 平移同样宽度的刃边缘线，
+            // 折角一侧不设纵向限制、让两张平面自然在角平分线处相交成一条棱（不留缝、不多出三角面）；
+            // 只限制两段各自的远端，平面不会越过刀尖端点或刃线另一端去切刀背。
+            plan.MainTMin = 0f; plan.MainTMax = baseLn.Len;
+            if (joinT <= baseLn.Len * 0.5f) plan.MainTMin = float.NegativeInfinity;  // 折角在起点一侧
+            else plan.MainTMax = float.PositiveInfinity;                            // 折角在终点一侧
+            plan.TipLn = tipLn;
+            plan.TipTMin = float.NegativeInfinity;
+            plan.TipTMax = tlen;
+            plan.HasTip = true;
             return plan;
         }
 
@@ -366,44 +271,60 @@ namespace Freeforge
                 0f, 0f, p.Len * 4, p.Wid * 4);
         }
 
-        public static bool AddTipPlanes(in TipBevel tip,
-            float x0, float y0, float z0, float x1, float y1, float z1,
-            float scale, float yTop, float yBot, List<PlaneCut.Plane> planes)
+        /// <summary>刃边缘线：刃线沿外法线平移 width 后的平行线（最薄处）。</summary>
+        public static Line OffsetLine(in Line ln, float width)
         {
-            if (!tip.Valid || scale <= 1e-9f || planes == null) return false;
-            float cx = (x0 + x1) * 0.5f / scale;
-            float cz = (z0 + z1) * 0.5f / scale;
-            float t = (cx - tip.Ln.X0) * tip.Ln.Dx + (cz - tip.Ln.Z0) * tip.Ln.Dz;
-            float f = tip.WStep > 1e-5f ? t / tip.WStep : 0f;
-            float w;
-            if (tip.Ws == null || tip.Ws.Length == 0) w = tip.W;
-            else if (f <= 0f) w = tip.Ws[0];
-            else if (f >= tip.Ws.Length - 1) w = tip.Ws[tip.Ws.Length - 1];
-            else
+            Line o = ln;
+            o.X0 = ln.X0 + ln.Nx * width;
+            o.Z0 = ln.Z0 + ln.Nz * width;
+            return o;
+        }
+
+        /// <summary>
+        /// 由刃线（最厚处，高度 yEdge）与刃边缘线（最薄处，高度 yThin）两条平行线确定一张坡面平面。
+        /// 平面法线取两线方向与连线的叉积，保留侧是刃线内侧（实体侧）。
+        /// 得到的平面直接交给 PlaneCut / PlaneClip 裁切，不另写裁切算法。
+        /// </summary>
+        public static bool TryPlaneFromTwoLines(in Line edgeLn, float yEdge,
+            in Line thinLn, float yThin, out PlaneCut.Plane plane)
+        {
+            plane = default;
+            if (!edgeLn.Valid || !thinLn.Valid) return false;
+            // 刃线上的两点 A、B 与刃边缘线上一点 C 定平面
+            float ax = edgeLn.X0, ay = yEdge, az = edgeLn.Z0;
+            float bx = ax + edgeLn.Dx, by = ay, bz = az + edgeLn.Dz;
+            float cx = thinLn.X0, cy = yThin, cz = thinLn.Z0;
+            float ux = bx - ax, uy = by - ay, uz = bz - az;
+            float vx = cx - ax, vy = cy - ay, vz = cz - az;
+            float nx = uy * vz - uz * vy;
+            float ny = uz * vx - ux * vz;
+            float nz = ux * vy - uy * vx;
+            float len = (float)Math.Sqrt(nx * nx + ny * ny + nz * nz);
+            if (len < 1e-9f || float.IsNaN(len) || float.IsInfinity(len)) return false;
+            nx /= len; ny /= len; nz /= len;
+            float d = -(nx * ax + ny * ay + nz * az);
+            // 刃线上、两条线高度正中间的点一定在实体侧
+            float tx = ax, ty = (yEdge + yThin) * 0.5f, tz = az;
+            if (nx * tx + ny * ty + nz * tz + d < 0f)
             {
-                int i = (int)f;
-                float k = f - i;
-                w = tip.Ws[i] * (1f - k) + tip.Ws[i + 1] * k;
+                nx = -nx; ny = -ny; nz = -nz; d = -d;
             }
-            if (w < 0.1f) w = 0.1f;
-            return AddCellPlanes(tip.Ln, x0, y0, z0, x1, y1, z1,
-                scale, yTop, yBot, w, planes, true);
+            plane = new PlaneCut.Plane { Nx = nx, Ny = ny, Nz = nz, D = d };
+            return true;
         }
 
         public static bool AddPlanPlanes(in EdgePlan plan,
-            float cxSub, float czSub,
             float x0, float y0, float z0, float x1, float y1, float z1,
             float scale, float yTop, float yBot, List<PlaneCut.Plane> planes)
         {
             if (!plan.Valid || scale <= 1e-9f || planes == null) return false;
             bool any = false;
-            float tm = (cxSub - plan.MainLn.X0) * plan.MainLn.Dx + (czSub - plan.MainLn.Z0) * plan.MainLn.Dz;
-            float wMain = plan.MainWidthAt(tm);
+            // 主体段与刀尖段共用同一个宽度，各自由自己的刃线 + 平移后的刃边缘线定坡面
             if (AddCellPlanes(plan.MainLn, x0, y0, z0, x1, y1, z1,
-                    scale, yTop, yBot, wMain, planes, false))
+                    scale, yTop, yBot, plan.Width, plan.MainTMin, plan.MainTMax, planes))
                 any = true;
-            if (plan.Tip.Valid && AddTipPlanes(plan.Tip, x0, y0, z0, x1, y1, z1,
-                    scale, yTop, yBot, planes))
+            if (plan.HasTip && AddCellPlanes(plan.TipLn, x0, y0, z0, x1, y1, z1,
+                    scale, yTop, yBot, plan.Width, plan.TipTMin, plan.TipTMax, planes))
                 any = true;
             return any;
         }
@@ -425,6 +346,9 @@ namespace Freeforge
 
         /// <summary>
         /// 给一个轴对齐小盒子生成刃口上下两张裁切平面（保留侧为正）。
+        /// 平面由刃线（最厚处，上下表面）与刃边缘线（最薄处，厚度中心面）两条平行线确定。
+        /// 只在纵向范围 [tLo, tHi] 内生效（折角一侧传 ±∞ 让相邻两段自然相交），
+        /// 越过刀尖端点或刃线远端的料不会再被平面延伸切到。
         /// scale = 渲染坐标每个子格的长度（预览=1；手持=1/64 方块）。
         /// yTop/yBot 是该渲染坐标里的整块胚料上下表面。
         /// 返回 true 表示这个盒子落在刃口带里，planes 里加入了平面。
@@ -432,7 +356,7 @@ namespace Freeforge
         public static bool AddCellPlanes(in Line ln,
             float x0, float y0, float z0, float x1, float y1, float z1,
             float scale, float yTop, float yBot, float width,
-            List<PlaneCut.Plane> planes, bool clampEnds = false)
+            float tLo, float tHi, List<PlaneCut.Plane> planes)
         {
             if (!ln.Valid || scale <= 1e-9f || planes == null) return false;
 
@@ -445,7 +369,7 @@ namespace Freeforge
             float t3 = (sx1 - ln.X0) * ln.Dx + (sz0 - ln.Z0) * ln.Dz;
             float tMin = Math.Min(Math.Min(t0, t1), Math.Min(t2, t3));
             float tMax = Math.Max(Math.Max(t0, t1), Math.Max(t2, t3));
-            if (!clampEnds && (tMax < -0.01f || tMin > ln.Len + 0.01f)) return false;
+            if (tMax < tLo - 0.01f || tMin > tHi + 0.01f) return false;
 
             float d0 = (sx0 - ln.X0) * ln.Nx + (sz0 - ln.Z0) * ln.Nz;
             float d1 = (sx1 - ln.X0) * ln.Nx + (sz1 - ln.Z0) * ln.Nz;
@@ -457,29 +381,14 @@ namespace Freeforge
 
             float half = (yTop - yBot) * 0.5f;
             if (half <= 1e-5f) return false;
-            // 子格距离 -> 渲染坐标距离的换算：dSub = (Nx*x + Nz*z)/scale - dot0
-            float k = half / width;              // 每子格距离高度降多少（渲染 y 单位）
-            float dot0 = ln.Nx * ln.X0 + ln.Nz * ln.Z0;
+            float yMid = (yTop + yBot) * 0.5f;
 
-            // 上斜面：保留 y <= yTop - k * dSub
-            var top = new PlaneCut.Plane
-            {
-                Nx = -k * ln.Nx / scale,
-                Ny = -1f,
-                Nz = -k * ln.Nz / scale,
-                D = yTop + k * dot0
-            };
-            if (!top.Normalize()) return false;
+            // 刃边缘线（最薄处）：刃线沿外法线平移 width，落在厚度中心面
+            Line thinLn = OffsetLine(ln, width);
 
-            // 下斜面：保留 y >= yBot + k * dSub
-            var bot = new PlaneCut.Plane
-            {
-                Nx = -k * ln.Nx / scale,
-                Ny = 1f,
-                Nz = -k * ln.Nz / scale,
-                D = -yBot + k * dot0
-            };
-            if (!bot.Normalize()) return false;
+            // 上斜面：刃线在 yTop，刃边缘线在中心面；下斜面：刃线在 yBot，刃边缘线在中心面
+            if (!TryPlaneFromTwoLines(ln, yTop, thinLn, yMid, out PlaneCut.Plane top)) return false;
+            if (!TryPlaneFromTwoLines(ln, yBot, thinLn, yMid, out PlaneCut.Plane bot)) return false;
 
             planes.Add(top);
             planes.Add(bot);

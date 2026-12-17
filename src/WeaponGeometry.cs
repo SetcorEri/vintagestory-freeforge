@@ -1755,12 +1755,10 @@ namespace Freeforge
                     var pl = new List<PlaneCut.Plane>(4);
                     float x0 = vx * cell, x1 = (vx + 1) * cell;
                     float z0 = vz * cell, z1 = (vz + 1) * cell;
-                    float cxSub = (x0 + x1) * 0.5f * 64f;
-                    float czSub = (z0 + z1) * 0.5f * 64f;
                     bool anyPlane = false;
                     for (int epi = 0; epi < edgePlans.Count; epi++)
                     {
-                        if (EdgeBevel.AddPlanPlanes(edgePlans[epi], cxSub, czSub,
+                        if (EdgeBevel.AddPlanPlanes(edgePlans[epi],
                                 x0, yBot, z0, x1, yTop, z1, 1f / 64f, yTop, yBot, pl))
                             anyPlane = true;
                     }

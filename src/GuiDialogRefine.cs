@@ -2892,7 +2892,7 @@ else
                         bool anyPlane = false;
                         for (int epi = 0; epi < edgePlans.Count; epi++)
                         {
-                            if (EdgeBevel.AddPlanPlanes(edgePlans[epi], cell.X + 0.5f, cell.Z + 0.5f,
+                            if (EdgeBevel.AddPlanPlanes(edgePlans[epi],
                                     cell.X, yBotSub, cell.Z, cell.X + 1f, yTopSub, cell.Z + 1f,
                                     1f, yTopSub, yBotSub, ep))
                                 anyPlane = true;
