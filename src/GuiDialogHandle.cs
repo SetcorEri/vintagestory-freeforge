@@ -9,7 +9,7 @@ namespace Freeforge
 {
     /// <summary>
     /// 刀柄组装对话框：3D 预览直接把"刀身最终外观"（旋转/裁切/开刃后的真实网格）和刀柄画在一起，
-    /// 玩家可自由拖动刀柄（多方向平移 + 旋转）决定怎么套在刀身上，确认后才发给服务端装柄。
+    /// 玩家用建模软件式把手（三轴箭头 / 平面块 / 旋转环）自由摆放刀柄，确认后才发给服务端装柄。
     /// </summary>
     public class GuiDialogHandle : GuiDialog
     {
@@ -20,8 +20,7 @@ namespace Freeforge
         private const int PanelH = 340;
         private const int StatY = TopY + PanelH + 8;
         private const int HintY = StatY + 24;
-        private const int BtnY1 = HintY + 28;
-        private const int BtnY2 = BtnY1 + 36;
+        private const int BtnY1 = HintY + 48;
 
         private readonly Action<HandleGeometry.HXform> onConfirm;
         private readonly int packedLen;
@@ -57,24 +56,10 @@ namespace Freeforge
                 .BeginChildElements(bg)
                 .AddInteractiveElement(preview, "handlePreview")
                 .AddInteractiveElement(statText, "handleStat")
-                .AddStaticText(Loc.L("ui-handle-hint"), smallFont, ElementBounds.Fixed(0, HintY, TotalW, 22))
-                // 第一排：复位 + 位置微调 + 确认/取消
-                .AddSmallButton(Loc.L("ui-handle-btn-reset"), OnReset, ElementBounds.Fixed(0, BtnY1, 96, 30), EnumButtonStyle.Normal, "btnHandleReset")
-                .AddSmallButton(Loc.L("ui-handle-btn-xm"), () => OnNudge(-1, 0, 0), ElementBounds.Fixed(102, BtnY1, 44, 30), EnumButtonStyle.Normal, "btnHandleXm")
-                .AddSmallButton(Loc.L("ui-handle-btn-xp"), () => OnNudge(1, 0, 0), ElementBounds.Fixed(148, BtnY1, 44, 30), EnumButtonStyle.Normal, "btnHandleXp")
-                .AddSmallButton(Loc.L("ui-handle-btn-ym"), () => OnNudge(0, -1, 0), ElementBounds.Fixed(200, BtnY1, 44, 30), EnumButtonStyle.Normal, "btnHandleYm")
-                .AddSmallButton(Loc.L("ui-handle-btn-yp"), () => OnNudge(0, 1, 0), ElementBounds.Fixed(246, BtnY1, 44, 30), EnumButtonStyle.Normal, "btnHandleYp")
-                .AddSmallButton(Loc.L("ui-handle-btn-zm"), () => OnNudge(0, 0, -1), ElementBounds.Fixed(298, BtnY1, 44, 30), EnumButtonStyle.Normal, "btnHandleZm")
-                .AddSmallButton(Loc.L("ui-handle-btn-zp"), () => OnNudge(0, 0, 1), ElementBounds.Fixed(344, BtnY1, 44, 30), EnumButtonStyle.Normal, "btnHandleZp")
-                .AddSmallButton(Loc.L("ui-handle-btn-ok"), OnConfirm, ElementBounds.Fixed(534, BtnY1, 120, 30), EnumButtonStyle.Normal, "btnHandleOk")
+                .AddStaticText(Loc.L("ui-handle-hint"), smallFont, ElementBounds.Fixed(0, HintY, TotalW, 44))
+                .AddSmallButton(Loc.L("ui-handle-btn-mirror"), OnMirror, ElementBounds.Fixed(0, BtnY1, 120, 30), EnumButtonStyle.Normal, "btnHandleMirror")
+                .AddSmallButton(Loc.L("ui-handle-btn-ok"), OnConfirm, ElementBounds.Fixed(536, BtnY1, 120, 30), EnumButtonStyle.Normal, "btnHandleOk")
                 .AddSmallButton(Loc.L("btn-cancel"), OnCancel, ElementBounds.Fixed(662, BtnY1, 98, 30), EnumButtonStyle.Normal, "btnHandleCancel")
-                // 第二排：绕三个轴旋转
-                .AddSmallButton(Loc.L("ui-handle-btn-rxm"), () => OnRotate(0, -1), ElementBounds.Fixed(0, BtnY2, 78, 28), EnumButtonStyle.Normal, "btnHandleRxm")
-                .AddSmallButton(Loc.L("ui-handle-btn-rxp"), () => OnRotate(0, 1), ElementBounds.Fixed(82, BtnY2, 78, 28), EnumButtonStyle.Normal, "btnHandleRxp")
-                .AddSmallButton(Loc.L("ui-handle-btn-rym"), () => OnRotate(1, -1), ElementBounds.Fixed(166, BtnY2, 78, 28), EnumButtonStyle.Normal, "btnHandleRym")
-                .AddSmallButton(Loc.L("ui-handle-btn-ryp"), () => OnRotate(1, 1), ElementBounds.Fixed(248, BtnY2, 78, 28), EnumButtonStyle.Normal, "btnHandleRyp")
-                .AddSmallButton(Loc.L("ui-handle-btn-rzm"), () => OnRotate(2, -1), ElementBounds.Fixed(332, BtnY2, 78, 28), EnumButtonStyle.Normal, "btnHandleRzm")
-                .AddSmallButton(Loc.L("ui-handle-btn-rzp"), () => OnRotate(2, 1), ElementBounds.Fixed(414, BtnY2, 78, 28), EnumButtonStyle.Normal, "btnHandleRzp")
                 .EndChildElements()
                 .Compose();
 
@@ -88,7 +73,8 @@ namespace Freeforge
                 if (statText == null || preview == null) return;
                 HandleGeometry.HXform t = preview.Xf;
                 float pct = packedLen > 0 ? t.X / packedLen * 100f : 0f;
-                statText.SetNewText(Loc.L("ui-handle-stat", t.X, pct, t.Y, t.Z, t.RX, t.RY, t.RZ));
+                statText.SetNewText(Loc.L("ui-handle-stat", t.X, pct, t.Y, t.Z, t.RX, t.RY, t.RZ,
+                    Loc.L(t.Flip != 0 ? "ui-handle-mirror-yes" : "ui-handle-mirror-no")));
             }
             catch (Exception e)
             {
@@ -96,21 +82,9 @@ namespace Freeforge
             }
         }
 
-        private bool OnReset()
+        private bool OnMirror()
         {
-            preview?.ResetAll();
-            return true;
-        }
-
-        private bool OnNudge(int ix, int iy, int iz)
-        {
-            preview?.Nudge(ix * HandleGeometry.ShiftStep, iy * HandleGeometry.ShiftStep, iz * HandleGeometry.ShiftStep);
-            return true;
-        }
-
-        private bool OnRotate(int axis, int dir)
-        {
-            preview?.RotateAxis(axis, dir * HandleGeometry.AngleStep);
+            preview?.ToggleMirror();
             return true;
         }
 
@@ -136,10 +110,10 @@ namespace Freeforge
 
     /// <summary>
     /// 装柄 3D 预览控件：刀身直接用游戏里的最终网格（平滑/方块、精修裁切、分区旋转、开刃斜面、敲薄）
-    /// 软件光栅化到贴图，再叠上可自由变换的刀柄：
-    ///   左键拖动刀柄 = 在视角平面里自由移动（长度/上下/前后一起跟手）；
-    ///   Ctrl+左键拖动刀柄 = 旋转（左右偏摆/上下俯仰；再按住 Shift 为绕长度轴滚转）；
-    ///   点击刀身 = 把刀柄口移到该处；右键拖动 = 转视角，右键单击 = 复位视角；滚轮 = 缩放。
+    /// 软件光栅化到贴图，再叠上可自由变换的刀柄。刀柄口枢轴上画建模软件式把手（与精修面板的弯折把手同风格）：
+    ///   轴向箭头 = 沿该轴平移（红 X 长度 / 绿 Y 上下 / 橙 Z 前后）；平面块 = 在对应平面内双轴移动；
+    ///   旋转环 = 绕该轴旋转刀柄；悬停/拖动时把手变青；
+    ///   另保留：左键拖刀柄整体在视角平面移动、点击/拖过刀身定套入深度、右键拖动转视角 / 单击复位、滚轮缩放。
     /// </summary>
     public class GuiElementHandlePreview : GuiElement
     {
@@ -173,6 +147,14 @@ namespace Freeforge
         private readonly float[] boxZ = new float[8];
         private readonly List<Face> bladeFaces = new List<Face>();
         private readonly List<Face> faces = new List<Face>();
+        private int bladeFaceCount;
+
+        // 当前帧刀身裁剪平面（预览坐标 = 体素）：刀柄口平面，刀柄局部 +x 一侧保留
+        private bool clipBlade;
+        private float clipNx, clipNy, clipNz, clipD;
+        private readonly float[] triWx = new float[4];
+        private readonly float[] triWy = new float[4];
+        private readonly float[] triWz = new float[4];
 
         private LoadedTexture tex;
         private bool dirty = true;
@@ -188,10 +170,13 @@ namespace Freeforge
         private int lastX, lastY, downX, downY;
         private bool orbiting, orbitMoved;
         private bool leftDown, leftOnHandle, leftMoved;
-        private int dragMode;           // 0 = 平移，1 = 旋转
-        private bool dragRoll;          // 旋转时按住 Shift = 绕长度轴滚转
         private HandleGeometry.HXform grabXf;
         private float grabPX, grabPY, grabPZ, grabNx, grabNy, grabNz;
+
+        // 把手交互：hoverGiz / dragGiz：0..2 = X/Y/Z 轴箭头，3..5 = XY/XZ/YZ 平面块，6..8 = 绕 X/Y/Z 旋转环，-1 = 无
+        private int hoverGiz = -1, dragGiz = -1;
+        private bool gizValid;
+        private float dragT0, dragA0, dragPX, dragPY, dragPZ;
 
         private struct Face
         {
@@ -231,6 +216,8 @@ namespace Freeforge
             xf = HandleGeometry.Clamp(p, initial);
 
             BuildBladeFaces(capi, stack, p);
+            // 刀身面数量：光栅化时这一部分要按当前刀柄口平面裁掉（刀柄盖住的那段刀身不显示）
+            bladeFaceCount = bladeFaces.Count;
         }
 
         // ---------------- 刀身几何：直接取游戏里那把武器最终的网格 ----------------
@@ -371,30 +358,21 @@ namespace Freeforge
         {
             t = HandleGeometry.Clamp(len, t);
             if (Math.Abs(t.X - xf.X) < 1e-4f && Math.Abs(t.Y - xf.Y) < 1e-4f && Math.Abs(t.Z - xf.Z) < 1e-4f
-                && Math.Abs(t.RX - xf.RX) < 1e-4f && Math.Abs(t.RY - xf.RY) < 1e-4f && Math.Abs(t.RZ - xf.RZ) < 1e-4f)
+                && Math.Abs(t.RX - xf.RX) < 1e-4f && Math.Abs(t.RY - xf.RY) < 1e-4f && Math.Abs(t.RZ - xf.RZ) < 1e-4f
+                && t.Flip == xf.Flip)
                 return;
             xf = t;
             dirty = true;
             OnChanged?.Invoke();
         }
 
-        public void Nudge(float dx, float dy, float dz)
+        /// <summary>上下镜像翻转刀柄（沿刀柄厚度 Y 翻转，正面/背面缠带对调）。</summary>
+        public void ToggleMirror()
         {
             HandleGeometry.HXform t = xf;
-            t.X += dx; t.Y += dy; t.Z += dz;
+            t.Flip = t.Flip != 0 ? 0 : 1;
             SetXform(t);
         }
-
-        public void RotateAxis(int axis, float deg)
-        {
-            HandleGeometry.HXform t = xf;
-            if (axis == 0) t.RX += deg;
-            else if (axis == 1) t.RY += deg;
-            else t.RZ += deg;
-            SetXform(t);
-        }
-
-        public void ResetAll() => SetXform(default);
 
         // ---------------- 绘制 ----------------
 
@@ -458,6 +436,7 @@ namespace Freeforge
             BuildHandleFaces();
             Rasterize();
             DrawMouthMarker();
+            DrawGizmo();
 
             // 降采样（2×2 平均）
             for (int y = 0; y < OutH; y++)
@@ -521,6 +500,15 @@ namespace Freeforge
             float ll = (float)Math.Sqrt(lx * lx + ly * ly + lz * lz);
             float Lx = lx / ll, Ly = ly / ll, Lz = lz / ll;
 
+            // 与刀柄重叠的刀身不画：裁剪平面过刀柄口，法线沿刀柄指向刀尖一侧，平面外侧保留
+            clipBlade = bladeFaceCount > 0;
+            if (clipBlade)
+            {
+                HandleGeometry.RotateDir(xf, 1f, 0f, 0f, out clipNx, out clipNy, out clipNz);
+                float mx = xf.X, my = yc + xf.Y, mz = zc + xf.Z;
+                clipD = -(clipNx * mx + clipNy * my + clipNz * mz);
+            }
+
             for (int fi = 0; fi < faces.Count; fi++)
             {
                 Face q = faces[fi];
@@ -541,8 +529,13 @@ namespace Freeforge
                 Project(q.X1, q.Y1, q.Z1, out vx2[1], out vy2[1], out vz2[1]);
                 Project(q.X2, q.Y2, q.Z2, out vx2[2], out vy2[2], out vz2[2]);
                 Project(q.X3, q.Y3, q.Z3, out vx2[3], out vy2[3], out vz2[3]);
-                Tri(0, 1, 2, color);
-                Tri(0, 2, 3, color);
+                triWx[0] = q.X0; triWy[0] = q.Y0; triWz[0] = q.Z0;
+                triWx[1] = q.X1; triWy[1] = q.Y1; triWz[1] = q.Z1;
+                triWx[2] = q.X2; triWy[2] = q.Y2; triWz[2] = q.Z2;
+                triWx[3] = q.X3; triWy[3] = q.Y3; triWz[3] = q.Z3;
+                bool clip = clipBlade && fi < bladeFaceCount;
+                Tri(0, 1, 2, color, clip);
+                Tri(0, 2, 3, color, clip);
             }
         }
 
@@ -590,7 +583,7 @@ namespace Freeforge
             d = ddz;
         }
 
-        private void Tri(int ia, int ib, int ic, int color)
+        private void Tri(int ia, int ib, int ic, int color, bool clip)
         {
             float ax = vx2[ia], ay = vy2[ia], az = vz2[ia];
             float bx = vx2[ib], by = vy2[ib], bz = vz2[ib];
@@ -623,6 +616,14 @@ namespace Freeforge
                     float e2 = (bx - ax) * (py - ay) - (by - ay) * (px - ax);
                     float l0 = e0 * inv, l1 = e1 * inv, l2 = e2 * inv;
                     if (l0 < -0.0001f || l1 < -0.0001f || l2 < -0.0001f) continue;
+
+                    if (clip)
+                    {
+                        float wpX = l0 * triWx[ia] + l1 * triWx[ib] + l2 * triWx[ic];
+                        float wpY = l0 * triWy[ia] + l1 * triWy[ib] + l2 * triWy[ic];
+                        float wpZ = l0 * triWz[ia] + l1 * triWz[ib] + l2 * triWz[ic];
+                        if (clipNx * wpX + clipNy * wpY + clipNz * wpZ + clipD < 0f) continue;
+                    }
 
                     float z = l0 * az + l1 * bz + l2 * cz;
                     if (z >= zbuf[row + x]) continue;
@@ -684,18 +685,429 @@ namespace Freeforge
             return unchecked((int)0xFF000000) | (r << 16) | (g << 8) | b;
         }
 
-        // ---------------- 交互 ----------------
+        // ---------------- 建模软件式把手（多方向平移 + 双轴平面块 + 旋转环） ----------------
 
-        private bool CtrlHeld()
+        private const float GizScale = BW / 754f;      // 屏幕像素 → 缓冲像素（预览显示宽 = 760 - 2*3）
+        private const float GizLenPx = 50f;            // 箭头长（屏幕像素）
+        private const float GizRingPx = 34f;           // 旋转环半径（屏幕像素）
+        private const float GizPickPx = 9f;           // 抓取热区半径（屏幕像素）
+        private const float GizConePx = 16f;           // 箭头锥头长（屏幕像素）
+        private const float GizConeRadPx = 6f;       // 箭头锥头半宽（屏幕像素）
+        private const int GizHoverCol = unchecked((int)0xFF55D9FF); // 悬停/拖动高亮青
+        private const int GizDarkCol = unchecked((int)0xFF14181C);  // 深色描边
+        private static readonly int[] GizAxisCol =
         {
-            bool[] k = api.Input.KeyboardKeyState;
-            return k[(int)GlKeys.ControlLeft] || k[(int)GlKeys.ControlRight];
+            unchecked((int)0xFFEE6666), unchecked((int)0xFF77CF75), unchecked((int)0xFFEDAA62)
+        }; // X 红 / Y 绿 / Z 橙
+
+        private static void AxisVec(int a, out float x, out float y, out float z)
+        {
+            x = a == 0 ? 1f : 0f;
+            y = a == 1 ? 1f : 0f;
+            z = a == 2 ? 1f : 0f;
         }
 
-        private bool ShiftHeld()
+        /// <summary>平面把手编号：0=XY（法线 Z） 1=XZ（法线 Y） 2=YZ（法线 X）。</summary>
+        private static void PlaneAxes(int pl, out int pa, out int pb, out int pn)
         {
-            bool[] k = api.Input.KeyboardKeyState;
-            return k[(int)GlKeys.ShiftLeft] || k[(int)GlKeys.ShiftRight];
+            if (pl == 0) { pa = 0; pb = 1; pn = 2; }
+            else if (pl == 1) { pa = 0; pb = 2; pn = 1; }
+            else { pa = 1; pb = 2; pn = 0; }
+        }
+
+        /// <summary>绕某轴旋转环的基向量：u → v 为正角方向，与 HandleGeometry.RotateDir 的 RX→RY→RZ 一致。</summary>
+        private static void RingBasis(int axis,
+            out float ux, out float uy, out float uz, out float vx, out float vy, out float vz)
+        {
+            if (axis == 0) { ux = 0f; uy = 1f; uz = 0f; vx = 0f; vy = 0f; vz = 1f; }
+            else if (axis == 1) { ux = 0f; uy = 0f; uz = 1f; vx = 1f; vy = 0f; vz = 0f; }
+            else { ux = 1f; uy = 0f; uz = 0f; vx = 0f; vy = 1f; vz = 0f; }
+        }
+
+        private void BlendAt(int x, int y, int color, float a)
+        {
+            if (x < 0 || y < 0 || x >= BW || y >= BH || a <= 0f) return;
+            if (a > 1f) a = 1f;
+            int i = y * BW + x;
+            if (a >= 0.999f) { big[i] = color; return; }
+            big[i] = BlendTo(big[i], color, a);
+        }
+
+        private void ThickLine(float x0, float y0, float x1, float y1, int color, float a, float thick)
+        {
+            float r = thick * 0.5f;
+            int minX = (int)Math.Floor(Math.Min(x0, x1) - r - 1f);
+            int maxX = (int)Math.Ceiling(Math.Max(x0, x1) + r + 1f);
+            int minY = (int)Math.Floor(Math.Min(y0, y1) - r - 1f);
+            int maxY = (int)Math.Ceiling(Math.Max(y0, y1) + r + 1f);
+            if (minX < 0) minX = 0;
+            if (minY < 0) minY = 0;
+            if (maxX > BW - 1) maxX = BW - 1;
+            if (maxY > BH - 1) maxY = BH - 1;
+            float dx = x1 - x0, dy = y1 - y0;
+            float len2 = dx * dx + dy * dy;
+            for (int y = minY; y <= maxY; y++)
+            for (int x = minX; x <= maxX; x++)
+            {
+                float pxx = x + 0.5f - x0, pyy = y + 0.5f - y0;
+                float t = len2 > 1e-6f ? (pxx * dx + pyy * dy) / len2 : 0f;
+                if (t < 0f) t = 0f;
+                if (t > 1f) t = 1f;
+                float ddx = pxx - dx * t, ddy = pyy - dy * t;
+                float dist = (float)Math.Sqrt(ddx * ddx + ddy * ddy);
+                float cov = r + 0.5f - dist;
+                if (cov <= 0f) continue;
+                if (cov > 1f) cov = 1f;
+                BlendAt(x, y, color, a * cov);
+            }
+        }
+
+        private void DiscBuf(float cx, float cy, float r, int color, float a)
+        {
+            int minX = (int)Math.Floor(cx - r - 1f);
+            int maxX = (int)Math.Ceiling(cx + r + 1f);
+            int minY = (int)Math.Floor(cy - r - 1f);
+            int maxY = (int)Math.Ceiling(cy + r + 1f);
+            if (minX < 0) minX = 0;
+            if (minY < 0) minY = 0;
+            if (maxX > BW - 1) maxX = BW - 1;
+            if (maxY > BH - 1) maxY = BH - 1;
+            for (int y = minY; y <= maxY; y++)
+            for (int x = minX; x <= maxX; x++)
+            {
+                float ddx = x + 0.5f - cx, ddy = y + 0.5f - cy;
+                float dist = (float)Math.Sqrt(ddx * ddx + ddy * ddy);
+                float cov = r + 0.5f - dist;
+                if (cov <= 0f) continue;
+                if (cov > 1f) cov = 1f;
+                BlendAt(x, y, color, a * cov);
+            }
+        }
+
+        private void TriBuf(float ax, float ay, float bx, float by, float cx, float cy, int color, float a)
+        {
+            float area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+            if (Math.Abs(area) < 1e-4f) return;
+            int minX = (int)Math.Floor(Math.Min(ax, Math.Min(bx, cx)));
+            int maxX = (int)Math.Ceiling(Math.Max(ax, Math.Max(bx, cx)));
+            int minY = (int)Math.Floor(Math.Min(ay, Math.Min(by, cy)));
+            int maxY = (int)Math.Ceiling(Math.Max(ay, Math.Max(by, cy)));
+            if (maxX < 0 || maxY < 0 || minX >= BW || minY >= BH) return;
+            if (minX < 0) minX = 0;
+            if (minY < 0) minY = 0;
+            if (maxX > BW - 1) maxX = BW - 1;
+            if (maxY > BH - 1) maxY = BH - 1;
+            float inv = 1f / area;
+            for (int y = minY; y <= maxY; y++)
+            for (int x = minX; x <= maxX; x++)
+            {
+                float px = x + 0.5f, py = y + 0.5f;
+                float e0 = (cx - bx) * (py - by) - (cy - by) * (px - bx);
+                float e1 = (ax - cx) * (py - cy) - (ay - cy) * (px - cx);
+                float e2 = (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+                if (e0 * inv < -0.001f || e1 * inv < -0.001f || e2 * inv < -0.001f) continue;
+                BlendAt(x, y, color, a);
+            }
+        }
+
+        private void QuadBuf(float ax, float ay, float bx, float by, float cx, float cy, float dx, float dy,
+            int color, float a)
+        {
+            TriBuf(ax, ay, bx, by, cx, cy, color, a);
+            TriBuf(ax, ay, cx, cy, dx, dy, color, a);
+        }
+
+        private void DrawGizmo()
+        {
+            if (pscale < 1e-4f) return;
+            float px = xf.X, py = yc + xf.Y, pz = zc + xf.Z;
+            Project(px, py, pz, out float cx, out float cy, out _);
+            float lw = GizLenPx * GizScale / pscale;
+            float rw = GizRingPx * GizScale / pscale;
+
+            // 平面块：贴近枢轴的半透明小方块，颜色跟它法线那根轴一致
+            float a0 = 0.22f * lw, b0 = 0.50f * lw;
+            float[] offA = { a0, b0, b0, a0 };
+            float[] offB = { a0, a0, b0, b0 };
+            float[] qx = new float[4], qy = new float[4];
+            for (int pl = 0; pl < 3; pl++)
+            {
+                PlaneAxes(pl, out int aa, out int ab, out int an);
+                int gid = 3 + pl;
+                bool hov = hoverGiz == gid || dragGiz == gid;
+                int col = hov ? GizHoverCol : GizAxisCol[an];
+                AxisVec(aa, out float ax, out float ay, out float az);
+                AxisVec(ab, out float bx, out float by, out float bz);
+                for (int k = 0; k < 4; k++)
+                    Project(px + ax * offA[k] + bx * offB[k], py + ay * offA[k] + by * offB[k],
+                        pz + az * offA[k] + bz * offB[k], out qx[k], out qy[k], out _);
+                QuadBuf(qx[0], qy[0], qx[1], qy[1], qx[2], qy[2], qx[3], qy[3], col, hov ? 0.8f : 0.45f);
+                float lt = (hov ? 2.4f : 1.6f) * GizScale;
+                for (int k = 0; k < 4; k++)
+                    ThickLine(qx[k], qy[k], qx[(k + 1) & 3], qy[(k + 1) & 3], GizDarkCol, 0.85f, lt + 1.6f * GizScale);
+                for (int k = 0; k < 4; k++)
+                    ThickLine(qx[k], qy[k], qx[(k + 1) & 3], qy[(k + 1) & 3], col, hov ? 1f : 0.9f, lt);
+            }
+
+            // 旋转环：绕 X/Y/Z 的 3D 圆投影成椭圆，抓取点在 θ=0
+            const int Segs = 64;
+            for (int axis = 0; axis < 3; axis++)
+            {
+                int gid = 6 + axis;
+                bool hov = hoverGiz == gid || dragGiz == gid;
+                int col = hov ? GizHoverCol : GizAxisCol[axis];
+                RingBasis(axis, out float ux, out float uy, out float uz, out float vx, out float vy, out float vz);
+                float thick = (hov ? 3.0f : 1.9f) * GizScale;
+                float halo = thick + 1.8f * GizScale;
+                float prevX = 0f, prevY = 0f;
+                for (int s = 0; s <= Segs; s++)
+                {
+                    float th = (float)(s % Segs) / Segs * (float)Math.PI * 2f;
+                    float c = (float)Math.Cos(th), sn = (float)Math.Sin(th);
+                    Project(px + (ux * c + vx * sn) * rw, py + (uy * c + vy * sn) * rw,
+                        pz + (uz * c + vz * sn) * rw, out float sx, out float sy, out _);
+                    if (s > 0)
+                    {
+                        ThickLine(prevX, prevY, sx, sy, GizDarkCol, 0.7f, halo);
+                        ThickLine(prevX, prevY, sx, sy, col, hov ? 1f : 0.85f, thick);
+                    }
+                    prevX = sx;
+                    prevY = sy;
+                }
+                Project(px + ux * rw, py + uy * rw, pz + uz * rw, out float kx, out float ky, out _);
+                float kr = (hov ? 5.4f : 4.2f) * GizScale;
+                DiscBuf(kx, ky, kr + 2.2f * GizScale, GizDarkCol, 0.85f);
+                DiscBuf(kx, ky, kr, col, 1f);
+            }
+
+            // 三轴箭头
+            float coneLw = GizConePx * GizScale / pscale;
+            for (int axis = 0; axis < 3; axis++)
+            {
+                bool hov = hoverGiz == axis || dragGiz == axis;
+                int col = hov ? GizHoverCol : GizAxisCol[axis];
+                AxisVec(axis, out float dx, out float dy, out float dz);
+                Project(px, py, pz, out float sx0, out float sy0, out _);
+                Project(px + dx * (lw - coneLw), py + dy * (lw - coneLw), pz + dz * (lw - coneLw),
+                    out float sx1, out float sy1, out _);
+                Project(px + dx * lw, py + dy * lw, pz + dz * lw, out float sx2, out float sy2, out _);
+                float vx2 = sx2 - sx1, vy2 = sy2 - sy1;
+                float vl = (float)Math.Sqrt(vx2 * vx2 + vy2 * vy2);
+                if (vl < 1.5f) { vx2 = 0f; vy2 = -1f; vl = 1f; }
+                vx2 /= vl; vy2 /= vl;
+                float perpX = -vy2, perpY = vx2;
+                float cr = GizConeRadPx * GizScale;
+                float thick = (hov ? 3.2f : 2.3f) * GizScale;
+                ThickLine(sx0, sy0, sx1, sy1, GizDarkCol, 0.8f, thick + 1.8f * GizScale);
+                ThickLine(sx0, sy0, sx1, sy1, col, 1f, thick);
+                float crd = cr + 1.6f * GizScale;
+                TriBuf(sx2, sy2, sx1 + perpX * crd, sy1 + perpY * crd, sx1 - perpX * crd, sy1 - perpY * crd, GizDarkCol, 0.9f);
+                TriBuf(sx2, sy2, sx1 + perpX * cr, sy1 + perpY * cr, sx1 - perpX * cr, sy1 - perpY * cr, col, 1f);
+            }
+
+            // 枢轴中心点
+            DiscBuf(cx, cy, 3.8f * GizScale, GizDarkCol, 0.9f);
+            DiscBuf(cx, cy, 2.5f * GizScale, unchecked((int)0xFFEDEDED), 0.95f);
+        }
+
+        private static bool PointInQuad(float px, float py, float[] qx, float[] qy)
+        {
+            bool pos = false, neg = false;
+            for (int i = 0; i < 4; i++)
+            {
+                int j = (i + 1) & 3;
+                float cr = (qx[j] - qx[i]) * (py - qy[i]) - (qy[j] - qy[i]) * (px - qx[i]);
+                if (cr > 1e-4f) pos = true;
+                else if (cr < -1e-4f) neg = true;
+            }
+            return !(pos && neg);
+        }
+
+        private static float DistToSeg(float px, float py, float ax, float ay, float bx, float by)
+        {
+            float dx = bx - ax, dy = by - ay;
+            float l2 = dx * dx + dy * dy;
+            float t = l2 > 1e-6f ? ((px - ax) * dx + (py - ay) * dy) / l2 : 0f;
+            if (t < 0f) t = 0f;
+            if (t > 1f) t = 1f;
+            float qx = ax + dx * t, qy = ay + dy * t;
+            float ex = px - qx, ey = py - qy;
+            return (float)Math.Sqrt(ex * ex + ey * ey);
+        }
+
+        private static float DistF(float x0, float y0, float x1, float y1)
+        {
+            float dx = x1 - x0, dy = y1 - y0;
+            return (float)Math.Sqrt(dx * dx + dy * dy);
+        }
+
+        private static bool RayAxisT(float ox, float oy, float oz, float dx, float dy, float dz,
+            float px, float py, float pz, float ax, float ay, float az, out float t)
+        {
+            t = 0f;
+            float wx = ox - px, wy = oy - py, wz = oz - pz;
+            float b1 = dx * ax + dy * ay + dz * az;
+            float denom = 1f - b1 * b1;
+            if (denom < 1e-4f) return false;
+            float d1 = dx * wx + dy * wy + dz * wz;
+            float e1 = ax * wx + ay * wy + az * wz;
+            t = (e1 - b1 * d1) / denom;
+            return true;
+        }
+
+        private int HitGizmo(float bx, float by)
+        {
+            if (pscale < 1e-4f) return -1;
+            float px = xf.X, py = yc + xf.Y, pz = zc + xf.Z;
+            Project(px, py, pz, out float cx, out float cy, out _);
+            float lw = GizLenPx * GizScale / pscale;
+            float rw = GizRingPx * GizScale / pscale;
+            float pick = GizPickPx * GizScale;
+
+            // 1) 平面块：点在方块内直接命中
+            float a0 = 0.22f * lw, b0 = 0.50f * lw;
+            float[] offA = { a0, b0, b0, a0 };
+            float[] offB = { a0, a0, b0, b0 };
+            float[] qx = new float[4], qy = new float[4];
+            for (int pl = 2; pl >= 0; pl--)
+            {
+                PlaneAxes(pl, out int aa, out int ab, out _);
+                AxisVec(aa, out float ax, out float ay, out float az);
+                AxisVec(ab, out float bxv, out float byv, out float bzv);
+                for (int k = 0; k < 4; k++)
+                    Project(px + ax * offA[k] + bxv * offB[k], py + ay * offA[k] + byv * offB[k],
+                        pz + az * offA[k] + bzv * offB[k], out qx[k], out qy[k], out _);
+                if (PointInQuad(bx, by, qx, qy)) return 3 + pl;
+            }
+
+            int best = -1;
+            float bestD = pick;
+
+            // 2) 旋转环抓取点（直接命中）+ 环线
+            for (int axis = 0; axis < 3; axis++)
+            {
+                RingBasis(axis, out float ux, out float uy, out float uz, out float vx, out float vy, out float vz);
+                Project(px + ux * rw, py + uy * rw, pz + uz * rw, out float kx, out float ky, out _);
+                if (DistF(bx, by, kx, ky) < 9f * GizScale) return 6 + axis;
+
+                const int Segs = 48;
+                float prevX = 0f, prevY = 0f, minD = float.MaxValue;
+                for (int s = 0; s <= Segs; s++)
+                {
+                    float th = (float)(s % Segs) / Segs * (float)Math.PI * 2f;
+                    float c = (float)Math.Cos(th), sn = (float)Math.Sin(th);
+                    Project(px + (ux * c + vx * sn) * rw, py + (uy * c + vy * sn) * rw,
+                        pz + (uz * c + vz * sn) * rw, out float sx, out float sy, out _);
+                    if (s > 0)
+                    {
+                        float d = DistToSeg(bx, by, prevX, prevY, sx, sy);
+                        if (d < minD) minD = d;
+                    }
+                    prevX = sx;
+                    prevY = sy;
+                }
+                if (minD < bestD) { bestD = minD; best = 6 + axis; }
+            }
+
+            // 3) 轴箭头（枢轴 → 尖端），略偏向箭头一点
+            for (int axis = 0; axis < 3; axis++)
+            {
+                AxisVec(axis, out float dx, out float dy, out float dz);
+                Project(px + dx * lw, py + dy * lw, pz + dz * lw, out float tx, out float ty, out _);
+                float d = DistToSeg(bx, by, cx, cy, tx, ty) * 0.9f;
+                if (d < bestD) { bestD = d; best = axis; }
+            }
+            return best;
+        }
+
+        // ---------------- 交互 ----------------
+
+        private void BeginGizDrag(int mx, int my, int gid)
+        {
+            gizValid = false;
+            ScreenRay(mx, my, out float ox, out float oy, out float oz, out float dx, out float dy, out float dz);
+            float px = grabXf.X, py = yc + grabXf.Y, pz = zc + grabXf.Z;
+
+            if (gid <= 2)
+            {
+                AxisVec(gid, out float ax, out float ay, out float az);
+                gizValid = RayAxisT(ox, oy, oz, dx, dy, dz, px, py, pz, ax, ay, az, out dragT0);
+            }
+            else if (gid <= 5)
+            {
+                PlaneAxes(gid - 3, out _, out _, out int pn);
+                AxisVec(pn, out float nx, out float ny, out float nz);
+                float denom = dx * nx + dy * ny + dz * nz;
+                if (Math.Abs(denom) < 1e-4f) return;
+                float s = ((px - ox) * nx + (py - oy) * ny + (pz - oz) * nz) / denom;
+                dragPX = ox + dx * s;
+                dragPY = oy + dy * s;
+                dragPZ = oz + dz * s;
+                gizValid = true;
+            }
+            else
+            {
+                int axis = gid - 6;
+                AxisVec(axis, out float nx, out float ny, out float nz);
+                float denom = dx * nx + dy * ny + dz * nz;
+                if (Math.Abs(denom) < 0.03f) return;   // 环几乎侧对镜头，抓不稳就不启动
+                float s = ((px - ox) * nx + (py - oy) * ny + (pz - oz) * nz) / denom;
+                RingBasis(axis, out float ux, out float uy, out float uz, out float vx, out float vy, out float vz);
+                float qx = ox + dx * s - px, qy = oy + dy * s - py, qz = oz + dz * s - pz;
+                dragA0 = (float)Math.Atan2(qx * vx + qy * vy + qz * vz, qx * ux + qy * uy + qz * uz);
+                gizValid = true;
+            }
+        }
+
+        private void DragGizmo(int mx, int my)
+        {
+            if (dragGiz < 0 || !gizValid) return;
+            ScreenRay(mx, my, out float ox, out float oy, out float oz, out float dx, out float dy, out float dz);
+            float px = grabXf.X, py = yc + grabXf.Y, pz = zc + grabXf.Z;
+            HandleGeometry.HXform t = grabXf;
+
+            if (dragGiz <= 2)
+            {
+                AxisVec(dragGiz, out float ax, out float ay, out float az);
+                if (!RayAxisT(ox, oy, oz, dx, dy, dz, px, py, pz, ax, ay, az, out float t1)) return;
+                float delta = t1 - dragT0;
+                if (dragGiz == 0) t.X += delta;
+                else if (dragGiz == 1) t.Y += delta;
+                else t.Z += delta;
+            }
+            else if (dragGiz <= 5)
+            {
+                PlaneAxes(dragGiz - 3, out int pa, out int pb, out int pn);
+                AxisVec(pn, out float nx, out float ny, out float nz);
+                float denom = dx * nx + dy * ny + dz * nz;
+                if (Math.Abs(denom) < 1e-4f) return;
+                float s = ((px - ox) * nx + (py - oy) * ny + (pz - oz) * nz) / denom;
+                float qx = ox + dx * s - dragPX, qy = oy + dy * s - dragPY, qz = oz + dz * s - dragPZ;
+                AxisVec(pa, out float ax, out float ay, out float az);
+                AxisVec(pb, out float bx, out float by, out float bz);
+                float da = qx * ax + qy * ay + qz * az;
+                float db = qx * bx + qy * by + qz * bz;
+                if (pa == 0) t.X += da; else if (pa == 1) t.Y += da; else t.Z += da;
+                if (pb == 0) t.X += db; else if (pb == 1) t.Y += db; else t.Z += db;
+            }
+            else
+            {
+                int axis = dragGiz - 6;
+                AxisVec(axis, out float nx, out float ny, out float nz);
+                float denom = dx * nx + dy * ny + dz * nz;
+                if (Math.Abs(denom) < 0.03f) return;
+                float s = ((px - ox) * nx + (py - oy) * ny + (pz - oz) * nz) / denom;
+                RingBasis(axis, out float ux, out float uy, out float uz, out float vx, out float vy, out float vz);
+                float qx = ox + dx * s - px, qy = oy + dy * s - py, qz = oz + dz * s - pz;
+                float ang = (float)Math.Atan2(qx * vx + qy * vy + qz * vz, qx * ux + qy * uy + qz * uz);
+                float delta = (ang - dragA0) * 180f / (float)Math.PI;
+                while (delta > 180f) delta -= 360f;
+                while (delta < -180f) delta += 360f;
+                if (axis == 0) t.RX += delta;
+                else if (axis == 1) t.RY += delta;
+                else t.RZ += delta;
+            }
+            SetXform(t);
         }
 
         public override void OnMouseDownOnElement(ICoreClientAPI api, MouseEvent args)
@@ -707,6 +1119,7 @@ namespace Freeforge
                 orbiting = true;
                 orbitMoved = false;
                 leftDown = false;
+                dragGiz = -1;
                 lastX = args.X;
                 lastY = args.Y;
                 args.Handled = true;
@@ -718,6 +1131,8 @@ namespace Freeforge
             leftDown = true;
             leftMoved = false;
             leftOnHandle = false;
+            dragGiz = -1;
+            gizValid = false;
             downX = args.X;
             downY = args.Y;
             lastX = args.X;
@@ -725,32 +1140,43 @@ namespace Freeforge
             args.Handled = true;
 
             ScreenToBuf(args.X, args.Y, out float bx, out float by);
-            if (HitHandleRect(bx, by))
-            {
-                leftOnHandle = true;
-                grabXf = xf;
-                bool ctrl = CtrlHeld();
-                dragMode = ctrl ? 1 : 0;
-                dragRoll = ctrl && ShiftHeld();
 
-                if (dragMode == 0)
+            // 先抓把手：轴箭头 / 平面块 / 旋转环
+            int hit = HitGizmo(bx, by);
+            if (hit >= 0)
+            {
+                hoverGiz = hit;
+                grabXf = xf;
+                BeginGizDrag(args.X, args.Y, hit);
+                if (gizValid) { dragGiz = hit; dirty = true; }
+                else
                 {
-                    ScreenRay(args.X, args.Y, out float ox, out float oy, out float oz,
-                        out float dx, out float dy, out float dz);
-                    // 过刀柄口枢轴、朝向相机的平面：自由拖动的起始命中点
-                    float pivX = xf.X, pivY = yc + xf.Y, pivZ = zc + xf.Z;
-                    float s = (pivX - ox) * dx + (pivY - oy) * dy + (pivZ - oz) * dz;
-                    grabPX = ox + dx * s;
-                    grabPY = oy + dy * s;
-                    grabPZ = oz + dz * s;
-                    grabNx = dx;
-                    grabNy = dy;
-                    grabNz = dz;
+                    // 把手当前几乎侧对镜头抓不稳：这一下不算拖动，避免误触成拖刀身
+                    leftDown = false;
+                    args.Handled = false;
                 }
                 return;
             }
 
-            // 点刀身：把刀柄口搬到点击位置（吸附 1/4 体素）
+            if (HitHandleRect(bx, by))
+            {
+                leftOnHandle = true;
+                grabXf = xf;
+                ScreenRay(args.X, args.Y, out float ox, out float oy, out float oz,
+                    out float dx, out float dy, out float dz);
+                // 过刀柄口枢轴、朝向相机的平面：整体拖动的起始命中点
+                float pivX = xf.X, pivY = yc + xf.Y, pivZ = zc + xf.Z;
+                float s = (pivX - ox) * dx + (pivY - oy) * dy + (pivZ - oz) * dz;
+                grabPX = ox + dx * s;
+                grabPY = oy + dy * s;
+                grabPZ = oz + dz * s;
+                grabNx = dx;
+                grabNy = dy;
+                grabNz = dz;
+                return;
+            }
+
+            // 点刀身：把刀柄口搬到点击位置
             PickXFromCursor(args.X, args.Y, true);
         }
 
@@ -780,36 +1206,25 @@ namespace Freeforge
             {
                 if (Dist(args.X, args.Y, downX, downY) >= 3f) leftMoved = true;
 
+                if (dragGiz >= 0)
+                {
+                    DragGizmo(args.X, args.Y);
+                    args.Handled = true;
+                    return;
+                }
+
                 if (leftOnHandle)
                 {
-                    if (dragMode == 0)
+                    ScreenRay(args.X, args.Y, out float ox, out float oy, out float oz,
+                        out float dx, out float dy, out float dz);
+                    float denom = grabNx * dx + grabNy * dy + grabNz * dz;
+                    if (Math.Abs(denom) > 1e-5f)
                     {
-                        ScreenRay(args.X, args.Y, out float ox, out float oy, out float oz,
-                            out float dx, out float dy, out float dz);
-                        float denom = grabNx * dx + grabNy * dy + grabNz * dz;
-                        if (Math.Abs(denom) > 1e-5f)
-                        {
-                            float s = ((grabPX - ox) * grabNx + (grabPY - oy) * grabNy + (grabPZ - oz) * grabNz) / denom;
-                            HandleGeometry.HXform t = grabXf;
-                            t.X += ox + dx * s - grabPX;
-                            t.Y += oy + dy * s - grabPY;
-                            t.Z += oz + dz * s - grabPZ;
-                            SetXform(t);
-                        }
-                    }
-                    else
-                    {
-                        int ddx = args.X - downX, ddy = args.Y - downY;
+                        float s = ((grabPX - ox) * grabNx + (grabPY - oy) * grabNy + (grabPZ - oz) * grabNz) / denom;
                         HandleGeometry.HXform t = grabXf;
-                        if (dragRoll)
-                        {
-                            t.RX += ddx * 0.5f;
-                        }
-                        else
-                        {
-                            t.RY += ddx * 0.5f;
-                            t.RZ += ddy * 0.5f;
-                        }
+                        t.X += ox + dx * s - grabPX;
+                        t.Y += oy + dy * s - grabPY;
+                        t.Z += oz + dz * s - grabPZ;
                         SetXform(t);
                     }
                 }
@@ -820,6 +1235,20 @@ namespace Freeforge
                 }
 
                 args.Handled = true;
+                return;
+            }
+
+            // 悬停高亮把手
+            if (IsPositionInside(api.Input.MouseX, api.Input.MouseY))
+            {
+                ScreenToBuf(api.Input.MouseX, api.Input.MouseY, out float bx, out float by);
+                int h = HitGizmo(bx, by);
+                if (h != hoverGiz) { hoverGiz = h; dirty = true; }
+            }
+            else if (hoverGiz != -1)
+            {
+                hoverGiz = -1;
+                dirty = true;
             }
         }
 
@@ -846,6 +1275,9 @@ namespace Freeforge
                 leftDown = false;
                 leftOnHandle = false;
                 leftMoved = false;
+                dragGiz = -1;
+                gizValid = false;
+                if (hoverGiz >= 0) dirty = true;
                 args.Handled = true;
             }
             base.OnMouseUp(api, args);

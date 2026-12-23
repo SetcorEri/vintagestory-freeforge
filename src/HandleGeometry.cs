@@ -22,27 +22,30 @@ namespace Freeforge
         public const string AttrRX = "ffHandleRX";    // 绕长度轴滚转（度）
         public const string AttrRY = "ffHandleRY";    // 绕厚度轴偏摆（度）
         public const string AttrRZ = "ffHandleRZ";    // 绕宽度轴俯仰（度）
+        public const string AttrFlip = "ffHandleFlip"; // 上下镜像（沿刀柄厚度 Y 翻转）0 = 正常，1 = 镜像
         public const float MaxShift = 3f;             // Y/Z 偏移上限（体素）
         public const float MaxAngle = 90f;            // 三个转角上限（度）
-        public const float ShiftStep = 0.25f;
-        public const float AngleStep = 5f;
-        public const float Length = 8.0143f;  // 刀柄总长（体素）
-        public const float HalfY = 0.51f;     // 厚度方向半宽（裹柄最厚处）
-        public const float HalfZ = 0.96f;     // 宽度方向半宽（含柄尾 4° 微弯与缘结）
-        public const float MouthHalfY = 0.51f;   // 刀柄口（护手端箍）厚度半宽
-        public const float MouthHalfZ = 0.61f;   // 刀柄口宽度半宽
-        public const float MouthCenterZ = 0.10f; // 刀柄口宽度中心（护手端箍在本地 z 上略偏 +0.10）
-        public const float DefaultX = 5f;     // 默认口位：套住刀身 5 体素、柄尾余约 3 体素
+        public const float ShiftStep = 0.05f;
+        public const float AngleStep = 30f;           // 旋转按 30° 一档吸附
+        public const float Scale = 0.6f;              // 模型整体缩放（0.6 = 在 0.5 基础上加大 20%）
+        public const float Length = 8.0143f * Scale;  // 刀柄总长（体素）
+        public const float HalfY = 0.51f * Scale;     // 厚度方向半宽（裹柄最厚处）
+        public const float HalfZ = 0.96f * Scale;     // 宽度方向半宽（含柄尾 4° 微弯与缘结）
+        public const float MouthHalfY = 0.51f * Scale;   // 刀柄口（护手端箍）厚度半宽
+        public const float MouthHalfZ = 0.61f * Scale;   // 刀柄口宽度半宽
+        public const float MouthCenterZ = 0.10f * Scale; // 刀柄口宽度中心（护手端箍在本地 z 上略偏 +0.10）
+        public const float DefaultX = 5f * Scale;     // 默认口位：按比例套住刀身（缩小后 2.5 体素，柄尾余约 1.5 体素）
 
         // 预览用的材质平均色（与 birch 去皮原木 / 黑色亚麻布贴图的均值一致）
         public const int BodyRgb = 0x967E5D;
         public const int WrapRgb = 0x333333;
 
-        /// <summary>刀柄组装变换：刀柄口沿长度轴的位置 + 上下/前后偏移 + 三个转角（绕刀柄口旋转）。</summary>
+        /// <summary>刀柄组装变换：刀柄口沿长度轴的位置 + 上下/前后偏移 + 三个转角（绕刀柄口旋转）+ 上下镜像。</summary>
         public struct HXform
         {
             public float X, Y, Z;       // 体素
             public float RX, RY, RZ;    // 度
+            public int Flip;            // 0 = 正常，1 = 上下镜像（沿刀柄厚度 Y 翻转，正面/背面缠带对调）
         }
 
         public readonly struct HBox
@@ -281,6 +284,7 @@ namespace Freeforge
             t.RX = ClampAngle(t.RX);
             t.RY = ClampAngle(t.RY);
             t.RZ = ClampAngle(t.RZ);
+            t.Flip = t.Flip != 0 ? 1 : 0;
             return t;
         }
 
@@ -300,6 +304,7 @@ namespace Freeforge
                 t.RX = stack.Attributes.GetFloat(AttrRX, 0f);
                 t.RY = stack.Attributes.GetFloat(AttrRY, 0f);
                 t.RZ = stack.Attributes.GetFloat(AttrRZ, 0f);
+                t.Flip = stack.Attributes.GetInt(AttrFlip, 0) != 0 ? 1 : 0;
             }
             return Clamp(p, t);
         }
@@ -313,6 +318,7 @@ namespace Freeforge
             stack.Attributes.SetFloat(AttrRX, t.RX);
             stack.Attributes.SetFloat(AttrRY, t.RY);
             stack.Attributes.SetFloat(AttrRZ, t.RZ);
+            stack.Attributes.SetInt(AttrFlip, t.Flip != 0 ? 1 : 0);
         }
 
         /// <summary>缓存键用签名：六个量都要进键，否则挪完/转完网格不重建。</summary>
@@ -321,13 +327,14 @@ namespace Freeforge
             if (stack?.Attributes == null) return "d";
             var inv = System.Globalization.CultureInfo.InvariantCulture;
             return string.Format(inv,
-                "{0:0.###},{1:0.###},{2:0.###},{3:0.###},{4:0.###},{5:0.###}",
+                "{0:0.###},{1:0.###},{2:0.###},{3:0.###},{4:0.###},{5:0.###},{6}",
                 RawXOf(stack),
                 stack.Attributes.GetFloat(AttrY, 0f),
                 stack.Attributes.GetFloat(AttrZ, 0f),
                 stack.Attributes.GetFloat(AttrRX, 0f),
                 stack.Attributes.GetFloat(AttrRY, 0f),
-                stack.Attributes.GetFloat(AttrRZ, 0f));
+                stack.Attributes.GetFloat(AttrRZ, 0f),
+                stack.Attributes.GetInt(AttrFlip, 0) != 0 ? 1 : 0);
         }
 
         public static float XOf(ItemStack stack, WeaponGeometry.Packed p)
@@ -349,6 +356,9 @@ namespace Freeforge
         public static void TransformPoint(in HXform t, float ycVox, float zcVox,
             float lx, float ly, float lz, out float wx, out float wy, out float wz)
         {
+            // 上下翻面：绕刀柄长度轴转 180°（y、z 同时取反）。刀柄厚度方向本身左右对称，
+// 单翻 y 看不出任何区别；转 180° 后柄尾微弯与端箍偏置会翻到另一边，预览里能直接看到。
+            if (t.Flip != 0) { ly = -ly; lz = -lz; }
             RotateDir(t, lx, ly, lz, out float rx, out float ry, out float rz);
             wx = t.X + rx;
             wy = ycVox + t.Y + ry;
@@ -391,6 +401,8 @@ namespace Freeforge
                 lx = b.Ox + dx * c - dz * s;
                 lz = b.Oz + dx * s + dz * c;
             }
+            // HBox 原始数据保持建模单位，这里统一乘缩放系数（旋转后再等比缩放等价）
+            lx *= Scale; ly *= Scale; lz *= Scale;
             TransformPoint(t, ycVox, zcVox, lx, ly, lz, out wx, out wy, out wz);
         }
 
@@ -406,6 +418,7 @@ namespace Freeforge
                 float rnz = nx * s + nz * c;
                 nx = rnx; nz = rnz;
             }
+            if (t.Flip != 0) { ny = -ny; nz = -nz; }
             RotateDir(t, nx, ny, nz, out ox, out oy, out oz);
         }
 

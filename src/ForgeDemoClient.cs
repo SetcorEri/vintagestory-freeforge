@@ -152,6 +152,8 @@ namespace Freeforge
         public float RY { get; set; }
         [ProtoMember(6)]
         public float RZ { get; set; }
+        [ProtoMember(7)]
+        public int Flip { get; set; }   // 上下镜像（沿刀柄厚度 Y 翻转）0 = 正常，1 = 镜像
     }
 
     public class ForgeDemoClientMod : ModSystem
@@ -200,9 +202,13 @@ namespace Freeforge
             RegisterRefineHotkey(api);
 
             WeaponPose.Load(api);
+            // 工具架 / 地面 / 书架上的武器：直接用和手持同一份 GPU 网格渲染（不走地形网格化）
+            PlacedWeaponRenderer.Clear();
+            api.Event.RegisterRenderer(new PlacedWeaponRenderer(api), EnumRenderStage.Opaque, "freeforge-placed-weapons");
             api.Event.LevelFinalize += () =>
             {
                 // 每次进世界都重新读默认值并把物品模板上的摆放变换拍成单位变换
+                PlacedWeaponRenderer.Clear();
                 WeaponPose.Load(api);
                 WeaponPose.Apply(api);
                 // 钳子姿态只在进世界时写一次物品模板（以前放在渲染里逐帧写，
@@ -383,7 +389,8 @@ namespace Freeforge
                         .SendPacket(new WeaponHandleMessage
                         {
                             X = t.X, Y = t.Y, Z = t.Z,
-                            RX = t.RX, RY = t.RY, RZ = t.RZ
+                            RX = t.RX, RY = t.RY, RZ = t.RZ,
+                            Flip = t.Flip
                         });
                 });
                 handleDialog.TryOpen();

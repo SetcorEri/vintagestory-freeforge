@@ -41,6 +41,10 @@ namespace Freeforge
         public const string HandRotYAttr = "handRotY";
         public const string HandRotZAttr = "handRotZ";
 
+        /// <summary>手持镜像：左右（沿 X 轴翻转）、上下（沿 Y 轴翻转），只存在这一把武器自己的属性里。</summary>
+        public const string HandFlipXAttr = "handFlipX";
+        public const string HandFlipYAttr = "handFlipY";
+
         // 摆放姿态：只存在这一把武器自己的属性里，绝不动物品模板，所以不会影响别的武器
         public const string RackXAttr = "rackX";
         public const string RackYAttr = "rackY";
@@ -63,7 +67,7 @@ namespace Freeforge
 
         /// <summary>实测调好的手持偏移，作为新武器的默认值（在 /freeforge hand 基础上等于默认 0）。</summary>
         public const float DefaultHandX = -0.5f;
-        public const float DefaultHandY = 0.3f;
+        public const float DefaultHandY = -1.1f;
         public const float DefaultHandZ = -0.04f;
 
         /// <summary>旋转枢轴（网格坐标），把枢轴放到刀柄端，挥砍就会绕握点转，/freeforge pivot 调。</summary>
@@ -141,6 +145,13 @@ namespace Freeforge
             }
 
             base.OnBeforeRender(capi, itemstack, target, ref renderinfo);
+
+            if (target == EnumItemRenderTarget.HandTp &&
+                (itemstack.Attributes.GetFloat(HandFlipXAttr, 0f) > 0.5f || itemstack.Attributes.GetFloat(HandFlipYAttr, 0f) > 0.5f))
+            {
+                // 镜像用负缩放实现，三角形绕序会翻转；关掉背面剔除免得模型缺面发虚
+                renderinfo.CullFaces = false;
+            }
         }
 
         #region IContainedMeshSource（工具架 / 地面摆放）
@@ -156,12 +167,32 @@ namespace Freeforge
             float ry = stack.Attributes.GetFloat(HandRotYAttr, WeaponPose.Cfg.HandRotY);
             float rz = stack.Attributes.GetFloat(HandRotZAttr, WeaponPose.Cfg.HandRotZ);
 
+            bool flipX = stack.Attributes.GetFloat(HandFlipXAttr, 0f) > 0.5f;
+            bool flipY = stack.Attributes.GetFloat(HandFlipYAttr, 0f) > 0.5f;
+
+            float tx = -0.93f + hx;
+            float ty = 0.03f + hy;
+            float tz = -0.5f + hz;
+
+            if (flipX || flipY)
+            {
+                // 手持矩阵链：T(Origin)·S·T(t)·R·T(−Origin)。缩放排在旋转和位移之前生效，
+                // 直接给 ScaleXYZ 取负会把整把刀甩到别处；这里以握点（模型坐标，网格已经把
+                // 刀柄中点锚在 TargetXMin/YC/ZC）镜像后的位置为轴心补偿平移，手仍握在原位。
+                const float ox = 0.5f, oy = 0f, oz = 0.5f;
+                float k = (float)Math.PI / 180f;
+                Matrixf rot = new Matrixf().Rotate((90f + rx) * k, ry * k, rz * k);
+                Vec4f d = rot.TransformVector(new Vec4f(TargetXMin - ox, TargetYC - oy, TargetZC - oz, 0f));
+                if (flipX) tx = -tx - 2f * d.X;
+                if (flipY) ty = -ty - 2f * d.Y;
+            }
+
             ModelTransform t = new ModelTransform().EnsureDefaultValues();
-            t.Translation.Set(-0.93f + hx, 0.03f + hy, -0.5f + hz);
+            t.Translation.Set(tx, ty, tz);
             // 90° 是刀身躺平的基准角；玩家的调整量加在它上面，不动刀柄落点
             t.Rotation.Set(90f + rx, ry, rz);
             t.Origin.Set(0.5f, 0f, 0.5f);
-            t.ScaleXYZ.Set(1f, 1f, 1f);
+            t.ScaleXYZ.Set(flipX ? -1f : 1f, flipY ? -1f : 1f, 1f);
             return t;
         }
 
@@ -241,7 +272,11 @@ namespace Freeforge
             byte[,,] voxels = WeaponMeshBuilder.VoxelsOf(slot.Itemstack);
             if (voxels == null) return null;
 
-            return WeaponMeshBuilder.BuildContained(capi, slot.Itemstack, voxels, targetAtlas, atBlockPos);
+            // 摆放的武器不再走原版地形网格化（会把平滑网格重新拆面，刃口裂、刃尖炸）。
+            // 这里只登记位置并返回零面积占位网格，真正的模型由 PlacedWeaponRenderer
+            // 用和手持完全相同的 GPU 网格（WeaponMeshBuilder.GetRenderRef）来画。
+            PlacedWeaponRenderer.Track(atBlockPos);
+            return WeaponMeshBuilder.BuildInvisiblePlaceholder(capi, slot.Itemstack);
         }
 
         public string GetMeshCacheKey(ItemSlot slot)

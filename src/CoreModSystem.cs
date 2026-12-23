@@ -303,12 +303,12 @@ namespace Freeforge
             return TextCommandResult.Success(Loc.L("msg-handrot-set", args[0], args[1], args[2]));
         }
 
-        /// <summary>把当前手持姿态数值存成新物品的默认值（写进 freeforge-weaponpose.json）。</summary>
+        /// <summary>
+        /// 把当前三套姿态（手持 / 工具架 / 地面）一起存成新物品的默认值（写进 freeforge-weaponpose.json）。
+        /// 不要求手里一定拿着武器：会同时看手上那把、附近工具架上的那把和附近地面上的那把。
+        /// </summary>
         private TextCommandResult OnPoseDef(TextCommandCallingArgs args)
         {
-            ItemSlot slot = HeldForgeItem(args, out TextCommandResult err);
-            if (err != null) return err;
-
             IServerPlayer player = args.Caller.Player as IServerPlayer;
             if (player == null) return TextCommandResult.Error(Loc.L("err-ingame-only"));
 

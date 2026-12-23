@@ -1057,10 +1057,11 @@ namespace Freeforge
 
         /// <summary>按当前渲染模式给出网格（原始坐标，未缩放未平移）。</summary>
         public static MeshData Build(ICoreClientAPI capi, ItemStack stack, byte[,,] voxels, string mode)
-            => Build(capi, stack, voxels, mode, SizeOf(stack));
+            => Build(capi, stack, voxels, mode, SizeOf(stack), true);
 
         /// <summary>同上，但缩放由调用方给定（胚料不是按 forgeSize 缩放的，它一直是 1:1）。</summary>
-        public static MeshData Build(ICoreClientAPI capi, ItemStack stack, byte[,,] voxels, string mode, float size)
+        public static MeshData Build(ICoreClientAPI capi, ItemStack stack, byte[,,] voxels, string mode, float size,
+            bool clipHandle = true)
         {
             var p = Pack(voxels,
                 stack.Attributes.GetInt(ItemForgedWeapon.FlipAttr, 0),
@@ -1071,7 +1072,7 @@ namespace Freeforge
             {
                 MeshData smooth = null;
                 bool cube = WeaponBalance.Cfg?.refine?.cubeRender ?? true;
-                try { smooth = BuildSmooth(capi, stack, p, voxels, cube); }
+                try { smooth = BuildSmooth(capi, stack, p, voxels, cube, clipHandle); }
                 catch (Exception e) { capi?.Logger?.Warning("[freeforge] 平滑网格失败，退回方块：{0}", e.Message); }
                 if (smooth != null) return smooth;
                 // 平滑失败就退回方块，绝不让手上出现"没有模型"
@@ -1179,7 +1180,7 @@ namespace Freeforge
         }
 
         private static MeshData BuildSmooth(ICoreClientAPI capi, ItemStack stack, Packed p, byte[,,] source,
-            bool cube = false)
+            bool cube = false, bool clipHandle = true)
         {
             Mask2D mask = Mask2D.FromPacked(p);
 
@@ -1199,7 +1200,7 @@ namespace Freeforge
             // 方块外观：不再走平滑场。平滑场（Surface Nets）会沿轮廓倒角收薄，
             // 边缘被削成"中间宽两边刃口收窄"的体积感，切面也不平。
             // 切面统一交给网格裁剪（PlaneCut.ClipMesh）做平整，外观保持方块。
-            return EmitVoxelBoxes(capi, stack, p, thin);
+            return EmitVoxelBoxes(capi, stack, p, thin, clipHandle);
 
             // 精修留下的 1/64 掩码在这里参与建场：体素只能表达整格，
             // 掩码才能把轮廓裁到 1/64（0.25 体素台阶）。没有掩码就是纯体素轮廓。
@@ -1683,7 +1684,8 @@ namespace Freeforge
         /// 不拆整网、不做跨轮廓封盖，切面天然贴在各自体素上，贴图沿用连续映射。
         /// 刃线/斜面都在模型坐标里裁，最后才套分区矩阵，所以分区转过的刃口会跟着转。
         /// </summary>
-        private static MeshData EmitVoxelBoxes(ICoreClientAPI capi, ItemStack stack, Packed p, float thin)
+        private static MeshData EmitVoxelBoxes(ICoreClientAPI capi, ItemStack stack, Packed p, float thin,
+            bool clipHandle = true)
         {
             TextureAtlasPosition tex = AtlasPosition(capi, stack);
             if (tex == null) return null;
@@ -1722,6 +1724,26 @@ namespace Freeforge
             try { cutPlanes = WeaponMeshBuilder.BuildPlaneList(stack); }
             catch { cutPlanes = null; }
             if (cutPlanes != null && cutPlanes.Count == 0) cutPlanes = null;
+            int refineCutCount = cutPlanes?.Count ?? 0;
+
+            // 装柄后：把被刀柄套住的那段刀身当成切除区，沿刀柄口平面去掉（刀尖一侧保留），
+            // 走现有"按平面裁体素"的同一套流程，出的网格结构和没装柄时完全一样，
+            // 不再对成品网格做二次裁剪（那样会破坏图集映射和摆放/工具架的网格化）。
+            if (clipHandle && stack != null && HandleGeometry.HasHandle(stack))
+            {
+                HandleGeometry.HXform hx = HandleGeometry.Of(stack, p);
+                HandleGeometry.RotateDir(hx, 1f, 0f, 0f, out float hnx, out float hny, out float hnz);
+                float ycV = p.Thk * 0.5f, zcV = p.Wid * 0.5f;
+                float px0 = hx.X / 16f;
+                float py0 = 0.625f + (ycV + hx.Y) / 16f;
+                float pz0 = (zcV + hx.Z) / 16f;
+                if (cutPlanes == null) cutPlanes = new List<PlaneCut.Plane>();
+                cutPlanes.Add(new PlaneCut.Plane
+                {
+                    Nx = hnx, Ny = hny, Nz = hnz,
+                    D = -(hnx * px0 + hny * py0 + hnz * pz0)
+                });
+            }
 
             EdgeBevel.SolidFn solidFn = (xs, zs) =>
             {
@@ -1743,10 +1765,11 @@ namespace Freeforge
             var edgeCols = new Dictionary<long, List<PlaneCut.Plane>>();
             // 裁切平面换算到子格单位（1 体素 = 4 子格），给刀尖外轮廓推算用
             List<PlaneCut.Plane> edgeCutPlanes = null;
-            if (cutPlanes != null)
+            if (cutPlanes != null && refineCutCount > 0)
             {
-                edgeCutPlanes = new List<PlaneCut.Plane>(cutPlanes.Count);
-                for (int k = 0; k < cutPlanes.Count; k++)
+                // 只换算精修裁切平面（竖直的）；刀柄口那块切除面不参与刃尖轮廓推算
+                edgeCutPlanes = new List<PlaneCut.Plane>(refineCutCount);
+                for (int k = 0; k < refineCutCount; k++)
                 {
                     PlaneCut.Plane cp = cutPlanes[k];
                     edgeCutPlanes.Add(new PlaneCut.Plane { Nx = cp.Nx, Ny = 0f, Nz = cp.Nz, D = cp.D * 64f });

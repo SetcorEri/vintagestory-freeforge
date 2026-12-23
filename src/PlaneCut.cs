@@ -243,7 +243,17 @@ public static class PlaneCut
 			{
 				arr[k] = ReadVertex(src, v0 + k);
 			}
-			int tex = ((src.TextureIds != null && src.TextureIds.Length != 0) ? ((q < src.TextureIds.Length) ? src.TextureIds[q] : src.TextureIds[0]) : capTextureId);
+			int tex = capTextureId;
+			if (src.TextureIds != null && src.TextureIds.Length != 0)
+			{
+				// TextureIds 是去重后的图集页表，逐面用的是 TextureIndices 里的下标；
+				// 直接拿 TextureIds[q] 在多页图集（刀身 + 刃面两张图集页）时会张冠李戴把刃面贴图打乱
+				int idx = 0;
+				if (src.TextureIndices != null && q < src.TextureIndicesCount && q < src.TextureIndices.Length)
+					idx = src.TextureIndices[q];
+				if (idx < 0 || idx >= src.TextureIds.Length) idx = 0;
+				tex = src.TextureIds[idx];
+			}
 			byte face = ((src.XyzFaces != null && q < src.XyzFaces.Length) ? src.XyzFaces[q] : ((byte)0));
 			AddTriangleIfValid(tris, new V[3] { arr[0], arr[1], arr[2] }, tex, face);
 			AddTriangleIfValid(tris, new V[3] { arr[0], arr[2], arr[3] }, tex, face);

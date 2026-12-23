@@ -45,9 +45,18 @@ namespace Freeforge
                 y += 30;
             }
 
+            int rowX = y;
             compo = AddRow(compo, "X", y, 0, font); y += 34;
+            int rowY = y;
             compo = AddRow(compo, "Y", y, 1, font); y += 34;
             compo = AddRow(compo, "Z", y, 2, font); y += 34;
+
+            // 镜像：只在手持这套里出现，左右镜像放在 X 行右侧、上下镜像放在 Y 行右侧
+            if (kind == WeaponPoseKind.Hand)
+            {
+                compo.AddButton(Loc.L("ui-pose-flip-x"), () => ToggleFlip(6), ElementBounds.Fixed(130, rowX, 120, 28), EnumButtonStyle.Normal, "flip-x");
+                compo.AddButton(Loc.L("ui-pose-flip-y"), () => ToggleFlip(7), ElementBounds.Fixed(130, rowY, 120, 28), EnumButtonStyle.Normal, "flip-y");
+            }
 
             // 旋转：地面 / 手持 / 钳子这三套都有旋转
             if (kind == WeaponPoseKind.Ground || kind == WeaponPoseKind.Hand || kind == WeaponPoseKind.Tong)
@@ -109,6 +118,37 @@ namespace Freeforge
                 if (WeaponPose.Cfg.Debug) WeaponPose.PrintValues(capi);
                 return true;
             }
+
+            capi.Network.GetChannel(ForgeDemo.ChannelName).SendPacket(new WeaponPoseAdjustMessage
+            {
+                Kind = (int)kind,
+                Axis = axis,
+                Value = next,
+                Bx = pos?.X ?? 0,
+                By = pos?.Y ?? 0,
+                Bz = pos?.Z ?? 0,
+                SelIndex = selIndex
+            });
+
+            if (WeaponPose.Cfg.Debug) WeaponPose.PrintValues(capi);
+            return true;
+        }
+
+        private ItemStack TargetStack()
+        {
+            return pos == null
+                ? capi.World.Player?.InventoryManager?.ActiveHotbarSlot?.Itemstack
+                : WeaponPose.LookedAtWeapon(capi);
+        }
+
+        /// <summary>切换左右（axis 6）/ 上下（axis 7）镜像：本地先写，立刻看到效果，再发给服务端落盘。</summary>
+        private bool ToggleFlip(int axis)
+        {
+            ItemStack stack = TargetStack();
+            if (stack?.Collectible == null || !WeaponMeshBuilder.IsForgeItem(stack)) return true;
+
+            float next = WeaponPose.CurrentValue(stack, kind, axis) > 0.5f ? 0f : 1f;
+            WeaponPose.SetValue(stack, kind, axis, next);
 
             capi.Network.GetChannel(ForgeDemo.ChannelName).SendPacket(new WeaponPoseAdjustMessage
             {

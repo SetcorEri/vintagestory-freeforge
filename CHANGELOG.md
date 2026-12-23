@@ -7,6 +7,25 @@
 
 ## [Unreleased]
 
+## [0.9.8] - 2026-12-23
+
+### Added
+
+- 手持姿态面板在 X、Y 行右侧新增 `左右镜像`、`上下镜像` 按钮，点击即切换
+- 装柄 3D 预览新增 `镜像翻转` 按钮
+
+### Changed
+
+- 装柄操作改为建模软件式的三轴拖动：拖动箭头平移、拖平面块沿面移动、拖圆环旋转，旋转按 30° 吸附
+- 刀柄整体等比缩小到 0.6 倍
+- 装柄后隐藏与刀柄重叠的那段刀身，刀身从刀柄口开始显示（预览里随刀柄位置实时变化）
+- `/freeforge posedef` 现在一次保存手持、工具架、地面三套当前姿态作为新武器的默认值
+- 新的手持、工具架、地面默认姿态改为随模组内置发布，首次下载的玩家无需配置即可使用
+
+### Fixed
+
+- 修复装柄后地面与武器架、书架上武器刃面贴图错乱、外形阶梯与刃尖炸开的问题，现与手持外观一致
+
 ## [0.9.7] - 2026-12-23
 
 ### Added
@@ -1161,7 +1180,8 @@
 
 - modid 由 `mixpack` 改为 `freeforge`；0.1 之前锻造出的刀前缀仍是 `mixpack:`，需新开档或自行替换存档前缀
 
-[Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.7...HEAD
+[Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.8...HEAD
+[0.9.8]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.7...v0.9.8
 [0.9.7]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.6...v0.9.7
 [0.9.6]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.5...v0.9.6
 [0.9.5]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.3...v0.9.5

@@ -600,7 +600,7 @@ namespace Freeforge
                                            WeaponGeometry.ThinAttr,
                                            WeaponSections.Attr, WeaponSections.AttrVer,
                                            HandleGeometry.Attr, HandleGeometry.AttrY, HandleGeometry.AttrZ,
-                                           HandleGeometry.AttrRX, HandleGeometry.AttrRY, HandleGeometry.AttrRZ,
+                                           HandleGeometry.AttrRX, HandleGeometry.AttrRY, HandleGeometry.AttrRZ, HandleGeometry.AttrFlip,
                                            ItemForgedWeapon.FlipAttr })
             {
                 IAttribute attr = billet.Attributes[key];
@@ -975,7 +975,8 @@ namespace Freeforge
                 Z = msg?.Z ?? 0f,
                 RX = msg?.RX ?? 0f,
                 RY = msg?.RY ?? 0f,
-                RZ = msg?.RZ ?? 0f
+                RZ = msg?.RZ ?? 0f,
+                Flip = msg?.Flip ?? 0
             });
 
             if (stage == StageQuenched)

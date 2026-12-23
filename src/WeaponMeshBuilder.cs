@@ -261,12 +261,14 @@ namespace Freeforge
                 stack.Attributes.GetInt(ItemForgedWeapon.FlipAttr, 0), size);
             if (!p.Valid) return null;
 
+            // 刀柄：和刀身同一坐标系的独立网格，整体缩放/平移之前并进来
+            // （被刀柄套住的那段刀身在出网格时按刀柄口平面裁掉，见 WeaponGeometry.EmitVoxelBoxes）
+            bool hasHandle = HandleGeometry.HasHandle(stack);
+            HandleGeometry.HXform hx = default;
+
             MeshData mesh = BuildBlade(capi, stack, voxels, p);
             if (mesh == null) return null;
 
-            // 刀柄：和刀身同一坐标系的独立网格，整体缩放/平移之前并进来
-            bool hasHandle = HandleGeometry.HasHandle(stack);
-            HandleGeometry.HXform hx = default;
             if (hasHandle)
             {
                 hx = HandleGeometry.Of(stack, p);
@@ -328,9 +330,9 @@ namespace Freeforge
         /// 预览看到的就是手上和摆放时真正的样子。
         /// </summary>
         private static MeshData BuildBlade(ICoreClientAPI capi, ItemStack stack, byte[,,] voxels,
-            WeaponGeometry.Packed p)
+            WeaponGeometry.Packed p, bool clipUnderHandle = true)
         {
-            MeshData mesh = WeaponGeometry.Build(capi, stack, voxels, ModeOf(stack), SizeFor(stack));
+            MeshData mesh = WeaponGeometry.Build(capi, stack, voxels, ModeOf(stack), SizeFor(stack), clipUnderHandle);
             if (mesh == null) return null;
 
             // 平面切割：方块外观（smooth）那条路在 EmitVoxelBoxes 里已经"先裁后转"处理过了，
@@ -343,6 +345,7 @@ namespace Freeforge
         /// <summary>
         /// 给装柄 3D 预览用：刀身最终外观（含旋转/裁切/开刃），原始打包坐标，
         /// 单位方块（x 从 0 起、y 从 0.625 起、z 从 0 起，1 体素 = 1/16 格）。
+        /// 预览里刀身不预裁：由预览光栅化按当前拖动的刀柄口实时裁掉重叠段。
         /// </summary>
         public static MeshData BuildBladePreview(ICoreClientAPI capi, ItemStack stack, byte[,,] voxels)
         {
@@ -351,7 +354,7 @@ namespace Freeforge
             WeaponGeometry.Packed p = WeaponGeometry.Pack(voxels,
                 stack.Attributes.GetInt(ItemForgedWeapon.FlipAttr, 0), size);
             if (!p.Valid) return null;
-            return BuildBlade(capi, stack, voxels, p);
+            return BuildBlade(capi, stack, voxels, p, false);
         }
 
         /// <summary>
@@ -478,6 +481,48 @@ namespace Freeforge
         }
 
         /// <summary>
+        /// 工具架 / 地面 / 书架里交给原版网格化流程的"隐形占位网格"：
+        /// 只有一个零面积四边形，画不出任何像素，但结构完整（原版的 Clone/变换/入池都不会炸）。
+        /// 真正的武器网格由 <see cref="PlacedWeaponRenderer"/> 用和手持同一份 GPU 网格直接画。
+        /// </summary>
+        public static MeshData BuildInvisiblePlaceholder(ICoreClientAPI capi, ItemStack stack)
+        {
+            MeshData m = new MeshData(4, 6, false, true, true, true);
+            m.XyzFaces = new byte[1];
+            m.XyzFacesCount = 1;
+            m.ClimateColorMapIds = new byte[4];
+            m.SeasonColorMapIds = new byte[4];
+            m.FrostableBits = new bool[4];
+            m.RenderPassesAndExtraBits = new short[4];
+
+            m.VerticesCount = 4;
+            m.IndicesCount = 6;
+            m.Indices[0] = 0; m.Indices[1] = 1; m.Indices[2] = 2;
+            m.Indices[3] = 0; m.Indices[4] = 2; m.Indices[5] = 3;
+            for (int i = 0; i < 4; i++)
+            {
+                m.xyz[i * 3] = 0f; m.xyz[i * 3 + 1] = 0f; m.xyz[i * 3 + 2] = 0f;
+                m.Flags[i] = VertexFlags.PackNormal(0f, 1f, 0f);
+                m.Rgba[i * 4] = 255; m.Rgba[i * 4 + 1] = 255; m.Rgba[i * 4 + 2] = 255; m.Rgba[i * 4 + 3] = 255;
+            }
+
+            int texId = 0;
+            try
+            {
+                TextureAtlasPosition tp = WeaponGeometry.AtlasPosition(capi, stack);
+                if (tp != null) texId = tp.atlasTextureId;
+            }
+            catch { }
+            if (texId <= 0) return m;
+
+            m.TextureIds = new[] { texId };
+            m.TextureIndices = new byte[1];
+            m.TextureIndices[0] = 0;
+            m.TextureIndicesCount = 1;
+            return m;
+        }
+
+        /// <summary>
         /// 工具架 / 地面 / 书架用：克隆原始网格，补齐地形网格化需要的逐顶点数组，
         /// 再按所在方块实体烘焙摆放姿态。
         /// </summary>
@@ -503,18 +548,27 @@ namespace Freeforge
 
                 if (id >= 0)
                 {
-                    // 平滑网格现在整把只用一张合成贴图（左半刀身、右半刃口），
-                    // 编号沿用建网格时那张；缺编号的老网格才补上目标图集的刀身贴图。
+                    int faceCount = (m.XyzFaces != null && m.XyzFacesCount > 0) ? m.XyzFacesCount : m.VerticesCount / 4;
+                    // 刀身和刃面在方块图集的不同页里，逐面索引（TextureIndices）必须原样保留，
+                    // 之前这里按"长度 < VerticesCount"判断，把每面 1 字节的索引误当成不够长而清零，
+                    // 结果刃面全被指到刀身那一页，摆放时刃面贴图就花了。
                     if (m.TextureIds == null || m.TextureIds.Length == 0)
                     {
                         m.TextureIds = new[] { id };
-                        m.TextureIndices = new byte[m.VerticesCount];
-                        m.TextureIndicesCount = m.VerticesCount;
+                        m.TextureIndices = new byte[faceCount];
+                        m.TextureIndicesCount = faceCount;
                     }
-                    else if (m.TextureIndices == null || m.TextureIndices.Length < m.VerticesCount)
+                    else if (m.TextureIndices == null || m.TextureIndices.Length < faceCount)
                     {
-                        m.TextureIndices = new byte[m.VerticesCount];
-                        m.TextureIndicesCount = m.VerticesCount;
+                        var idx = new byte[faceCount];
+                        if (m.TextureIndices != null)
+                            Array.Copy(m.TextureIndices, idx, Math.Min(m.TextureIndices.Length, faceCount));
+                        m.TextureIndices = idx;
+                        m.TextureIndicesCount = faceCount;
+                    }
+                    else if (m.TextureIndicesCount < faceCount)
+                    {
+                        m.TextureIndicesCount = faceCount;
                     }
                 }
 
