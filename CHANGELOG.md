@@ -7,6 +7,26 @@
 
 ## [Unreleased]
 
+## [0.9.10] - 2026-12-23
+
+### Added
+
+- 新增武士刀柄物品：小刀 + 支撑梁无序合成，刀柄材质随支撑梁木种变化
+- 刀柄可用布料缠成裹柄：副手持裸柄、主手持布料按住右键 1.5 秒完成，使用游戏内置白色进度条
+- 新增刀柄与刀柄配件的属性增益接口：物品 JSON 的 `attributes.handleBonus` 或代码钩子均可叠伤害、范围、攻速、耐久增益
+
+### Changed
+
+- 组装流程由消耗木棍改为消耗刀柄，裸柄与裹柄都可安装，装完后记录所用刀柄的木种与布色
+- 裸柄装到武器上只显示柄体，裹柄显示缠布外观，装柄预览与成品一致
+- 武器面板新增刀柄一行，显示当前是裸柄还是缠布刀柄
+
+### Fixed
+
+- 修复刀柄物品缺少贴图、图标空白
+- 修复刀柄手持浮空、朝向与木棍相反
+- 修复刀柄无法放入副手
+
 ## [0.9.9] - 2026-12-23
 
 ### Changed
@@ -1186,7 +1206,8 @@
 
 - modid 由 `mixpack` 改为 `freeforge`；0.1 之前锻造出的刀前缀仍是 `mixpack:`，需新开档或自行替换存档前缀
 
-[Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.9...HEAD
+[Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.10...HEAD
+[0.9.10]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.9...v0.9.10
 [0.9.9]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.8...v0.9.9
 [0.9.8]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.7...v0.9.8
 [0.9.7]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.6...v0.9.7

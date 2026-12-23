@@ -1,0 +1,16 @@
+[
+	{
+		ingredientPattern: "KS",
+		ingredients: {
+			"K": { type: "item", tags: ["tool-knife"], isTool: true },
+			"S": { type: "block", code: "supportbeam-{wood}", quantity: 1 }
+		},
+		allowedVariants: {
+			wood: ["birch", "oak", "maple", "pine", "acacia", "kapok", "baldcypress", "larch", "redwood", "ebony", "walnut", "purpleheart", "willow", "aged"]
+		},
+		width: 2,
+		height: 1,
+		shapeless: true,
+		output: { type: "item", code: "freeforge:handle-katana-{wood}", quantity: 1 }
+	}
+]

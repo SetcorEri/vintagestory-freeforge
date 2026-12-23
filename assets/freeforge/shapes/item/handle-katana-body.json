@@ -1,0 +1,180 @@
+{
+  "textureWidth": 16,
+  "textureHeight": 16,
+  "textureSizes": {
+    "body": [
+      16,
+      16
+    ],
+    "wrap": [
+      16,
+      16
+    ]
+  },
+  "textures": {
+    "body": "game:block/wood/debarked/birch",
+    "wrap": "game:block/cloth/linen/black"
+  },
+  "elements": [
+    {
+      "name": "柄体",
+      "from": [
+        0,
+        0,
+        0
+      ],
+      "to": [
+        0,
+        0,
+        0
+      ],
+      "faces": {},
+      "children": [
+        {
+          "name": "柄体_护手段",
+          "from": [
+            -2.975,
+            0.5,
+            -0.4
+          ],
+          "to": [
+            0.0,
+            1.7,
+            0.4
+          ],
+          "faces": {
+            "north": {
+              "texture": "#body",
+              "uv": [
+                0.0,
+                0.2,
+                2.975,
+                1.4
+              ]
+            },
+            "east": {
+              "texture": "#body",
+              "uv": [
+                7.6,
+                7.4,
+                8.4,
+                8.6
+              ]
+            },
+            "south": {
+              "texture": "#body",
+              "uv": [
+                0.0,
+                1.6,
+                2.975,
+                2.8
+              ]
+            },
+            "west": {
+              "texture": "#body",
+              "uv": [
+                7.6,
+                7.4,
+                8.4,
+                8.6
+              ]
+            },
+            "up": {
+              "texture": "#body",
+              "uv": [
+                0.0,
+                3.0,
+                2.975,
+                3.8
+              ]
+            },
+            "down": {
+              "texture": "#body",
+              "uv": [
+                0.0,
+                4.0,
+                2.975,
+                4.8
+              ]
+            }
+          }
+        },
+        {
+          "name": "柄体_柄尾段",
+          "from": [
+            -7.675,
+            0.65,
+            -0.4
+          ],
+          "to": [
+            -2.85,
+            1.85,
+            0.4
+          ],
+          "rotationOrigin": [
+            -0.65,
+            0.25,
+            0.0
+          ],
+          "rotationZ": 4.0,
+          "faces": {
+            "north": {
+              "texture": "#body",
+              "uv": [
+                0.0,
+                5.0,
+                4.825,
+                6.2
+              ]
+            },
+            "east": {
+              "texture": "#body",
+              "uv": [
+                7.6,
+                7.4,
+                8.4,
+                8.6
+              ]
+            },
+            "south": {
+              "texture": "#body",
+              "uv": [
+                0.0,
+                6.5,
+                4.825,
+                7.7
+              ]
+            },
+            "west": {
+              "texture": "#body",
+              "uv": [
+                7.6,
+                7.4,
+                8.4,
+                8.6
+              ]
+            },
+            "up": {
+              "texture": "#body",
+              "uv": [
+                0.0,
+                8.0,
+                4.825,
+                8.8
+              ]
+            },
+            "down": {
+              "texture": "#body",
+              "uv": [
+                0.0,
+                9.0,
+                4.825,
+                9.8
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -327,14 +327,15 @@ namespace Freeforge
             if (stack?.Attributes == null) return "d";
             var inv = System.Globalization.CultureInfo.InvariantCulture;
             return string.Format(inv,
-                "{0:0.###},{1:0.###},{2:0.###},{3:0.###},{4:0.###},{5:0.###},{6}",
+                "{0:0.###},{1:0.###},{2:0.###},{3:0.###},{4:0.###},{5:0.###},{6},w{7}",
                 RawXOf(stack),
                 stack.Attributes.GetFloat(AttrY, 0f),
                 stack.Attributes.GetFloat(AttrZ, 0f),
                 stack.Attributes.GetFloat(AttrRX, 0f),
                 stack.Attributes.GetFloat(AttrRY, 0f),
                 stack.Attributes.GetFloat(AttrRZ, 0f),
-                stack.Attributes.GetInt(AttrFlip, 0) != 0 ? 1 : 0);
+                stack.Attributes.GetInt(AttrFlip, 0) != 0 ? 1 : 0,
+                HandleBonusApi.IsWrapped(stack) ? 1 : 0);
         }
 
         public static float XOf(ItemStack stack, WeaponGeometry.Packed p)
@@ -466,6 +467,9 @@ namespace Freeforge
             TextureAtlasPosition bodyTex = ProxyTexture(capi, "handlebody", fallback);
             TextureAtlasPosition wrapTex = ProxyTexture(capi, "handlewrap", bodyTex);
 
+            // 老存档（还没记录刀柄来源）按裹柄显示，保持原来的样子；记了裸柄的就只画柄体
+            bool showWrap = !HandleBonusApi.HasHandleData(stack) || HandleBonusApi.IsWrapped(stack);
+
             float flipU = 2f / capi.BlockTextureAtlas.Size.Width;
             float flipV = 2f / capi.BlockTextureAtlas.Size.Height;
 
@@ -495,6 +499,9 @@ namespace Freeforge
             for (int bi = 0; bi < boxCount; bi++)
             {
                 HBox b = Boxes[bi];
+
+                // 裸柄不画裹柄那层：装的是没缠布的刀柄，手上/地上就不该出现布条
+                if (!showWrap && b.Wrap) continue;
 
                 // 8 个角：方块自身 x–z 平面转角 → 整体转角 + 偏移 + 刀身中轴
                 for (int ci = 0; ci < 8; ci++)

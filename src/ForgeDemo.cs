@@ -13,7 +13,7 @@ namespace Freeforge
 {
     /// <summary>
     /// demo 四步：打磨开刃 → 组装手柄 → 命名武器 → 淬火变成武器。
-    /// 全部复用原版物件：砂轮方块、木棍、水方块；状态存在胚料自身的 Attributes 里。
+    /// 全部复用原版物件：砂轮方块、水方块；刀柄用本 mod 的刀柄物品；状态存在胚料自身的 Attributes 里。
     /// 所有改数据的动作只在服务端做，客户端只负责开命名界面。
     /// </summary>
     public static class ForgeDemo
@@ -431,17 +431,15 @@ namespace Freeforge
 
                 ItemSlot off = player.InventoryManager?.OffhandHotbarSlot;
                 ItemStack offStack = off?.Itemstack;
-                bool offIsStick = offStack != null
-                    && string.Equals(offStack.Collectible?.Code?.Domain, "game", StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(offStack.Collectible?.Code?.Path, "stick", StringComparison.OrdinalIgnoreCase);
+                bool offIsHandle = WeaponHandleItems.IsHandle(offStack);
 
-                if (!offIsStick)
+                if (!offIsHandle)
                 {
-                    if (api.Side == EnumAppSide.Server) Tell(player, Loc.L("demo-need-stick"));
+                    if (api.Side == EnumAppSide.Server) Tell(player, Loc.L("demo-need-handle"));
                     return true;
                 }
 
-                // 不直接扣木棍：先让客户端弹 3D 预览选位界面，玩家确认位置后才真正装柄（见 OnHandleMessage）
+                // 不直接扣刀柄：先让客户端弹 3D 预览选位界面，玩家确认位置后才真正装柄（见 OnHandleMessage）
                 if (api.Side == EnumAppSide.Server && player is IServerPlayer sp && ServerApi != null)
                 {
                     ServerApi.Network.GetChannel(ChannelName).SendPacket(new OpenHandleUiMessage(), sp);
@@ -601,6 +599,9 @@ namespace Freeforge
                                            WeaponSections.Attr, WeaponSections.AttrVer,
                                            HandleGeometry.Attr, HandleGeometry.AttrY, HandleGeometry.AttrZ,
                                            HandleGeometry.AttrRX, HandleGeometry.AttrRY, HandleGeometry.AttrRZ, HandleGeometry.AttrFlip,
+                                           HandleBonusApi.ItemAttr, HandleBonusApi.WoodAttr, HandleBonusApi.WrappedAttr,
+                                           HandleBonusApi.WrapAttr, HandleBonusApi.OwnAttr, HandleBonusApi.BonusAttr,
+                                           HandleBonusApi.PartsAttr,
                                            ItemForgedWeapon.FlipAttr })
             {
                 IAttribute attr = billet.Attributes[key];
@@ -946,8 +947,8 @@ namespace Freeforge
         }
 
         /// <summary>
-        /// 3D 预览里确认的刀柄位置：淬火后首次装柄会扣掉副手一根木棍并进入"已装柄"阶段；
-        /// 已装柄的胚料再提交只更新位置（不重复扣木棍）。
+        /// 3D 预览里确认的刀柄位置：淬火后首次装柄会扣掉副手那把刀柄（裸柄/裹柄都行）并进入"已装柄"阶段；
+        /// 已装柄的胚料再提交只更新位置（不重复扣刀柄）。
         /// </summary>
         private static void OnHandleMessage(IServerPlayer player, WeaponHandleMessage msg)
         {
@@ -989,14 +990,14 @@ namespace Freeforge
 
                 ItemSlot off = player.InventoryManager.OffhandHotbarSlot;
                 ItemStack offStack = off?.Itemstack;
-                bool offIsStick = offStack != null
-                    && string.Equals(offStack.Collectible?.Code?.Domain, "game", StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(offStack.Collectible?.Code?.Path, "stick", StringComparison.OrdinalIgnoreCase);
-                if (!offIsStick)
+                if (!WeaponHandleItems.IsHandle(offStack))
                 {
-                    Tell(player, Loc.L("demo-need-stick"));
+                    Tell(player, Loc.L("demo-need-handle"));
                     return;
                 }
+
+                // 先记刀柄来源与增益，再扣掉副手那把（裸柄、裹柄都行，扣的是哪把就记哪把）
+                HandleBonusApi.Attach(stack, offStack);
 
                 offStack.StackSize--;
                 if (offStack.StackSize <= 0) off.Itemstack = null;

@@ -162,6 +162,9 @@ namespace Freeforge
         private HandleGeometry.HXform xf;
         public HandleGeometry.HXform Xf => xf;
 
+        /// <summary>预览里画不画裹柄那层：副手拿的是裸柄就不画，和装上去之后一致。</summary>
+        private readonly bool showWrap;
+
         // 相机
         private float yaw = DefaultYaw, pitch = DefaultPitch, zoom = 1f;
         private float cosY, sinY, cosP, sinP, pscale, mcx, mcy, mcz;
@@ -214,6 +217,9 @@ namespace Freeforge
             yc = thk * 0.5f;
             zc = wid * 0.5f;
             xf = HandleGeometry.Clamp(p, initial);
+
+            ItemStack offHandle = capi?.World?.Player?.InventoryManager?.OffhandHotbarSlot?.Itemstack;
+            showWrap = !WeaponHandleItems.IsUnwrappedHandle(offHandle);
 
             BuildBladeFaces(capi, stack, p);
             // 刀身面数量：光栅化时这一部分要按当前刀柄口平面裁掉（刀柄盖住的那段刀身不显示）
@@ -471,6 +477,7 @@ namespace Freeforge
             for (int bi = 0; bi < boxes.Length; bi++)
             {
                 HandleGeometry.HBox b = boxes[bi];
+                if (!showWrap && b.Wrap) continue;
                 for (int ci = 0; ci < 8; ci++)
                     HandleGeometry.BoxCorner(b, xf, yc, zc, ci, out boxX[ci], out boxY[ci], out boxZ[ci]);
 

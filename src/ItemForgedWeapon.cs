@@ -410,6 +410,21 @@ namespace Freeforge
             return true;
         }
 
+        /// <summary>
+        /// 刀身基础数值 + 刀柄/配件增益（HandleBonusApi 结算的那份）。
+        /// 战斗和面板都读这个，基础值仍然是淬火时写进属性的那一套。
+        /// </summary>
+        public static bool StatsTotal(ItemStack stack, out float power, out float range, out float animSpeed)
+        {
+            if (!Stats(stack, out power, out range, out animSpeed)) return false;
+
+            HandleBonus bonus = HandleBonusApi.Of(stack);
+            power = Math.Max(0f, power * bonus.PowerMul);
+            range = Math.Max(0.5f, range + bonus.RangeAdd);
+            animSpeed = Math.Max(0.1f, animSpeed * bonus.AnimMul);
+            return true;
+        }
+
         /// <summary>玩家自定义描述用的属性键。写这个键，物品面板就会多一行；不写就不显示。</summary>
         public const string DescAttr = "ffDesc";
 
@@ -422,11 +437,14 @@ namespace Freeforge
         {
             base.GetHeldItemInfo(inSlot, dsc, world, withDebugInfo);
 
-            if (Stats(inSlot?.Itemstack, out _, out _, out float anim))
+            if (StatsTotal(inSlot?.Itemstack, out _, out _, out float anim))
             {
                 string mul = anim.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
                 dsc.AppendLine(Loc.L("info-attackspeed", mul));
             }
+
+            string handle = HandleBonusApi.Describe(inSlot?.Itemstack);
+            if (!string.IsNullOrEmpty(handle)) dsc.AppendLine(Loc.L("info-handle", handle));
 
             string swing = SwingAnimationSets.CurrentName(inSlot?.Itemstack);
             if (!string.IsNullOrEmpty(swing)) dsc.AppendLine(Loc.L("info-swingset", swing));
@@ -438,13 +456,13 @@ namespace Freeforge
         /// <summary>伤害：按这一把的几何算，不再用 itemtype 里的固定 attackpower。</summary>
         public override float GetAttackPower(ItemStack itemstack)
         {
-            return Stats(itemstack, out float power, out _, out _) ? power : base.GetAttackPower(itemstack);
+            return StatsTotal(itemstack, out float power, out _, out _) ? power : base.GetAttackPower(itemstack);
         }
 
         /// <summary>攻击范围：同样按这一把的长度算。</summary>
         public override float GetAttackRange(IItemStack withItemStack)
         {
-            if (withItemStack is ItemStack stack && Stats(stack, out _, out float range, out _))
+            if (withItemStack is ItemStack stack && StatsTotal(stack, out _, out float range, out _))
             {
                 return range;
             }
@@ -538,7 +556,7 @@ namespace Freeforge
             base.OnHeldAttackStart(slot, byEntity, blockSel, entitySel, ref handling);
 
             if (manager?.ActiveAnimationsByAnimCode == null) return;
-            if (!Stats(slot?.Itemstack, out _, out _, out float mul)) return;
+            if (!StatsTotal(slot?.Itemstack, out _, out _, out float mul)) return;
 
             ScaleHitFreeze(mul);
         }
@@ -605,7 +623,7 @@ namespace Freeforge
 
             IAnimationManager manager = byEntity.AnimManager;
             if (manager?.ActiveAnimationsByAnimCode == null) return;
-            if (!Stats(stack, out _, out _, out float mul)) return;
+            if (!StatsTotal(stack, out _, out _, out float mul)) return;
 
             if (!swings.TryGetValue(byEntity.EntityId, out SwingState state) || state == null)
             {
@@ -674,7 +692,7 @@ namespace Freeforge
         {
             WeaponShape shape = WeaponFormulas.Measure(ItemWorkItem.GetVoxels(stack));
 
-            if (!Stats(stack, out float power, out float range, out float anim))
+            if (!StatsTotal(stack, out float power, out float range, out float anim))
             {
                 return Loc.L("err-hold-weapon");
             }
