@@ -276,6 +276,26 @@
   "msg-bend-recorded": "已记录一段选区弯折 · 待锻打 {0} 段（每段需在武器砧上锤击 {1} 下才生效）",
   "msg-bend-cleared": "已清除未锻打的弯折记录（已生效的弯折保留）",
   "msg-bend-hit": "弯折锻打 {0}/{1}（当前第 1 段，共 {2} 段待锻打）",
-  "msg-bend-forged": "一段弯折已生效，剩余待锻打 {0} 段"
+  "msg-bend-forged": "一段弯折已生效，剩余待锻打 {0} 段",
+  "ui-handle-title": "组装手柄 · 选择位置",
+  "ui-handle-hint": "左键拖动刀柄自由移动（长度/上下/前后） · Ctrl+左键拖动旋转刀柄（Shift 滚转） · 点击刀身定套入深度 · 右键拖动转视角 / 单击复位 · 滚轮缩放",
+  "ui-handle-stat": "刀柄口 X={0:0.##}（套入 {1:0}%） · 偏移 Y={2:0.##} Z={3:0.##} 体素 · 旋转 X={4:0}° Y={5:0}° Z={6:0}°",
+  "ui-handle-btn-reset": "贴齐刀柄端",
+  "ui-handle-btn-xm": "X−",
+  "ui-handle-btn-xp": "X+",
+  "ui-handle-btn-ym": "Y↓",
+  "ui-handle-btn-yp": "Y↑",
+  "ui-handle-btn-zm": "Z−",
+  "ui-handle-btn-zp": "Z+",
+  "ui-handle-btn-rxm": "绕X −5°",
+  "ui-handle-btn-rxp": "绕X +5°",
+  "ui-handle-btn-rym": "绕Y −5°",
+  "ui-handle-btn-ryp": "绕Y +5°",
+  "ui-handle-btn-rzm": "绕Z −5°",
+  "ui-handle-btn-rzp": "绕Z +5°",
+  "ui-handle-btn-ok": "确认组装",
+  "msg-handle-moved": "刀柄位置已更新：X={0:0.##}",
+  "err-handle-billet": "只能给已淬火（或已装柄）的胚料调整刀柄位置。",
+  "err-handle-stage": "还没到装手柄这一步：先淬火并开刃打磨，再装手柄。"
 }
 

@@ -130,6 +130,30 @@ namespace Freeforge
     {
     }
 
+    /// <summary>服务端让客户端弹出刀柄组装位置 3D 预览界面（淬火后对着空气右键装柄时）。</summary>
+    [ProtoContract]
+    public class OpenHandleUiMessage : INetworkMessage
+    {
+    }
+
+    /// <summary>玩家在 3D 预览里选定的刀柄位置/偏移/旋转（位置单位：体素，0 = 贴齐刀柄端；角度：度）。</summary>
+    [ProtoContract]
+    public class WeaponHandleMessage : INetworkMessage
+    {
+        [ProtoMember(1)]
+        public float X { get; set; }
+        [ProtoMember(2)]
+        public float Y { get; set; }
+        [ProtoMember(3)]
+        public float Z { get; set; }
+        [ProtoMember(4)]
+        public float RX { get; set; }
+        [ProtoMember(5)]
+        public float RY { get; set; }
+        [ProtoMember(6)]
+        public float RZ { get; set; }
+    }
+
     public class ForgeDemoClientMod : ModSystem
     {
         public override void StartClientSide(ICoreClientAPI api)
@@ -148,10 +172,13 @@ namespace Freeforge
                 .RegisterMessageType(typeof(OpenThinPickerMessage))
                 .RegisterMessageType(typeof(WeaponSectionMessage))
                 .RegisterMessageType(typeof(OpenRefineUiMessage))
+                .RegisterMessageType(typeof(OpenHandleUiMessage))
+                .RegisterMessageType(typeof(WeaponHandleMessage))
                 .SetMessageHandler<WeaponPoseMessage>(msg => WeaponPose.OnMessage(api, msg))
                 .SetMessageHandler<RefineSyncMessage>(msg => OnRefineSync(api, msg))
                 .SetMessageHandler<OpenSwingPickerMessage>(msg => ForgeDemoClient.OpenSwingPicker(api))
                 .SetMessageHandler<OpenRefineUiMessage>(msg => ForgeDemoClient.OpenRefineUi(api))
+                .SetMessageHandler<OpenHandleUiMessage>(msg => ForgeDemoClient.OpenHandleUi(api))
                 .SetMessageHandler<OpenThinPickerMessage>(msg => ForgeDemoClient.OpenThinPicker(api, msg?.Current ?? 1f));
 
             api.ChatCommands.Create("refineui")
@@ -159,6 +186,14 @@ namespace Freeforge
                 .HandleWith(_ =>
                 {
                     ForgeDemoClient.OpenRefineUi(api);
+                    return TextCommandResult.Success();
+                });
+
+            api.ChatCommands.Create("handleui")
+                .WithDescription("打开刀柄组装位置 3D 预览（手持已淬火/已装柄胚料时）")
+                .HandleWith(_ =>
+                {
+                    ForgeDemoClient.OpenHandleUi(api);
                     return TextCommandResult.Success();
                 });
 
@@ -230,6 +265,7 @@ namespace Freeforge
     {
         private static GuiDialogWeaponName currentDialog;
         private static GuiDialogRefine refineDialog;
+        private static GuiDialogHandle handleDialog;
         private static GuiDialogSwingPick swingDialog;
         private static int swingOpenRetry;
 
@@ -313,6 +349,49 @@ namespace Freeforge
             {
                 capi.Logger.Warning("[freeforge] 精修面板打开失败: " + e);
                 capi.ShowChatMessage("精修面板打开失败：" + e.Message);
+            }
+        }
+
+        /// <summary>打开刀柄组装位置 3D 预览；手上得是已淬火/已装柄的胚料。</summary>
+        public static void OpenHandleUi(ICoreClientAPI capi)
+        {
+            ItemStack stack = capi.World?.Player?.InventoryManager?.ActiveHotbarSlot?.Itemstack;
+            if (stack == null || !ForgeDemo.IsBillet(stack))
+            {
+                capi.ShowChatMessage(Loc.L("err-handle-billet"));
+                return;
+            }
+
+            int stage = ForgeDemo.GetStage(stack);
+            if (stage != ForgeDemo.StageQuenched && stage != ForgeDemo.StageHandled)
+            {
+                capi.ShowChatMessage(Loc.L("err-handle-stage"));
+                return;
+            }
+            if (WeaponMeshBuilder.VoxelsOf(stack) == null)
+            {
+                capi.ShowChatMessage(Loc.L("err-refine-novoxels"));
+                return;
+            }
+            if (handleDialog != null && handleDialog.IsOpened()) return;
+
+            try
+            {
+                handleDialog = new GuiDialogHandle(capi, stack, t =>
+                {
+                    capi.Network.GetChannel(ForgeDemo.ChannelName)
+                        .SendPacket(new WeaponHandleMessage
+                        {
+                            X = t.X, Y = t.Y, Z = t.Z,
+                            RX = t.RX, RY = t.RY, RZ = t.RZ
+                        });
+                });
+                handleDialog.TryOpen();
+            }
+            catch (Exception e)
+            {
+                capi.Logger.Warning("[freeforge] 装柄界面打开失败: " + e);
+                capi.ShowChatMessage("装柄界面打开失败：" + e.Message);
             }
         }
 

@@ -1741,8 +1741,19 @@ namespace Freeforge
             };
 
             var edgeCols = new Dictionary<long, List<PlaneCut.Plane>>();
+            // 裁切平面换算到子格单位（1 体素 = 4 子格），给刀尖外轮廓推算用
+            List<PlaneCut.Plane> edgeCutPlanes = null;
+            if (cutPlanes != null)
+            {
+                edgeCutPlanes = new List<PlaneCut.Plane>(cutPlanes.Count);
+                for (int k = 0; k < cutPlanes.Count; k++)
+                {
+                    PlaneCut.Plane cp = cutPlanes[k];
+                    edgeCutPlanes.Add(new PlaneCut.Plane { Nx = cp.Nx, Ny = 0f, Nz = cp.Nz, D = cp.D * 64f });
+                }
+            }
             List<EdgeBevel.EdgePlan> edgePlans = EdgeBevel.PlansFromStack(stack, p.Voxels, p, solidFn,
-                0f, 0f, dx * 4f, dz * 4f);
+                0f, 0f, dx * 4f, dz * 4f, edgeCutPlanes);
             bool edgeOn = edgePlans != null && edgePlans.Count > 0;
             if (edgeOn)
             {

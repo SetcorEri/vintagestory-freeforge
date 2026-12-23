@@ -2862,19 +2862,42 @@ else
                 if (hasLivePlane && livePlane.Signed(xs, 0f, zs) < -1e-4f) return false;
                 return true;
             };
-            // 开刃：支持多条刃线（每条用各自的开刃侧），刀尖过渡线只挂在第一条主体刃线上
+            // 开刃：支持多条刃线（每条用各自的开刃侧）；刀尖过渡线挂到离它最近的那条有效刃线上，
+            // 不能写死第 0 条（第 0 条可能宽度为 0 被丢掉，刀尖那段就整段没了）—— 与手持网格 EdgeBevel.PlansFromStack 保持一致
             var edgePlans = new System.Collections.Generic.List<EdgeBevel.EdgePlan>();
             List<float[]> edgeList = src.Edges;
+            var edgeLines = new System.Collections.Generic.List<EdgeBevel.Line>(edgeList.Count);
+            var edgeWidths = new System.Collections.Generic.List<float>(edgeList.Count);
             for (int i = 0; i < edgeList.Count; i++)
             {
-                int eside = src.EdgeSideAt(i);
-                if (eside == 0) continue;
-                EdgeBevel.Line eline = EdgeBevel.MakeLine(edgeList[i], eside);
-                if (!eline.Valid) continue;
-                float edgeWidth = EdgeBevel.ComputeWidth(eline, psolid);
-                if (edgeWidth <= 0.05f) continue;
-                EdgeBevel.EdgePlan eplan = EdgeBevel.BuildPlan(eline, edgeWidth,
-                    i == 0 ? src.TipLine : null, psolid, 0f, 0f, gw, gh);
+                int es = src.EdgeSideAt(i);
+                EdgeBevel.Line el = es != 0 ? EdgeBevel.MakeLine(edgeList[i], es) : default;
+                float ew = el.Valid ? EdgeBevel.ComputeWidth(el, psolid) : 0f;
+                edgeLines.Add(el);
+                edgeWidths.Add(ew);
+            }
+            int tipAt = -1;
+            float[] tipPts = src.TipLine;
+            if (tipPts != null && tipPts.Length >= 4)
+            {
+                float bestTip = float.MaxValue;
+                for (int i = 0; i < edgeLines.Count; i++)
+                {
+                    if (!edgeLines[i].Valid || edgeWidths[i] <= 0.05f) continue;
+                    float d = Math.Min(EdgeBevel.DistToLineSegment(edgeLines[i], tipPts[0], tipPts[1]),
+                                       EdgeBevel.DistToLineSegment(edgeLines[i], tipPts[2], tipPts[3]));
+                    if (d < bestTip) { bestTip = d; tipAt = i; }
+                }
+                if (bestTip > 36f) tipAt = -1;
+            }
+            var previewCuts = new System.Collections.Generic.List<PlaneCut.Plane>(renderPlanes.Count + 1);
+            previewCuts.AddRange(renderPlanes);
+            if (hasLivePlane) previewCuts.Add(livePlane);
+            for (int i = 0; i < edgeLines.Count; i++)
+            {
+                if (!edgeLines[i].Valid || edgeWidths[i] <= 0.05f) continue;
+                EdgeBevel.EdgePlan eplan = EdgeBevel.BuildPlan(edgeLines[i], edgeWidths[i],
+                    i == tipAt ? tipPts : null, psolid, 0f, 0f, gw, gh, previewCuts);
                 if (eplan.Valid) edgePlans.Add(eplan);
             }
             float yBotSub = 0f, yTopSub = src.ThkSub;

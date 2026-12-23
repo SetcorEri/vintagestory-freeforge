@@ -441,15 +441,11 @@ namespace Freeforge
                     return true;
                 }
 
-                if (api.Side != EnumAppSide.Server) return true;
-
-                offStack.StackSize--;
-                if (offStack.StackSize <= 0) off.Itemstack = null;
-                off.MarkDirty();
-
-                SetStage(stack, StageHandled);
-                slot.MarkDirty();
-                Tell(player, Loc.L("demo-handle-done"));
+                // 不直接扣木棍：先让客户端弹 3D 预览选位界面，玩家确认位置后才真正装柄（见 OnHandleMessage）
+                if (api.Side == EnumAppSide.Server && player is IServerPlayer sp && ServerApi != null)
+                {
+                    ServerApi.Network.GetChannel(ChannelName).SendPacket(new OpenHandleUiMessage(), sp);
+                }
                 return true;
             }
 
@@ -603,6 +599,8 @@ namespace Freeforge
                                            WeaponRefine.TrimGrindDoneAttr, WeaponRefine.EdgeGrindDoneAttr,
                                            WeaponGeometry.ThinAttr,
                                            WeaponSections.Attr, WeaponSections.AttrVer,
+                                           HandleGeometry.Attr, HandleGeometry.AttrY, HandleGeometry.AttrZ,
+                                           HandleGeometry.AttrRX, HandleGeometry.AttrRY, HandleGeometry.AttrRZ,
                                            ItemForgedWeapon.FlipAttr })
             {
                 IAttribute attr = billet.Attributes[key];
@@ -816,12 +814,15 @@ namespace Freeforge
                 .RegisterMessageType(typeof(OpenThinPickerMessage))
                 .RegisterMessageType(typeof(WeaponSectionMessage))
                 .RegisterMessageType(typeof(OpenRefineUiMessage))
+                .RegisterMessageType(typeof(OpenHandleUiMessage))
+                .RegisterMessageType(typeof(WeaponHandleMessage))
                 .SetMessageHandler<WeaponNameMessage>(OnNameMessage)
                 .SetMessageHandler<RefineStrokeMessage>(OnRefineStrokeMessage)
                 .SetMessageHandler<WeaponSwingMessage>(OnSwingMessage)
                 .SetMessageHandler<WeaponThinMessage>(OnThinMessage)
                 .SetMessageHandler<WeaponSectionMessage>(OnSectionMessage)
-                .SetMessageHandler<WeaponPoseAdjustMessage>(OnPoseAdjustMessage);
+                .SetMessageHandler<WeaponPoseAdjustMessage>(OnPoseAdjustMessage)
+                .SetMessageHandler<WeaponHandleMessage>(OnHandleMessage);
 
             // 不管用的是水方块、水桶还是水缸，只要凉到 20 度就把胚料换成武器
             api.Event.RegisterGameTickListener(QuenchCheckTick, 100);
@@ -942,6 +943,74 @@ namespace Freeforge
 
             // 刚生成成品就弹一次挥砍动作选择；玩家不选就保持武器自带动作
             ServerApi.Network.GetChannel(ChannelName).SendPacket(new OpenSwingPickerMessage(), player);
+        }
+
+        /// <summary>
+        /// 3D 预览里确认的刀柄位置：淬火后首次装柄会扣掉副手一根木棍并进入"已装柄"阶段；
+        /// 已装柄的胚料再提交只更新位置（不重复扣木棍）。
+        /// </summary>
+        private static void OnHandleMessage(IServerPlayer player, WeaponHandleMessage msg)
+        {
+            if (player?.InventoryManager == null) return;
+
+            ItemSlot slot = player.InventoryManager.ActiveHotbarSlot;
+            ItemStack stack = slot?.Itemstack;
+            if (!IsBillet(stack)) return;
+
+            int stage = GetStage(stack);
+            if (stage != StageQuenched && stage != StageHandled) return;
+
+            byte[,,] voxels = WeaponMeshBuilder.VoxelsOf(stack);
+            if (voxels == null) return;
+
+            WeaponGeometry.Packed p = WeaponGeometry.Pack(voxels,
+                stack.Attributes.GetInt(ItemForgedWeapon.FlipAttr, 0), WeaponMeshBuilder.SizeFor(stack));
+            if (!p.Valid) return;
+
+            float x = HandleGeometry.ClampX(p, msg?.X ?? HandleGeometry.DefaultX);
+            HandleGeometry.HXform hx = HandleGeometry.Clamp(p, new HandleGeometry.HXform
+            {
+                X = x,
+                Y = msg?.Y ?? 0f,
+                Z = msg?.Z ?? 0f,
+                RX = msg?.RX ?? 0f,
+                RY = msg?.RY ?? 0f,
+                RZ = msg?.RZ ?? 0f
+            });
+
+            if (stage == StageQuenched)
+            {
+                if (stack.Attributes.GetInt(WeaponRefine.EdgeGrindDoneAttr, 0) <= 0)
+                {
+                    Tell(player, Loc.L("demo-need-first", Loc.L("demo-step-sharp")));
+                    return;
+                }
+
+                ItemSlot off = player.InventoryManager.OffhandHotbarSlot;
+                ItemStack offStack = off?.Itemstack;
+                bool offIsStick = offStack != null
+                    && string.Equals(offStack.Collectible?.Code?.Domain, "game", StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(offStack.Collectible?.Code?.Path, "stick", StringComparison.OrdinalIgnoreCase);
+                if (!offIsStick)
+                {
+                    Tell(player, Loc.L("demo-need-stick"));
+                    return;
+                }
+
+                offStack.StackSize--;
+                if (offStack.StackSize <= 0) off.Itemstack = null;
+                off.MarkDirty();
+
+                SetStage(stack, StageHandled);
+            }
+
+            HandleGeometry.Save(stack, hx);
+            x = hx.X;
+            slot.MarkDirty();
+            SendRefineSync(player, stack);
+
+            if (stage == StageQuenched) Tell(player, Loc.L("demo-handle-done"));
+            else ServerApi?.SendIngameError(player, "freeforge-forge", Loc.L("msg-handle-moved", x));
         }
 
         /// <summary>让客户端把精修面板打开（/refineui 与热键都走这里）。</summary>

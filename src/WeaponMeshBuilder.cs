@@ -148,10 +148,12 @@ namespace Freeforge
             string metal = stack.Collectible?.Variant?["metal"] ?? "unknown";
             int flip = stack.Attributes.GetInt(ItemForgedWeapon.FlipAttr, 0);
             int mirror = stack.Attributes.GetInt(WeaponGeometry.MirrorAttr, -1);
-            return string.Format("ffmesh-{0}-{1}-{2}-f{3}-s{4:0.###}-{5}-r{6}-{7}-{8}-m{9}-t{11:0.###}-a{10}-c{12}",
+            // 刀柄（是否有 + 位置/偏移/旋转）也要进键：换位置后网格必须重建
+            string handleSig = HandleGeometry.HasHandle(stack) ? HandleGeometry.RawSigOf(stack) : "n";
+            return string.Format("ffmesh-{0}-{1}-{2}-f{3}-s{4:0.###}-{5}-r{6}-{7}-{8}-m{9}-t{11:0.###}-a{10}-c{12}-h{13}",
                 code, metal, Hash(voxels), flip, size, ModeOf(stack), RevOf(stack), StrokeSig(stack), EdgeSig(stack), mirror,
                 anchorToHand ? 1 : 0, WeaponGeometry.ThinTargetOf(stack),
-                WeaponBalance.Cfg?.refine?.cubeRender == false ? 0 : 1);
+                WeaponBalance.Cfg?.refine?.cubeRender == false ? 0 : 1, handleSig);
         }
 
         /// <summary>
@@ -259,14 +261,18 @@ namespace Freeforge
                 stack.Attributes.GetInt(ItemForgedWeapon.FlipAttr, 0), size);
             if (!p.Valid) return null;
 
-            MeshData mesh = WeaponGeometry.Build(capi, stack, voxels, ModeOf(stack), size);
+            MeshData mesh = BuildBlade(capi, stack, voxels, p);
             if (mesh == null) return null;
 
-            // 平面切割：方块外观（smooth）那条路在 EmitVoxelBoxes 里已经"先裁后转"处理过了，
-            // 这里不能再按模型坐标裁一遍（转过角度的分区会被再切一刀，看着像形变）
-            if (ModeOf(stack) != WeaponGeometry.ModeSmooth)
-                mesh = ApplyPlaneCuts(capi, stack, mesh);
-            if (mesh == null) return null;
+            // 刀柄：和刀身同一坐标系的独立网格，整体缩放/平移之前并进来
+            bool hasHandle = HandleGeometry.HasHandle(stack);
+            HandleGeometry.HXform hx = default;
+            if (hasHandle)
+            {
+                hx = HandleGeometry.Of(stack, p);
+                MeshData handleMesh = HandleGeometry.BuildMesh(capi, stack, p, hx);
+                if (handleMesh != null) mesh.AddMeshData(handleMesh);
+            }
 
             // ItemWorkItem.GenMesh 的坐标约定是死的：每个体素占 1/16 格，
             //   x 从 0 起、z 从 0 起、y 从 0.625 起（y 是厚度方向）
@@ -297,12 +303,55 @@ namespace Freeforge
             float sz0 = 0f;
             float sz1 = p.Wid / 16f;
 
-            mesh.Translate(
-                TargetXMin,
-                TargetYC - (sy0 + sy1) * 0.5f * s,
-                TargetZC - (sz0 + sz1) * 0.5f * s);
+            // 有刀柄时握点挪到刀柄中点（按刀柄当前的偏移/旋转一起算）：
+            // 刀柄套得越深、挪到哪，刀身相对手就跟着让位，手永远握在刀柄中点上
+            float xAnchor = TargetXMin;
+            float yAnchor = TargetYC - (sy0 + sy1) * 0.5f * s;
+            float zAnchor = TargetZC - (sz0 + sz1) * 0.5f * s;
+            if (hasHandle)
+            {
+                HandleGeometry.GripWorldVox(hx, p.Thk * 0.5f, p.Wid * 0.5f,
+                    out float gx, out float gy, out float gz);
+                xAnchor = TargetXMin - gx / 16f * s;
+                yAnchor = TargetYC - (0.625f + gy / 16f) * s;
+                zAnchor = TargetZC - gz / 16f * s;
+            }
+
+            mesh.Translate(xAnchor, yAnchor, zAnchor);
 
             return mesh;
+        }
+
+        /// <summary>
+        /// 刀身本体网格（原始打包坐标，未缩放未平移、不含刀柄）：平滑/方块、精修裁切、
+        /// 分区旋转、开刃斜面、敲薄全在这一步里生效。手持网格与 3D 预览共用这一份，
+        /// 预览看到的就是手上和摆放时真正的样子。
+        /// </summary>
+        private static MeshData BuildBlade(ICoreClientAPI capi, ItemStack stack, byte[,,] voxels,
+            WeaponGeometry.Packed p)
+        {
+            MeshData mesh = WeaponGeometry.Build(capi, stack, voxels, ModeOf(stack), SizeFor(stack));
+            if (mesh == null) return null;
+
+            // 平面切割：方块外观（smooth）那条路在 EmitVoxelBoxes 里已经"先裁后转"处理过了，
+            // 这里不能再按模型坐标裁一遍（转过角度的分区会被再切一刀，看着像形变）
+            if (ModeOf(stack) != WeaponGeometry.ModeSmooth)
+                mesh = ApplyPlaneCuts(capi, stack, mesh);
+            return mesh;
+        }
+
+        /// <summary>
+        /// 给装柄 3D 预览用：刀身最终外观（含旋转/裁切/开刃），原始打包坐标，
+        /// 单位方块（x 从 0 起、y 从 0.625 起、z 从 0 起，1 体素 = 1/16 格）。
+        /// </summary>
+        public static MeshData BuildBladePreview(ICoreClientAPI capi, ItemStack stack, byte[,,] voxels)
+        {
+            if (capi == null || stack == null || voxels == null) return null;
+            float size = SizeFor(stack);
+            WeaponGeometry.Packed p = WeaponGeometry.Pack(voxels,
+                stack.Attributes.GetInt(ItemForgedWeapon.FlipAttr, 0), size);
+            if (!p.Valid) return null;
+            return BuildBlade(capi, stack, voxels, p);
         }
 
         /// <summary>

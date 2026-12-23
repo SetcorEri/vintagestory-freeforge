@@ -47,11 +47,15 @@ namespace Freeforge
         {
             public bool Valid;
             public Line MainLn;      // 主体刃线
-            public Line TipLn;       // 刀尖刃线：从折角 J 指向刀尖另一端
+            public Line TipLn;       // 刀尖刃线：过渡线（刀尖新轮廓）向内平行偏移一个刃面宽度
+            public Line TipEdge;     // 刀尖过渡线本身（刀尖新轮廓 / 刃口，外法线朝外）
             public bool HasTip;
             public float Width;      // 统一刃面宽度（子格）：刃线到刃边缘线的垂直距离
             public float MainTMin, MainTMax;   // 主体段纵向生效范围
-            public float TipTMin, TipTMax;     // 刀尖段纵向生效范围
+            public float TipTMin, TipTMax;     // 刀尖段纵向生效范围（没有轮廓裁切时的回退：直接用画出来的过渡线）
+            public float[] TipSegs;            // 刀尖刃口真实外轮廓（多条裁切拼出来的折线弧）：每 6 个数 x0,z0,x1,z1 + 外法线 nx,nz
+            public float[][] TipFans;          // 每段衔接处（主体刃边缘线→第一段、相邻两段之间）的圆弧小平面：
+                                               // 每组 [圆心x, 圆心z, 门限半径, 然后每 6 个数一条弦 x0,z0,x1,z1,外法线nx,nz]
         }
 
         public static Line MakeSegment(float x0, float z0, float x1, float z1, int side)
@@ -142,7 +146,8 @@ namespace Freeforge
         }
 
         public static EdgePlan BuildPlan(in Line baseLn, float baseWidth, float[] tipPts,
-            SolidFn solid, float minX, float minZ, float maxX, float maxZ)
+            SolidFn solid, float minX, float minZ, float maxX, float maxZ,
+            List<PlaneCut.Plane> cutPlanes = null)
         {
             var plan = new EdgePlan
             {
@@ -217,22 +222,235 @@ namespace Freeforge
             float joinT = (jx - baseLn.X0) * baseLn.Dx + (jz - baseLn.Z0) * baseLn.Dz;
             if (joinT < 0f) joinT = 0f; else if (joinT > baseLn.Len) joinT = baseLn.Len;
 
-            // 折角在折线内侧共用同一片坡面：两段各用自己的刃线 + 平移同样宽度的刃边缘线，
-            // 折角一侧不设纵向限制、让两张平面自然在角平分线处相交成一条棱（不留缝、不多出三角面）；
-            // 只限制两段各自的远端，平面不会越过刀尖端点或刃线另一端去切刀背。
+            // 刀尖过渡线画的是刀尖这段的刃口（刃面外缘 / 刀尖轮廓）：
+            // 刀尖就收在这条线上，刃面边缘与刃线平行（同一刃面宽度的平行线），
+            // 所以刀尖段的刃线要从这条线沿内法线缩进一个刃面宽度，刃面是两条平行线之间的等宽带；
+            // 不能拿过渡线本身当刃线再往外扩——那样会把整个刀尖角一刀切平成一大块斜面，刃尖就没了。
+            float iw = Math.Max(0.1f, baseWidth);
+            Line tipCrease = tipLn;
+            tipCrease.X0 = tipLn.X0 - tipLn.Nx * iw;
+            tipCrease.Z0 = tipLn.Z0 - tipLn.Nz * iw;
+            if (!tipCrease.Valid) return plan;
+
+            // 刀尖外轮廓可能不是一刀切出来的：为了近似圆弧，玩家会用好几刀拼出折线弧（ffCutHist 里有多条裁切），
+            // 所以不能拿玩家画的那一条过渡线当刃口——它和真实外形对不上。
+            // 这里用「料坯矩形 ∩ 各个竖直裁切平面」把刀尖附近真实外轮廓精确求成凸多边形，
+            // 挑出刃口那一侧的轮廓段，逐段按同一套「刃口线 + 向内平移一个刃面宽度」生成解析坡面，
+            // 段与段之间（以及主体刃边缘线到第一段之间）的折角用一小圈圆弧弦磨圆，不会有硬棱和多出来的几何面；
+            // 本来就没有轮廓裁切（或裁切和体素对不上）时，回退到画出来的那条过渡线。
             plan.MainTMin = 0f; plan.MainTMax = baseLn.Len;
             if (joinT <= baseLn.Len * 0.5f) plan.MainTMin = float.NegativeInfinity;  // 折角在起点一侧
             else plan.MainTMax = float.PositiveInfinity;                            // 折角在终点一侧
-            plan.TipLn = tipLn;
+            plan.TipLn = tipCrease;
+            plan.TipEdge = tipLn;
             plan.TipTMin = float.NegativeInfinity;
             plan.TipTMax = tlen;
             plan.HasTip = true;
+
+            // 整块料坯矩形 ∩ 各个裁切平面 = 外轮廓凸多边形。
+            // 料坯如果是整矩形、刀尖圆弧靠多刀裁切拼出来的，这里得到的就是精确外形；
+            // 只在刀尖附近（画出来的过渡线周围）验证轮廓边是否和实体一致，别处（比如刀身/柄部体素本来就不是矩形）不参与。
+            float reach = Math.Max(14f, plan.Width * 4f + 4f);
+            float vx0 = Math.Min(x0, x1) - reach, vz0 = Math.Min(z0, z1) - reach;
+            float vx1 = Math.Max(x0, x1) + reach, vz1 = Math.Max(z0, z1) + reach;
+            List<Line> outline = null;
+            if (cutPlanes != null && cutPlanes.Count > 0)
+                outline = OutlineFromPlanes(solid, minX, minZ, maxX, maxZ, cutPlanes, vx0, vz0, vx1, vz1);
+            if (outline != null && outline.Count >= 3)
+            {
+                // 主体刃口（与主体刃线平行的那条外轮廓）一侧往前数、连续的几段就是刀尖的刃口（从折角数向刀尖）
+                int n = outline.Count;
+                int mainIdx = -1;
+                float bestDot = 0.9f;
+                for (int i = 0; i < n; i++)
+                {
+                    float d = outline[i].Nx * baseLn.Nx + outline[i].Nz * baseLn.Nz;
+                    if (d > bestDot) { bestDot = d; mainIdx = i; }
+                }
+                var chosen = new List<Line>();
+                if (mainIdx >= 0)
+                {
+                    for (int k = 1; k < n; k++)
+                    {
+                        Line e = outline[(mainIdx - k + n * 2) % n];
+                        float d = e.Nx * baseLn.Nx + e.Nz * baseLn.Nz;
+                        bool bevelSide = d > 0.45f && d < 0.9995f && e.Len > 0.4f;
+                        if (bevelSide) chosen.Add(e);
+                        else if (chosen.Count > 0) break;
+                    }
+                }
+                if (chosen.Count > 0)
+                {
+                    plan.TipSegs = new float[chosen.Count * 6];
+                    for (int i = 0; i < chosen.Count; i++)
+                    {
+                        Line e = chosen[i];
+                        plan.TipSegs[i * 6] = e.X0;
+                        plan.TipSegs[i * 6 + 1] = e.Z0;
+                        plan.TipSegs[i * 6 + 2] = e.X0 + e.Dx * e.Len;
+                        plan.TipSegs[i * 6 + 3] = e.Z0 + e.Dz * e.Len;
+                        plan.TipSegs[i * 6 + 4] = e.Nx;
+                        plan.TipSegs[i * 6 + 5] = e.Nz;
+                    }
+                    // 折角圆弧：半径取刃面宽度，弦数按转角大小取（每 6° 一条弦）
+                    float rc = plan.Width;
+                    var fans = new List<float[]>();
+                    Line mainThin = OffsetLine(baseLn, plan.Width);
+                    AddFan(fans, mainThin, chosen[0], rc);
+                    for (int i = 1; i < chosen.Count; i++) AddFan(fans, chosen[i - 1], chosen[i], rc);
+                    if (fans.Count > 0) plan.TipFans = fans.ToArray();
+                }
+            }
             return plan;
+        }
+
+/// <summary>
+        /// 由料坯矩形 + 若干竖直裁切平面（刀口历史）精确求出刀尖附近的外轮廓凸多边形（逆时针），每条边给出外法线。
+        /// 求完拿实体函数验证一遍（每条边内侧在料里、外侧不在料里），对不上就返回 null 走回退逻辑。
+        /// </summary>
+        private static List<Line> OutlineFromPlanes(SolidFn solid, float minX, float minZ, float maxX, float maxZ,
+            List<PlaneCut.Plane> planes, float vx0, float vz0, float vx1, float vz1)
+        {
+            float rx0 = minX, rz0 = minZ, rx1 = maxX, rz1 = maxZ;
+            if (rx1 - rx0 < 1f || rz1 - rz0 < 1f) return null;
+            var poly = new List<float[]>
+            {
+                new float[] { rx0, rz0 }, new float[] { rx1, rz0 },
+                new float[] { rx1, rz1 }, new float[] { rx0, rz1 }
+            };
+            for (int pi = 0; pi < planes.Count && poly.Count > 0; pi++)
+                poly = ClipPoly(poly, planes[pi]);
+            if (poly.Count < 3) return null;
+            // 去重 + 定朝向（逆时针，面积 > 0）
+            var pts = new List<float[]>();
+            for (int i = 0; i < poly.Count; i++)
+            {
+                float[] p = poly[i];
+                if (pts.Count > 0)
+                {
+                    float[] q = pts[pts.Count - 1];
+                    if (Math.Abs(p[0] - q[0]) < 0.02f && Math.Abs(p[1] - q[1]) < 0.02f) continue;
+                }
+                pts.Add(p);
+            }
+            if (pts.Count > 1)
+            {
+                float[] f = pts[0], l = pts[pts.Count - 1];
+                if (Math.Abs(f[0] - l[0]) < 0.02f && Math.Abs(f[1] - l[1]) < 0.02f) pts.RemoveAt(pts.Count - 1);
+            }
+            int pn = pts.Count;
+            if (pn < 3) return null;
+            double area = 0;
+            for (int i = 0; i < pn; i++)
+            {
+                float[] a = pts[i], b = pts[(i + 1) % pn];
+                area += (double)a[0] * b[1] - (double)b[0] * a[1];
+            }
+            if (area < 0) { pts.Reverse(); area = -area; }
+            if (area < 4.0) return null;
+
+            var result = new List<Line>(pn);
+            for (int i = 0; i < pn; i++)
+            {
+                float[] a = pts[i], b = pts[(i + 1) % pn];
+                float ex = b[0] - a[0], ez = b[1] - a[1];
+                float el = (float)Math.Sqrt(ex * ex + ez * ez);
+                if (el < 0.05f) continue;
+                float dx = ex / el, dz = ez / el;
+                float nx = dz, nz = -dx;   // 逆时针多边形：外法线 = (dz, -dx)
+                if (el > 0.3f)
+                {
+                    float mx = (a[0] + b[0]) * 0.5f, mz = (a[1] + b[1]) * 0.5f;
+                    bool inWindow = mx >= vx0 && mx <= vx1 && mz >= vz0 && mz <= vz1;
+                    if (solid != null && inWindow)
+                    {
+                        if (!solid(mx - nx * 0.35f, mz - nz * 0.35f)) return null;
+                        if (solid(mx + nx * 0.35f, mz + nz * 0.35f)) return null;
+                    }
+                }
+                result.Add(new Line
+                {
+                    Valid = true,
+                    X0 = a[0], Z0 = a[1], Dx = dx, Dz = dz, Len = el,
+                    Nx = nx, Nz = nz
+                });
+            }
+            return result;
+        }
+
+        /// <summary>凸多边形按竖直平面裁切（保留 Signed >= 0 一侧，Sutherland-Hodgman）。</summary>
+        private static List<float[]> ClipPoly(List<float[]> poly, PlaneCut.Plane pl)
+        {
+            var outp = new List<float[]>();
+            int n = poly.Count;
+            for (int i = 0; i < n; i++)
+            {
+                float[] a = poly[i], b = poly[(i + 1) % n];
+                float sa = pl.Signed(a[0], 0f, a[1]);
+                float sb = pl.Signed(b[0], 0f, b[1]);
+                bool ina = sa >= -1e-4f, inb = sb >= -1e-4f;
+                if (ina) outp.Add(a);
+                if (ina != inb)
+                {
+                    float den = sa - sb;
+                    if (Math.Abs(den) < 1e-9f) continue;
+                    float t = sa / den;
+                    outp.Add(new float[] { a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t });
+                }
+            }
+            return outp;
+        }
+
+
+        /// <summary>
+        /// 两条相邻刃边缘线（thin 线）交接处的圆弧化：圆心对两条线距离都是 rc，圆弧拆成若干弦平面
+        /// （每 6° 一条弦），这样刃面宽度处处相等、刃面朝向连续变化，不会留下硬棱/三角面。
+        /// </summary>
+        private static void AddFan(List<float[]> fans, in Line la, in Line lb, float rc)
+        {
+            if (fans == null || !la.Valid || !lb.Valid || rc <= 0.05f) return;
+            double dv = (double)la.Dx * lb.Dz - (double)la.Dz * lb.Dx;
+            if (Math.Abs(dv) < 1e-4) return;
+            double t = ((lb.X0 - la.X0) * (double)lb.Dz - (lb.Z0 - la.Z0) * (double)lb.Dx) / dv;
+            float vx = la.X0 + la.Dx * (float)t, vz = la.Z0 + la.Dz * (float)t;
+            float dot = la.Nx * lb.Nx + la.Nz * lb.Nz;
+            if (dot < 0.5f) return;   // 转角超过 60° 的尖角不磨圆（刀尖本身要尖）
+            float bx = la.Nx + lb.Nx, bz = la.Nz + lb.Nz;
+            float bl = (float)Math.Sqrt(bx * bx + bz * bz);
+            if (bl < 1e-4f) return;
+            bx /= bl; bz /= bl;
+            float cosHalf = la.Nx * bx + la.Nz * bz;
+            if (cosHalf < 0.2f) return;
+            float cx = vx - bx * (rc / cosHalf), cz = vz - bz * (rc / cosHalf);
+            float a0 = (float)Math.Atan2(la.Nz, la.Nx);
+            float a1 = (float)Math.Atan2(lb.Nz, lb.Nx);
+            float dd = a1 - a0;
+            while (dd > Math.PI) dd -= (float)(Math.PI * 2.0);
+            while (dd < -Math.PI) dd += (float)(Math.PI * 2.0);
+            if (Math.Abs(dd) < 0.005f) return;
+            int K = (int)Math.Ceiling(Math.Abs(dd) / 0.10472f);   // 每 6° 一条弦
+            if (K < 2) K = 2;
+            if (K > 14) K = 14;
+            var grp = new float[3 + K * 6];
+            grp[0] = cx; grp[1] = cz; grp[2] = rc + 0.5f;
+            for (int k = 0; k < K; k++)
+            {
+                float t0 = a0 + dd * k / K, t1 = a0 + dd * (k + 1) / K, tm = (t0 + t1) * 0.5f;
+                int o = 3 + k * 6;
+                grp[o] = cx + rc * (float)Math.Cos(t0);
+                grp[o + 1] = cz + rc * (float)Math.Sin(t0);
+                grp[o + 2] = cx + rc * (float)Math.Cos(t1);
+                grp[o + 3] = cz + rc * (float)Math.Sin(t1);
+                grp[o + 4] = (float)Math.Cos(tm);
+                grp[o + 5] = (float)Math.Sin(tm);
+            }
+            fans.Add(grp);
         }
 
         public static List<EdgePlan> PlansFromStack(ItemStack stack,
             byte[,,] voxels, WeaponGeometry.Packed p, SolidFn solid,
-            float minX, float minZ, float maxX, float maxZ)
+            float minX, float minZ, float maxX, float maxZ,
+            List<PlaneCut.Plane> cutPlanes = null)
         {
             var plans = new List<EdgePlan>();
             if (stack?.Attributes == null || !p.Valid || solid == null) return plans;
@@ -245,17 +463,38 @@ namespace Freeforge
             if (edges.Count == 0) return plans;
             float[] tipPts = WeaponRefine.LoadEdgeTip(stack, raw, p);
 
+            // 先算出每条刃线的宽度，再决定刀尖过渡线挂哪条：
+            // 挂到离它最近的那条有效刃线上，不能写死第 0 条
+            // （第 0 条可能贴着轮廓、宽度为 0 被丢掉，刀尖那段就整段没了）
+            var lines = new List<Line>(edges.Count);
+            var widths = new List<float>(edges.Count);
             for (int i = 0; i < edges.Count; i++)
             {
                 int side = WeaponRefine.EdgeSideAt(stack, i);
-                if (side == 0) continue;
-                Line ln = MakeLine(edges[i], side);
-                if (!ln.Valid) continue;
-                float width = ComputeWidth(ln, solid);
-                if (width <= 0.05f) continue;
-                // 刀尖过渡线只挂在第一条主体刃线上，其余刃线各自做自己的斜面
-                EdgePlan plan = BuildPlan(ln, width, i == 0 ? tipPts : null,
-                    solid, minX, minZ, maxX, maxZ);
+                Line ln = side != 0 ? MakeLine(edges[i], side) : default;
+                float width = ln.Valid ? ComputeWidth(ln, solid) : 0f;
+                lines.Add(ln);
+                widths.Add(width);
+            }
+            int tipAt = -1;
+            if (tipPts != null && tipPts.Length >= 4)
+            {
+                float best = float.MaxValue;
+                for (int i = 0; i < lines.Count; i++)
+                {
+                    if (!lines[i].Valid || widths[i] <= 0.05f) continue;
+                    float d = Math.Min(DistToLineSegment(lines[i], tipPts[0], tipPts[1]),
+                                       DistToLineSegment(lines[i], tipPts[2], tipPts[3]));
+                    if (d < best) { best = d; tipAt = i; }
+                }
+                // 最近的刃线也超出吸附范围（6 子格）时就不挂，避免切到不相干的刃线
+                if (best > 36f) tipAt = -1;
+            }
+            for (int i = 0; i < lines.Count; i++)
+            {
+                if (!lines[i].Valid || widths[i] <= 0.05f) continue;
+                EdgePlan plan = BuildPlan(lines[i], widths[i], i == tipAt ? tipPts : null,
+                    solid, minX, minZ, maxX, maxZ, cutPlanes);
                 if (plan.Valid) plans.Add(plan);
             }
             return plans;
@@ -319,17 +558,77 @@ namespace Freeforge
         {
             if (!plan.Valid || scale <= 1e-9f || planes == null) return false;
             bool any = false;
-            // 主体段与刀尖段共用同一个宽度，各自由自己的刃线 + 平移后的刃边缘线定坡面
+            // 主体段是沿主体刃线的等宽直坡面；刀尖段按真实外轮廓（多刀裁切拼出的折线弧）逐段生成同样的坡面，
+            // 段与段之间用圆弧弦过渡。平面都是解析的，不按体素采样切面，所以不会有阶梯和凸起。
             if (AddCellPlanes(plan.MainLn, x0, y0, z0, x1, y1, z1,
                     scale, yTop, yBot, plan.Width, plan.MainTMin, plan.MainTMax, planes))
                 any = true;
-            if (plan.HasTip && AddCellPlanes(plan.TipLn, x0, y0, z0, x1, y1, z1,
-                    scale, yTop, yBot, plan.Width, plan.TipTMin, plan.TipTMax, planes))
-                any = true;
+            if (plan.HasTip)
+            {
+                if (plan.TipSegs != null && plan.TipSegs.Length >= 6)
+                {
+                    for (int si = 0; si + 5 < plan.TipSegs.Length; si += 6)
+                    {
+                        float ex = plan.TipSegs[si + 2] - plan.TipSegs[si];
+                        float ez = plan.TipSegs[si + 3] - plan.TipSegs[si + 1];
+                        float el = (float)Math.Sqrt(ex * ex + ez * ez);
+                        if (el < 0.05f) continue;
+                        float enx = plan.TipSegs[si + 4], enz = plan.TipSegs[si + 5];
+                        // 轮廓段本身就是刃边缘线（最薄处），向内平移一个刃面宽度得到刃线（最厚处）
+                        Line ridge = new Line
+                        {
+                            Valid = true,
+                            X0 = plan.TipSegs[si] - enx * plan.Width,
+                            Z0 = plan.TipSegs[si + 1] - enz * plan.Width,
+                            Dx = ex / el, Dz = ez / el, Len = el,
+                            Nx = enx, Nz = enz
+                        };
+                        if (AddCellPlanes(ridge, x0, y0, z0, x1, y1, z1,
+                                scale, yTop, yBot, plan.Width, -0.4f, el + 0.4f, planes))
+                            any = true;
+                    }
+                }
+                else if (AddCellPlanes(plan.TipLn, x0, y0, z0, x1, y1, z1,
+                        scale, yTop, yBot, plan.Width, plan.TipTMin, plan.TipTMax, planes))
+                    any = true;
+            }
+            // 折角圆弧：每个轮廓折角绕自己的圆心用一圈小平面（弦）磨圆，刃面朝向连续转向，
+            // 不在折角处留三角面/硬棱，也不会有阶梯
+            if (plan.HasTip && plan.TipFans != null && plan.TipFans.Length > 0)
+            {
+                float cx = (x0 + x1) * 0.5f / scale, cz = (z0 + z1) * 0.5f / scale;
+                float hx = (x1 - x0) * 0.5f / scale, hz = (z1 - z0) * 0.5f / scale;
+                float halfDiag = (float)Math.Sqrt(hx * hx + hz * hz);
+                var seg = new float[4];
+                for (int fi = 0; fi < plan.TipFans.Length; fi++)
+                {
+                    float[] fan = plan.TipFans[fi];
+                    if (fan == null || fan.Length < 3 + 6) continue;
+                    float fcx = fan[0], fcz = fan[1], gate = fan[2] + halfDiag;
+                    float ddx = cx - fcx, ddz = cz - fcz;
+                    if (ddx * ddx + ddz * ddz > gate * gate) continue;
+                    for (int ci = 3; ci + 5 < fan.Length; ci += 6)
+                    {
+                        float px0 = fan[ci], pz0 = fan[ci + 1], px1 = fan[ci + 2], pz1 = fan[ci + 3];
+                        float nmx = fan[ci + 4], nmz = fan[ci + 5];
+                        // 弦向内偏移 Width 得到这条小面的刃线（最厚处），弦本身就是刃边缘线（最薄处）
+                        seg[0] = px0 - nmx * plan.Width; seg[1] = pz0 - nmz * plan.Width;
+                        seg[2] = px1 - nmx * plan.Width; seg[3] = pz1 - nmz * plan.Width;
+                        Line ridge = MakeLine(seg, 1);
+                        if (!ridge.Valid) continue;
+                        ridge.Nx = nmx; ridge.Nz = nmz;
+                        if (AddCellPlanes(ridge, x0, y0, z0, x1, y1, z1,
+                                scale, yTop, yBot, plan.Width,
+                                float.NegativeInfinity, float.PositiveInfinity, planes))
+                            any = true;
+                    }
+                }
+            }
             return any;
         }
 
-        private static float DistToLineSegment(in Line ln, float x, float z)
+        /// <summary>点到线段的距离平方（子格²）。</summary>
+        public static float DistToLineSegment(in Line ln, float x, float z)
         {
             ClosestOnSegment(ln, x, z, out float qx, out float qz);
             float ddx = x - qx, ddz = z - qz;
@@ -379,16 +678,25 @@ namespace Freeforge
             if (dMax <= 0f) return false;
             if (width <= 0.05f) return false;
 
-            float half = (yTop - yBot) * 0.5f;
+            // 刃线坐标全是子格单位，厚度方向也必须换算成同一套子格单位再定平面，
+            // 否则手持（scale = 1/64 方块）时 x/z 是子格、y 是方块，坡面会整个歪掉。
+            float yTopS = yTop / scale;
+            float yBotS = yBot / scale;
+            float half = (yTopS - yBotS) * 0.5f;
             if (half <= 1e-5f) return false;
-            float yMid = (yTop + yBot) * 0.5f;
+            float yMid = (yTopS + yBotS) * 0.5f;
 
             // 刃边缘线（最薄处）：刃线沿外法线平移 width，落在厚度中心面
             Line thinLn = OffsetLine(ln, width);
 
             // 上斜面：刃线在 yTop，刃边缘线在中心面；下斜面：刃线在 yBot，刃边缘线在中心面
-            if (!TryPlaneFromTwoLines(ln, yTop, thinLn, yMid, out PlaneCut.Plane top)) return false;
-            if (!TryPlaneFromTwoLines(ln, yBot, thinLn, yMid, out PlaneCut.Plane bot)) return false;
+            if (!TryPlaneFromTwoLines(ln, yTopS, thinLn, yMid, out PlaneCut.Plane top)) return false;
+            if (!TryPlaneFromTwoLines(ln, yBotS, thinLn, yMid, out PlaneCut.Plane bot)) return false;
+
+            // 平面在子格空间里定出来（法线单位长度、D 是子格单位），
+            // 换回渲染坐标（方块）：p_s = p_r / scale → n·p_r + D * scale = 0
+            top.D *= scale;
+            bot.D *= scale;
 
             planes.Add(top);
             planes.Add(bot);

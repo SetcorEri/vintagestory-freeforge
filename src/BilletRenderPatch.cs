@@ -44,8 +44,9 @@ namespace Freeforge
                     Diag.Log(capi, "billet-skip-novoxels", "属性里没有 voxels，交给原版");
                     return true;
                 }
-                // 方块外观结果与原版完全一致，不必接管
-                if (WeaponMeshBuilder.ModeOf(itemstack) != WeaponGeometry.ModeSmooth)
+                // 方块外观只有"装了手柄"才需要接管（要画刀柄）；没装柄的方块胚料与原版一致
+                if (WeaponMeshBuilder.ModeOf(itemstack) != WeaponGeometry.ModeSmooth
+                    && !HandleGeometry.HasHandle(itemstack))
                 {
                     Diag.Log(capi, "billet-skip-mode", "渲染模式是 " + WeaponMeshBuilder.ModeOf(itemstack) + "，交给原版");
                     return true;

@@ -274,6 +274,26 @@
   "msg-bend-recorded": "Bend recorded · {0} queued (each takes {1} hammer strikes on the weapon anvil)",
   "msg-bend-cleared": "Queued bends cleared (forged bends kept)",
   "msg-bend-hit": "Bend forging {0}/{1} (first queued bend, {2} queued total)",
-  "msg-bend-forged": "A bend has taken effect; {0} queued bend(s) left"
+  "msg-bend-forged": "A bend has taken effect; {0} queued bend(s) left",
+  "ui-handle-title": "Assemble handle · Choose position",
+  "ui-handle-hint": "Left-drag the handle to move freely (length/up-down/front-back) · Ctrl+Left-drag to rotate it (Shift to roll) · Click the blade to set depth · Right-drag to orbit / Right-click to reset view · Wheel to zoom",
+  "ui-handle-stat": "Handle mouth X={0:0.##} ({1:0}% inserted) · Offset Y={2:0.##} Z={3:0.##} voxels · Rotation X={4:0}° Y={5:0}° Z={6:0}°",
+  "ui-handle-btn-reset": "Flush with grip end",
+  "ui-handle-btn-xm": "X−",
+  "ui-handle-btn-xp": "X+",
+  "ui-handle-btn-ym": "Y↓",
+  "ui-handle-btn-yp": "Y↑",
+  "ui-handle-btn-zm": "Z−",
+  "ui-handle-btn-zp": "Z+",
+  "ui-handle-btn-rxm": "RotX −5°",
+  "ui-handle-btn-rxp": "RotX +5°",
+  "ui-handle-btn-rym": "RotY −5°",
+  "ui-handle-btn-ryp": "RotY +5°",
+  "ui-handle-btn-rzm": "RotZ −5°",
+  "ui-handle-btn-rzp": "RotZ +5°",
+  "ui-handle-btn-ok": "Assemble",
+  "msg-handle-moved": "Handle updated: X={0:0.##}",
+  "err-handle-billet": "Only quenched (or handled) billets can adjust the handle position.",
+  "err-handle-stage": "Not ready for the handle yet: quench and sharpen the edge first."
 }
 

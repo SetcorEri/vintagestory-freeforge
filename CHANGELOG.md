@@ -7,6 +7,28 @@
 
 ## [Unreleased]
 
+## [0.9.7] - 2026-12-23
+
+### Added
+
+- 装手柄时弹出 3D 预览界面，可自由选择刀柄套在刀身上的位置，确认后才消耗木棍完成组装
+- 刀柄支持多方向自由调整：上下左右前后偏移与绕三轴旋转，拖动或按钮微调均可
+- 新增 `/handleui` 命令，可重新打开 3D 预览调整已装柄胚料的刀柄位置
+- 已装柄的胚料在物品栏与方块摆放上也显示刀柄
+
+### Changed
+
+- 装柄 3D 预览直接读取刀身最终外观，旋转、裁切与开刃后的模型都与手持显示一致
+- 刀柄换成新版完整日本刀柄模型（白桦木柄体 + 黑布缠柄，含柄尾微弯与菱形透木窗）
+- 刀柄外观接入武器模型，手持、物品栏图标、工具架与地面/书架摆放均按所选位置与角度显示刀柄，握点锚定在刀柄中点
+
+### Fixed
+
+- 开刃后手持与装柄预览里的刃面显示错误
+- 刀尖过渡线现在正确挂到与它相接的刃线上，手持与精修预览里刃尖那一段的刃面不再缺失
+- 刀尖过渡线改为刀尖的新轮廓（刃口）：刀尖段按料坯裁切后的真实外轮廓（多刀拼出的折线弧）逐段生成等宽刃面，每段折角用圆弧小面磨圆，刃面与刃口一起连续转向，刀尖收在真实刀尖，不再出现硬棱和多余的几何面
+- 刃尖的刃面、刃口判定改为按真实裁切轮廓计算，不再被多刀裁切带偏
+
 ## [0.9.6] - 2026-12-18
 
 ### Fixed
@@ -1139,7 +1161,8 @@
 
 - modid 由 `mixpack` 改为 `freeforge`；0.1 之前锻造出的刀前缀仍是 `mixpack:`，需新开档或自行替换存档前缀
 
-[Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.6...HEAD
+[Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.7...HEAD
+[0.9.7]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.6...v0.9.7
 [0.9.6]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.5...v0.9.6
 [0.9.5]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.3...v0.9.5
 [0.9.3]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.2...v0.9.3

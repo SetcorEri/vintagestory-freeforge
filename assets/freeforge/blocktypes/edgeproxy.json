@@ -27,7 +27,9 @@
 		"tinbronze": { base: "freeforge:block/edge/tinbronze" },
 		"titanium": { base: "freeforge:block/edge/titanium" },
 		"uranium": { base: "freeforge:block/edge/uranium" },
-		"zinc": { base: "freeforge:block/edge/zinc" }
+		"zinc": { base: "freeforge:block/edge/zinc" },
+		"handlebody": { base: "freeforge:block/handle/body" },
+		"handlewrap": { base: "freeforge:block/handle/wrap" }
 	},
 	sidesolid: { all: false },
 	sideopaque: { all: false },
