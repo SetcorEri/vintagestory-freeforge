@@ -136,6 +136,12 @@ namespace Freeforge
     {
     }
 
+    /// <summary>服务端让客户端把手上的东西导出成 .obj（导出要读客户端图集，只能客户端干）。</summary>
+    [ProtoContract]
+    public class ExportObjMessage : INetworkMessage
+    {
+    }
+
     /// <summary>玩家在 3D 预览里选定的刀柄位置/偏移/旋转（位置单位：体素，0 = 贴齐刀柄端；角度：度）。</summary>
     [ProtoContract]
     public class WeaponHandleMessage : INetworkMessage
@@ -176,28 +182,16 @@ namespace Freeforge
                 .RegisterMessageType(typeof(OpenRefineUiMessage))
                 .RegisterMessageType(typeof(OpenHandleUiMessage))
                 .RegisterMessageType(typeof(WeaponHandleMessage))
+                .RegisterMessageType(typeof(ExportObjMessage))
                 .SetMessageHandler<WeaponPoseMessage>(msg => WeaponPose.OnMessage(api, msg))
                 .SetMessageHandler<RefineSyncMessage>(msg => OnRefineSync(api, msg))
                 .SetMessageHandler<OpenSwingPickerMessage>(msg => ForgeDemoClient.OpenSwingPicker(api))
                 .SetMessageHandler<OpenRefineUiMessage>(msg => ForgeDemoClient.OpenRefineUi(api))
                 .SetMessageHandler<OpenHandleUiMessage>(msg => ForgeDemoClient.OpenHandleUi(api))
+                .SetMessageHandler<ExportObjMessage>(msg => ForgeDemoClient.ExportObj(api))
                 .SetMessageHandler<OpenThinPickerMessage>(msg => ForgeDemoClient.OpenThinPicker(api, msg?.Current ?? 1f));
 
-            api.ChatCommands.Create("refineui")
-                .WithDescription("打开精修面板（手持胚料时）")
-                .HandleWith(_ =>
-                {
-                    ForgeDemoClient.OpenRefineUi(api);
-                    return TextCommandResult.Success();
-                });
-
-            api.ChatCommands.Create("handleui")
-                .WithDescription("打开刀柄组装位置 3D 预览（手持已淬火/已装柄胚料时）")
-                .HandleWith(_ =>
-                {
-                    ForgeDemoClient.OpenHandleUi(api);
-                    return TextCommandResult.Success();
-                });
+            // 聊天指令一律在服务端注册（CoreModSystem），客户端这里注册的根本不会被调用
 
             RegisterRefineHotkey(api);
 
@@ -356,6 +350,16 @@ namespace Freeforge
                 capi.Logger.Warning("[freeforge] 精修面板打开失败: " + e);
                 capi.ShowChatMessage("精修面板打开失败：" + e.Message);
             }
+        }
+
+        /// <summary>把手上的东西导出成 .obj（.obj 落在存档目录的 FreeforgeExport）。</summary>
+        public static void ExportObj(ICoreClientAPI capi)
+        {
+            ItemStack stack = capi.World?.Player?.InventoryManager?.ActiveHotbarSlot?.Itemstack;
+            string msg;
+            try { msg = ObjExport.Export(capi, stack); }
+            catch (Exception e) { msg = "导出失败：" + e.Message; }
+            capi.ShowChatMessage(msg);
         }
 
         /// <summary>打开刀柄组装位置 3D 预览；手上得是已淬火/已装柄的胚料。</summary>

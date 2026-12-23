@@ -7,6 +7,19 @@
 
 ## [Unreleased]
 
+## [0.9.11] - 2026-12-23
+
+### Changed
+
+- 刀柄、生坯、坯料与成品的金属/木种变体改为按原版全集展开（原先写的变体限制并不生效）
+
+### Fixed
+
+- 修复 `/handleui` 与 `/freeforgeobj` 两条命令无法使用
+- 修复坯料、生坯与成品的金属贴图引用错误，消除启动时的成批贴图缺失
+- 修复缠布刀柄不出现在创造物品栏
+- 修复重算刀柄增益时已装配件的加成被清空
+
 ## [0.9.10] - 2026-12-23
 
 ### Added
@@ -1206,7 +1219,8 @@
 
 - modid 由 `mixpack` 改为 `freeforge`；0.1 之前锻造出的刀前缀仍是 `mixpack:`，需新开档或自行替换存档前缀
 
-[Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.10...HEAD
+[Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.11...HEAD
+[0.9.11]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.10...v0.9.11
 [0.9.10]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.9...v0.9.10
 [0.9.9]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.8...v0.9.9
 [0.9.8]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.7...v0.9.8

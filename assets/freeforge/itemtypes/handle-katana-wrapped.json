@@ -2,7 +2,7 @@
 	code: "handle-katana-wrapped",
 	class: "Item",
 	variantgroups: [
-		{ code: "wood", states: ["aged"], loadFromProperties: "block/wood" },
+		{ code: "wood", loadFromProperties: "block/wood" },
 		{ code: "color", states: ["plain", "mordant", "blue", "red", "yellow", "green", "purple", "pink", "orange", "brown", "gray", "black", "white"] }
 	],
 	shape: { base: "item/handle-katana-wrapped" },
@@ -27,6 +27,7 @@
 	],
 	maxstacksize: 32,
 	storageFlags: 257,
+	creativeinventory: { "general": ["*"], "items": ["*"] },
 	materialDensity: 600,
 	combustibleProps: {
 		burnTemperature: 600,

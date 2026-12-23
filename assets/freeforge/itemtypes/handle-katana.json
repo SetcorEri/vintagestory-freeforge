@@ -2,7 +2,7 @@
 	code: "handle-katana",
 	class: "Item",
 	variantgroups: [
-		{ code: "wood", states: ["aged"], loadFromProperties: "block/wood" }
+		{ code: "wood", loadFromProperties: "block/wood" }
 	],
 	shape: { base: "item/handle-katana-body" },
 	textures: {

@@ -2,9 +2,9 @@
 	code: "weapon",
 	class: "ItemForgedWeapon",
 	variantgroups: [
-		{ code: "metal", loadFromProperties: "block/metal", states: ["blistersteel"] }
+		{ code: "metal", loadFromProperties: "block/metal" }
 	],
-	texture: { base: "survival:block/metal/ingot/{metal}" },
+	texture: { base: "game:block/metal/ingot/{metal}" },
 	tags: ["weapon", "weapon-melee", "weapon-sword", "tool-sword"],
 	tool: "sword",
 	damagedby: ["blockbreaking", "attacking"],

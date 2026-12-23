@@ -67,19 +67,6 @@ namespace Freeforge
         {
             // 客户端补拾取：原版按方块格子走射线，砧外那半截永远拿不到选中
             AnvilFarPick.Api = api;
-
-            // 导出手上的胚料 / 武器为 .obj，方便拖进建模软件看形状
-            api.ChatCommands.Create("freeforgeobj")
-                .WithDescription("把手上这件导出成 .obj")
-                .RequiresPrivilege(Privilege.chat)
-                .HandleWith(a =>
-                {
-                    ItemSlot slot = api.World.Player?.InventoryManager?.ActiveHotbarSlot;
-                    string msg;
-                    try { msg = ObjExport.Export(api, slot?.Itemstack); }
-                    catch (Exception e) { msg = "导出失败：" + e.Message; }
-                    return TextCommandResult.Success(msg);
-                });
         }
 
         public override void StartServerSide(ICoreServerAPI api)
@@ -100,6 +87,29 @@ namespace Freeforge
                 .HandleWith(args =>
                 {
                     if (args.Caller.Player is IServerPlayer sp) ForgeDemo.SendOpenRefineUi(sp);
+                    return TextCommandResult.Success();
+                });
+
+            api.ChatCommands.Create("handleui")
+                .WithDescription("打开刀柄组装位置 3D 预览（手持已淬火/已装柄胚料时）")
+                .RequiresPrivilege(Privilege.chat)
+                .RequiresPlayer()
+                .HandleWith(args =>
+                {
+                    if (args.Caller.Player is IServerPlayer sp)
+                        api.Network.GetChannel(ForgeDemo.ChannelName).SendPacket(new OpenHandleUiMessage(), sp);
+                    return TextCommandResult.Success();
+                });
+
+            // 导出要读客户端图集，只能在客户端跑，所以服务端收指令再让客户端动手
+            api.ChatCommands.Create("freeforgeobj")
+                .WithDescription("把手上这件导出成 .obj")
+                .RequiresPrivilege(Privilege.chat)
+                .RequiresPlayer()
+                .HandleWith(args =>
+                {
+                    if (args.Caller.Player is IServerPlayer sp)
+                        api.Network.GetChannel(ForgeDemo.ChannelName).SendPacket(new ExportObjMessage(), sp);
                     return TextCommandResult.Success();
                 });
 

@@ -120,6 +120,9 @@ namespace Freeforge
         /// <summary>已装配件列表（字符串数组，留给后续配件用）。</summary>
         public const string PartsAttr = "ffHandleParts";
 
+        /// <summary>已装配件各自的增益快照（子键 = 物品代码），Refresh 重算总增益时照这份补回来。</summary>
+        public const string PartBonusAttr = "ffHandlePartBonus";
+
         /// <summary>
         /// 木种自带的基础增益。现在是空的（木种不改数值）；
         /// 要区分木种手感就往里加，键是小写木种名。
@@ -206,6 +209,7 @@ namespace Freeforge
         {
             if (weapon?.Attributes == null || part?.Collectible?.Code == null) return;
 
+            string code = part.Collectible.Code.ToString();
             HandleBonus add = OwnBonusOf(part);
             HandleBonus total = Of(weapon);
             total.Merge(add);
@@ -213,16 +217,27 @@ namespace Freeforge
             total.WriteTo(tree);
             weapon.Attributes[BonusAttr] = tree;
 
+            // 配件增益留一份快照：Refresh 是从零重算的，没有这份就会把配件加成抹掉
+            var snaps = weapon.Attributes.GetTreeAttribute(PartBonusAttr);
+            if (snaps == null)
+            {
+                snaps = new TreeAttribute();
+                weapon.Attributes[PartBonusAttr] = snaps;
+            }
+            var one = new TreeAttribute();
+            add.WriteTo(one);
+            snaps[code] = one;
+
             var existing = weapon.Attributes[PartsAttr] as StringArrayAttribute;
             var list = existing?.value == null ? new List<string>() : new List<string>(existing.value);
-            string code = part.Collectible.Code.ToString();
             if (!list.Contains(code)) list.Add(code);
             weapon.Attributes[PartsAttr] = new StringArrayAttribute(list.ToArray());
         }
 
         /// <summary>
-        /// 重算总增益：基础（木种 + 裹柄）+ 刀柄本体快照 + 已记录配件的代码钩子。
-        /// 配件只存了代码，JSON 里的增益在装的那一刻已经并进总增益，这里只补代码钩子。
+        /// 重算总增益：基础（木种 + 裹柄）+ 刀柄本体快照 + 已装配件的快照。
+        /// 配件在 AddPart 时把自己的增益存进了 PartBonusAttr，这里按那份补回来，
+        /// 重算不会把配件加成弄丢。
         /// </summary>
         public static void Refresh(ItemStack weapon)
         {
@@ -250,6 +265,16 @@ namespace Freeforge
             }
 
             total.Merge(HandleBonus.ReadFrom(weapon.Attributes.GetTreeAttribute(OwnAttr)));
+
+            var snaps = weapon.Attributes.GetTreeAttribute(PartBonusAttr);
+            var parts = weapon.Attributes[PartsAttr] as StringArrayAttribute;
+            if (snaps != null && parts?.value != null)
+            {
+                foreach (string code in parts.value)
+                {
+                    total.Merge(HandleBonus.ReadFrom(snaps.GetTreeAttribute(code)));
+                }
+            }
 
             var tree = new TreeAttribute();
             total.WriteTo(tree);

@@ -817,6 +817,7 @@ namespace Freeforge
                 .RegisterMessageType(typeof(OpenRefineUiMessage))
                 .RegisterMessageType(typeof(OpenHandleUiMessage))
                 .RegisterMessageType(typeof(WeaponHandleMessage))
+                .RegisterMessageType(typeof(ExportObjMessage))
                 .SetMessageHandler<WeaponNameMessage>(OnNameMessage)
                 .SetMessageHandler<RefineStrokeMessage>(OnRefineStrokeMessage)
                 .SetMessageHandler<WeaponSwingMessage>(OnSwingMessage)
