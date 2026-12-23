@@ -196,6 +196,26 @@ namespace Freeforge
         }
 
         /// <summary>
+        /// 武器砧上选中「弯折」配方时的锤击入口：只处理待锻打的弯折队列，
+        /// 没有待锻打记录时提示玩家并吃掉这一锤，不会落到普通锻打或敲薄上。
+        /// </summary>
+        public static bool StrikeInBendMode(BlockEntityAnvil be)
+        {
+            if (be == null) return false;
+            if (be.Api?.Side != EnumAppSide.Server) return false;
+
+            ItemStack ws = be.WorkItemStack;
+            if (ws?.Attributes == null) return false;
+
+            if (LoadQueue(ws).Count == 0)
+            {
+                ForgeDemo.Tell(CurrentStriker, Loc.L("err-bend-no-queue"));
+                return true;
+            }
+            return Strike(be);
+        }
+
+        /// <summary>
         /// 武器砧上锤击一次：有待锻打弯折就推进当前段，满 N 下后把队首快照写成正式分区。
         /// 返回 true 表示这一下由弯折逻辑接管（不管有没有敲满，都不再同时走敲薄）。
         /// </summary>

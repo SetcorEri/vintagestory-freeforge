@@ -1,0 +1,24 @@
+{
+	// 继续锻造：已经成型的胚料重新加热放回武器砧，选中这条配方可以继续自由锻打改变形状。
+	ingredient: {
+		type: "item",
+		code: "freeforge:workitem-billet-*",
+		name: "metal",
+		allowedVariants: [
+			"bismuth", "bismuthbronze", "blackbronze", "brass", "chromium", "copper",
+			"cupronickel", "electrum", "gold", "iron", "meteoriciron", "lead",
+			"molybdochalkos", "platinum", "nickel", "silver", "stainlesssteel", "steel",
+			"tin", "tinbronze", "titanium", "uranium", "zinc", "blistersteel"
+		]
+	},
+	// 占位图案：真正形状和属性沿用胚料自身的 voxels，绿/红线框会被隐藏
+	pattern: [[ "#" ]],
+	anviltype: "beakhorn",
+	name: "billetforge",
+	code: "billetforge-{metal}",
+	output: {
+		type: "item",
+		code: "freeforge:workitem-billet-{metal}",
+		attributes: { customName: "freeforge:recipe-billetforge" }
+	}
+}

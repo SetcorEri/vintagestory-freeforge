@@ -1,0 +1,24 @@
+{
+	// 弯折胚料：胚料烧热放到武器砧上，选中这条配方后锤击只推进精修面板里记录的待锻打弯折队列。
+	ingredient: {
+		type: "item",
+		code: "freeforge:workitem-billet-*",
+		name: "metal",
+		allowedVariants: [
+			"bismuth", "bismuthbronze", "blackbronze", "brass", "chromium", "copper",
+			"cupronickel", "electrum", "gold", "iron", "meteoriciron", "lead",
+			"molybdochalkos", "platinum", "nickel", "silver", "stainlesssteel", "steel",
+			"tin", "tinbronze", "titanium", "uranium", "zinc", "blistersteel"
+		]
+	},
+	// 占位图案：真正形状和属性沿用胚料自身的 voxels，绿/红线框会被隐藏
+	pattern: [[ "#" ]],
+	anviltype: "beakhorn",
+	name: "bendbillet",
+	code: "bendbillet-{metal}",
+	output: {
+		type: "item",
+		code: "freeforge:workitem-billet-{metal}",
+		attributes: { customName: "freeforge:recipe-bendbillet" }
+	}
+}

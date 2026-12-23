@@ -53,10 +53,11 @@ namespace Freeforge
                     || outCode.Domain != "freeforge"
                     || !outCode.Path.StartsWith(BilletPrefix))
                     return false;
-                // 敲薄配方同样产出胚料，但它是另一条配方，不能按自由锻造成型处理
+                // 敲薄 / 弯折配方同样产出胚料，但它们是另外两条配方，不能按自由锻造成型处理
                 AssetLocation code2 = recipe.Code;
-                if (code2 != null && code2.Path.StartsWith("thinbillet", System.StringComparison.OrdinalIgnoreCase))
-                    return false;
+                string codePath = code2?.Path ?? "";
+                if (codePath.StartsWith("thinbillet", System.StringComparison.OrdinalIgnoreCase)) return false;
+                if (codePath.StartsWith("bendbillet", System.StringComparison.OrdinalIgnoreCase)) return false;
                 return true;
             }
             catch
@@ -72,10 +73,26 @@ namespace Freeforge
             try
             {
                 AssetLocation code = be.SelectedRecipe?.Code;
-                if (be.WorkItemStack?.Attributes?.GetBool(ThinAnvil.ActiveAttr, false) == true) return true;
                 return code != null
                     && string.Equals(code.Domain, "freeforge", System.StringComparison.OrdinalIgnoreCase)
                     && code.Path.StartsWith("thinbillet", System.StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>选中的是不是武器砧上的「弯折胚料」配方。</summary>
+        public static bool IsBendRecipe(BlockEntityAnvil be)
+        {
+            if (be == null) return false;
+            try
+            {
+                AssetLocation code = be.SelectedRecipe?.Code;
+                return code != null
+                    && string.Equals(code.Domain, "freeforge", System.StringComparison.OrdinalIgnoreCase)
+                    && code.Path.StartsWith("bendbillet", System.StringComparison.OrdinalIgnoreCase);
             }
             catch
             {
@@ -203,6 +220,11 @@ namespace Freeforge
         static void Postfix(BlockEntityAnvil __instance)
         {
             AnvilFreeforge.ResetWorked(__instance);
+            // 胚料放回武器砧（任意一条胚料配方）都按平滑外观渲染
+            if (AnvilFreeforge.IsWeaponAnvil(__instance) && ForgeDemo.IsBillet(__instance.WorkItemStack))
+            {
+                __instance.WorkItemStack?.Attributes?.SetBool(ThinAnvil.ActiveAttr, true);
+            }
         }
     }
 
@@ -214,8 +236,10 @@ namespace Freeforge
         static bool Prefix(BlockEntityAnvil __instance)
         {
             if (!AnvilFreeforge.IsWeaponAnvil(__instance)) return true;
-            // 自由锻造 / 敲薄配方都不自动完成，取下来才产出胚料
-            return !AnvilFreeforge.IsFreeRecipe(__instance) && !AnvilFreeforge.IsThinRecipe(__instance);
+            // 自由锻造 / 敲薄 / 弯折配方都不自动完成，取下来才产出胚料
+            return !AnvilFreeforge.IsFreeRecipe(__instance)
+                && !AnvilFreeforge.IsThinRecipe(__instance)
+                && !AnvilFreeforge.IsBendRecipe(__instance);
         }
     }
 
@@ -226,7 +250,9 @@ namespace Freeforge
     {
         static void Prefix(BlockEntityAnvil __instance)
         {
-            AnvilFreeforge.SuppressOutline = AnvilFreeforge.IsFreeRecipe(__instance) || AnvilFreeforge.IsThinRecipe(__instance);
+            AnvilFreeforge.SuppressOutline = AnvilFreeforge.IsFreeRecipe(__instance)
+                || AnvilFreeforge.IsThinRecipe(__instance)
+                || AnvilFreeforge.IsBendRecipe(__instance);
         }
 
         static void Postfix()
@@ -244,7 +270,12 @@ namespace Freeforge
         {
             __result = false;
             if (!AnvilFreeforge.IsWeaponAnvil(__instance)) return true;
-            if (AnvilFreeforge.IsThinRecipe(__instance))
+            // 胚料放回武器砧（继续锻造 / 敲薄 / 弯折）：取下时保留整棵属性树，只把当前体素写回去
+            bool billetMode = ForgeDemo.IsBillet(__instance.WorkItemStack)
+                && (AnvilFreeforge.IsFreeRecipe(__instance)
+                    || AnvilFreeforge.IsThinRecipe(__instance)
+                    || AnvilFreeforge.IsBendRecipe(__instance));
+            if (billetMode || AnvilFreeforge.IsThinRecipe(__instance) || AnvilFreeforge.IsBendRecipe(__instance))
             {
                 __result = ThinAnvil.TryTake(world, byPlayer, __instance);
                 return false;

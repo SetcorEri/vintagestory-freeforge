@@ -1,10 +1,10 @@
 本项目使用AI进行开发
 # 自由锻造 · Free Forge
 
-《复古物语》Vintage Story 1.23 的自由锻打武器 mod：不再照着固定配方出剑，而是在武器砧上一锤一锤敲出任意形状的体素胚料，再走完精修外形 → 开刃打磨 → 淬火 → 装手柄 → 取名，得到一把外观完全属于你自己的武器。
+《复古物语》Vintage Story 1.23 的自由锻打武器 mod：不再照着固定配方出剑，而是在武器砧上一锤一锤敲出任意形状的体素胚料，再走完精修外形 → 打磨 → 淬火 → 二次打磨开刃 → 装手柄 → 取名，得到一把外观完全属于你自己的武器。
 
 - modid：`freeforge`
-- 当前版本：`0.7.15`
+- 当前版本：`0.9.9`
 - 目标游戏版本：**1.23.0-pre.2**（运行时 .NET 10）
 - 客户端与服务端都需要安装（`Universal` / `requiredOnClient` / `requiredOnServer`）
 
@@ -12,13 +12,14 @@
 
 整个流程按顺序推进，每一步都要求上一步已经完成：
 
-1. **打造**：在武器砧（`anvil-beakhorn-*`）上锻打，不按 Shift 直接右键取下，得到的就是一块保留你敲出形状的体素胚料。普通铁砧仍然走原版配方，不受影响。
-2. **冷却**：胚料要降到 40℃ 以下才能动外形。
-3. **精修外形**：打开精修面板，画线把轮廓外的料磨掉，把方块胚料修成刀形。
-4. **开刃打磨**：对着砂轮右键累计 10 次。
+1. **打造**：在武器砧（`anvil-beakhorn-*`）上锻打，不按 Shift 直接右键取下，得到一块保留你敲出形状的体素胚料。普通铁砧仍然走原版配方，不受影响。
+2. **回砧再加工**：冷却后的胚料加热后放回空武器砧（Shift+右键或直接右键），在配方选择窗口里选「继续锻造」正常改形，或选「敲薄胚料」「弯折」单独加工；选「继续锻造」不再被强制当成敲薄。
+3. **冷却与精修**：胚料降到 40℃ 以下后打开精修面板，在修型 / 精细 / 开刃 / 弯折 / 刀尖线五个页签里修出刀形、刃线与弯折。
+4. **打磨开刃**：对着砂轮右键累计 10 次，提交的修型刀口这时才渲染生效，并进入开刃阶段。
 5. **淬火**：把胚料烧到对应金属的原版淬火区间（读原版 `metal.json`，铁/陨铁/钢/不锈钢 815~1050℃，其余兜底 500~1050℃），对着水面或装水的桶按住右键，凉透后转成淬火态。
-6. **装手柄**：副手持一根木棍，主手持已淬火的胚料，对着空气右键，弹出 3D 预览界面自由选择刀柄套在刀身上的位置，确认后消耗一根木棍完成组装。
-7. **取名成型**：对空气右键弹出输入框，最多 24 字，确认后变成本 mod 的成品武器。
+6. **淬火后打磨**：再对砂轮打磨开刃，刃口斜面才会显示；没打磨前不能装柄。
+7. **装手柄**：副手持一根木棍，主手持淬火并打磨后的胚料，对着空气右键，弹出 3D 预览界面自由选择刀柄套在刀身上的位置，确认后消耗一根木棍完成组装。
+8. **取名成型**：对空气右键弹出输入框，最多 24 字，确认后变成本 mod 的成品武器。
 
 成品保留体素外形，伤害、攻速、攻击范围由体素几何与金属共同算出（见下节）。
 
@@ -39,24 +40,23 @@
 
 ## 精修面板
 
-俯视角的 1/64 子格视图，用鼠标直接在线上下刀：
+俯视角的 1/64 子格视图，按页签分五块：修型 / 精细 / 开刃 / 弯折 / 刀尖线。
 
 - 热键打开，默认**反斜杠**键（中文标点即「、」），可在控制设置里改键；也可用 `/refineui`。
-- **选中两点自动成线，三点画弧**，四点以上连成穿过各点的平滑曲线。
-- **磨掉哪一侧跟着鼠标走**：鼠标停在线哪边就磨哪边，切边的同时预览把该侧隐藏掉。
-- **右键裁切**提交这一刀；Backspace 撤回上一个点，Esc 直接关闭。
-- **精细模式**：面板下方居中的按钮，按下后改成逐格点选——点一下去掉一格，再点一下取消；关掉按钮就回到划线裁剪。
-- 线外不做体素擦除，外形由画下的刀口连续算出，边线是顺的、不是台阶；每次下刀的曲线都会记录，多次修型后轮廓仍然连续。
-- 跟刀身断开的悬空碎块自动剔除；面板按刀口弧线连续裁剪显示，第二次打开看到的是磨完的轮廓。
-- **磨除额度按百分比提示**，超上限时在屏幕正中弹出红字，这一刀作废，不会刷聊天栏。
+- **修型**：两点成线、三点画弧、多点平滑，鼠标定保留侧；按平面切割整侧裁掉并封平，切边是直线，可多刀叠加、撤销，悬空碎块自动剔除；磨除额度按百分比显示，超限时红字作废。提交后需砂轮打磨才生效。
+- **精细**：逐格点选补磨，点一下去掉一格，再点一下取消。
+- **开刃**：两点定刃线、第三下选开刃侧；支持多条刃线（双刃两侧各一条）和独立「刀尖线」过渡线；刃口由平面斜切生成上下斜面，刃尖段按真实裁切轮廓逐段生成等宽刃面、折角圆弧化。淬火后再砂轮打磨才显示开刃模型。
+- **弯折**：框选一段胚料，用三轴把手旋转 / 平移后记录为待锻打弯折，上砧锤击逐段生效。
+- **刀尖线**：单独画 / 清除刃尖过渡线，控制刃尖段刃面走向。
+- 面板带 3D 预览，与手持外观一致；关闭面板再打开仍保留修型、刃线与分区数据。
 
 ## 外观、姿态与数值
 
-成品在**手持 / 工具架 / 地面 / 书架**四处都显示真实体素外形，风格是原版的 arming 短剑坐标约定（每体素 1/16 格，刀柄在 x 负端）。
+成品在**手持 / 工具架 / 地面 / 书架 / 陈列方块**各处都显示与手持一致的 GPU 网格（风格是原版的 arming 短剑坐标约定，每体素 1/16 格，刀柄在 x 负端），不再走原版地形网格化。
 
-- 外观有两种模式：`smooth`（平滑等值面）/ `voxel`（方块外观，默认），单把切换用 `/freeforge geom smooth|voxel`。
-- 手持 / 图标 / 工具架 / 地面 / 书架走同一条网格装配链，缓存键计入几何修订号与刀口签名，改完自动重建。
-- 姿态数值存在**这把武器自己的 `Attributes`** 里，调一把不影响别的锻造武器，也不动任何原版物品。
+- 外观有两种模式：`smooth`（平滑等值面）/ `voxel`（方块外观），单把切换用 `/freeforge geom smooth|voxel`。
+- 手持 / 图标 / 摆放共用同一条网格装配链，缓存键计入几何修订号、刀口签名、刃口签名、镜像、敲薄厚度与刀柄签名，改完自动重建。
+- 姿态与镜像存在**这把武器自己的 `Attributes`** 里，调一把不影响别的锻造武器，也不动任何原版物品；手持、工具架、地面三套默认姿态随模组内置，新玩家首次进游戏即可套用。
 - 攻击范围 `1.0 + 0.0625 × 长度`（夹 1.2~3.6 格）；基础伤害与攻速按体积、宽厚、金属算出；数值表在 `assets/freeforge/config/weaponbalance.json`，可在 `ModConfig/freeforge-weaponbalance.json` 里只写要改的键做本机覆盖。
 
 ### 姿态微调 UI
@@ -74,19 +74,25 @@
 | `/freeforge` | 查看运行状态与已启用功能 |
 | `/freeforge flip` | 翻转手上这一把的刀柄端 |
 | `/freeforge size 0.6` | 手上这一把的尺寸，1.0 约等于原版短剑长度 |
-| `/freeforge hand x y z` | 手上这一把的手持偏移 |
+| `/freeforge hand x y z` | 手持偏移 |
+| `/freeforge handrot x y z` | 手持旋转 |
+| `/freeforge handflip` | 手持翻刃口朝向到另一面 |
+| `/freeforge posedef` | 把当前手持、工具架、地面三套姿态一起存成新物品的默认值 |
 | `/freeforge rack x y z 缩放` | 工具架姿态 |
 | `/freeforge ground x y z 枢轴x` | 地面姿态 |
 | `/freeforge shelf x y z` | 书架姿态 |
-| `/freeforge gui x y z 缩放` | 物品栏图标位置（不带参数=打印当前值） |
-| `/freeforge pose` | 查看当前默认值与手上这把的四个摆放姿态 |
-| `/freeforge geom [smooth\|voxel]` | 查看/切换几何外观模式（胚料与成品都有效） |
+| `/freeforge gui [x y z 缩放]` | 本机物品栏图标位置与大小（不带参数=打印当前值） |
+| `/freeforge pose` | 查看当前默认值与手上这把的摆放姿态 |
+| `/freeforge reset` | 清掉手上这一把的姿态数值，回到默认 |
+| `/freeforge ui` | 打开姿态调整 UI |
+| `/freeforge debug [on\|off]` | 调试模式开关 |
 | `/freeforge stats` | 打印手上这把的长度、体积、宽厚、金属、范围、伤害、攻速 |
 | `/freeforge recalc` | 按当前数值表重算手上这把并覆盖旧快照 |
-| `/freeforge refine` | 打印这套料的网格尺寸、体积与剩余可磨量；带参数可直接提交一条折线 |
-| `/freeforge reset` | 清掉手上这一把的姿态数值，回到默认 |
-| `/freeforge debug [on\|off]` | 调试模式开关 |
-| `/freeforge ui` | 打开姿态调整 UI |
+| `/freeforge refine [points]` | 打印这套料的网格尺寸、体积与剩余可磨量；带 points 可直接提交一条折线 |
+| `/freeforge geom [smooth\|voxel]` | 查看/切换几何外观模式（胚料与成品都有效） |
+| `/freeforge mask` | 导出手上这件的体素轮廓与精修掩码到文本，方便核对形状 |
+| `/freeforge edge [键 值]` | 查看 / 就地调刃口参数；`edge save` 写进本机配置 |
+| `/freeforge anim [名称]` | 查看 / 切换挥砍动作组 |
 | `/refineui` | 打开精修面板（与反斜杠热键等价） |
 | `/handleui` | 打开刀柄组装位置 3D 预览（已装柄胚料可重新调整） |
 
@@ -94,7 +100,7 @@
 
 ## 安装
 
-把 `freeforge-0.7.15.zip` 放进游戏数据目录的 `Mods`（例如 `%APPDATA%/VintagestoryData/Mods`，或自建的 `E:\复古物语\1.23\Mods`），重启游戏。仓库只放源码，发布包在 Releases 之外另行分发。
+把 `freeforge-0.9.9.zip` 放进游戏数据目录的 `Mods`（例如 `%APPDATA%/VintagestoryData/Mods`，或自建的 `E:\复古物语\1.23\Mods`），重启游戏。仓库只放源码，发布包在 Releases 之外另行分发。
 
 ## 从源码构建
 
@@ -121,14 +127,16 @@ ModConfig/freeforge-weaponbalance.json   本机数值覆盖（游戏数据目录
 ## 说明与限制
 
 - 物品渲染用的金属贴图**不随 mod 分发**，直接引用原版的 `survival:block/metal/ingot/{metal}`（与原版逐字节一致）。
-- 精修阶段只管外形轮廓，刃口斜面留给后面的开刃系统；打磨阶段目前仍是固定 10 次。
+- 精修包含修型 / 精细 / 开刃 / 弯折 / 刀尖线五个页签；修型刀口需淬火前砂轮打磨后才渲染，刃口斜面需淬火后再次砂轮打磨后才显示；打磨阶段目前仍是固定 10 次。
+- 刀柄目前只有一套模型（按 0.6 倍比例装配），不支持切换多种刀柄配件。
 - 内部日志仍是中文，不影响游戏内界面。
 - 从 0.1 之前（modid 还叫 `mixpack`）的旧存档升级：旧刀会变成未知道具，需新开档或迁移存档内的物品前缀。
-- 地面摆放的默认姿态是按实测调的，个别形状的刀坯仍可能需要用 UI 微调几格 0.05。
+- 地面 / 工具架默认姿态已内置并可直接套用，个别形状的刀坯仍可能需要用 UI 微调几格 0.05。
+- `/freeforge posedef` 只写入当前机器的 `ModConfig/freeforge-weaponpose.json`；要让所有新玩家继承，需把数值固化进代码常量后重新构建。
 
 ## 交接
 
-后续接手请看 `交接说明.md`（模块地图、数据流、坑清单、阅读顺序）与 `代码清理清单-0.7.15.md`。
+后续接手请看 `交接说明.md`（模块地图、数据流、坑清单、阅读顺序）、`功能清单.md`（0.9.8 功能现状）与 `开发方向报告.md`（待办与计划）；`代码清理清单-0.7.15.md`、`发版清单.md` 为历史资料。
 
 ## 许可
 
@@ -143,11 +151,12 @@ MIT，见 [LICENSE](LICENSE)。
 
 ## English
 
-A free-form forging mod for Vintage Story 1.23. Hammer any shape you like on the weapon anvil, refine the silhouette in a top-down panel, then sharpen it, quench it, fit a handle and name it into a weapon that keeps your exact voxel silhouette on the tool rack, on the ground and on a bookshelf.
+A free-form forging mod for Vintage Story 1.23. Hammer any shape you like on the weapon anvil, put the billet back to continue forging, thinning or bending, refine silhouette and edge in a tabbed top-down panel, then grind, quench, grind again, fit a handle in a 3D preview and name it into a weapon that keeps your exact voxel silhouette on the tool rack, on the ground, on a bookshelf and in displays.
 
 - Damage, attack speed and attack range are derived from the voxel geometry and the metal used.
 - Works in singleplayer and dedicated servers (`Universal`, required on both sides). All gameplay logic runs server-side; the client only draws, plays sounds and shows the panels.
-- Pose values are stored per item stack, so adjusting one weapon never touches other forged weapons or vanilla items.
+- Pose and mirror values are stored per item stack, so adjusting one weapon never touches other forged weapons or vanilla items; the default poses are built into the mod for first-time players.
+- Placed weapons, tool racks, bookshelves and displays reuse the same GPU mesh as the held weapon.
 - Metal textures are referenced from `survival:block/metal/ingot/{metal}` instead of being re-hosted, so this repository is text-only and builds cleanly from a clone.
 
 MIT licensed.

@@ -7,6 +7,12 @@
 
 ## [Unreleased]
 
+## [0.9.9] - 2026-12-23
+
+### Changed
+
+- 胚料放回武器砧时改为弹出配方选择窗口，可选「继续锻造」「敲薄胚料」「弯折」；冷却后重新加热的胚料可以继续锻打外形
+
 ## [0.9.8] - 2026-12-23
 
 ### Added
@@ -1180,7 +1186,8 @@
 
 - modid 由 `mixpack` 改为 `freeforge`；0.1 之前锻造出的刀前缀仍是 `mixpack:`，需新开档或自行替换存档前缀
 
-[Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.8...HEAD
+[Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.9...HEAD
+[0.9.9]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.8...v0.9.9
 [0.9.8]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.7...v0.9.8
 [0.9.7]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.6...v0.9.7
 [0.9.6]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.5...v0.9.6

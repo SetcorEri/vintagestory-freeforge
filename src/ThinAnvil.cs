@@ -8,167 +8,118 @@ using Vintagestory.GameContent;
 namespace Freeforge
 {
     /// <summary>
-    /// 原版 ItemWorkItem.GetMatchingRecipes 会先把工作件还原成 ingot，
-    /// 结果胚料会被当成锭去匹配所有原版刀剑配方、弹出配方选择框并选错成自由锻造。
-    /// 这里对胚料只返回武器砧的「敲薄胚料」那一条配方。
+    /// 原版 ItemWorkItem.GetMatchingRecipes 会先把胚料还原成锭去匹配原版刀剑配方。
+    /// 这里对胚料只返回武器砧的三条胚料配方：继续锻造（自由锻造）、敲薄胚料、弯折，
+    /// 放上武器砧时由原版配方选择窗口让玩家自己挑。
     /// </summary>
     [HarmonyPatch(typeof(ItemWorkItem), "GetMatchingRecipes")]
     public class PatchBilletMatchingRecipes
     {
+        /// <summary>胚料可选的配方名（对应 recipe.Name / recipe.Code 前缀），也是窗口里的显示顺序。</summary>
+        public static readonly string[] BilletRecipeNames = { "billetforge", "thinbillet", "bendbillet" };
+
         static bool Prefix(ItemStack stack, ref List<SmithingRecipe> __result)
         {
             if (!ForgeDemo.IsBillet(stack)) return true;
             __result = new List<SmithingRecipe>();
             string metal = AnvilFreeforge.GetMetal(stack);
-            string want = "thinbillet-" + metal;
             ICoreAPI api = ForgeDemo.Api;
             if (api == null) return false;
             var recipes = api.GetSmithingRecipes();
-            if (recipes != null)
+            if (recipes == null) return false;
+            for (int n = 0; n < BilletRecipeNames.Length; n++)
             {
+                string name = BilletRecipeNames[n];
+                string want = string.IsNullOrEmpty(metal) ? null : name + "-" + metal;
+                SmithingRecipe found = null;
                 for (int i = 0; i < recipes.Count; i++)
                 {
                     SmithingRecipe r = recipes[i];
                     if (r == null) continue;
                     string cp = r.Code?.Path ?? "";
                     string np = r.Name?.Path ?? "";
-                    if (string.Equals(cp, want, StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(np, "thinbillet", StringComparison.OrdinalIgnoreCase))
-                    {
-                        __result.Add(r);
-                        break;
-                    }
+                    bool nameMatch = want != null
+                        ? string.Equals(cp, want, StringComparison.OrdinalIgnoreCase)
+                        : string.Equals(np, name, StringComparison.OrdinalIgnoreCase);
+                    if (nameMatch) { found = r; break; }
                 }
+                if (found != null) __result.Add(found);
             }
             return false;
         }
     }
+
     /// <summary>
-    /// 烧热的胚料 Shift+右键武器砧时直接放上砧，不走原版 TryPut 的配方选择窗口。
-    /// 之前原版会拿胚料去匹配配方，匹配不到就弹出一个空的“选择成品”框卡死流程。
+    /// 原版 ItemWorkItem.TryPlaceOn 会把坯料上一次留下的 selectedRecipeId（或默认 0）抄到砧上，
+    /// 若正好撞上某个配方 ID 就不会弹选择窗口。这里改成一个肯定不存在的非负 ID，
+    /// 既保证弹窗（取消时原版也能正常把胚料退回来，-1 会让 1003 取消包被忽略）。
+    /// </summary>
+    [HarmonyPatch(typeof(ItemWorkItem), "TryPlaceOn")]
+    public class PatchBilletTryPlaceOnClearRecipe
+    {
+        static void Postfix(ItemStack stack, BlockEntityAnvil beAnvil)
+        {
+            if (beAnvil == null || !ForgeDemo.IsBillet(stack)) return;
+            int sentinel = 0;
+            try
+            {
+                var recipes = ForgeDemo.Api?.GetSmithingRecipes();
+                if (recipes != null)
+                {
+                    int max = 0;
+                    for (int i = 0; i < recipes.Count; i++)
+                    {
+                        int id = recipes[i]?.RecipeId ?? 0;
+                        if (id > max) max = id;
+                    }
+                    sentinel = max + 1;
+                }
+            }
+            catch { }
+            beAnvil.SelectedRecipeId = sentinel;
+        }
+    }
+
+    /// <summary>
+    /// 空武器砧 + 手持胚料直接右键也当作放上砧（等同 Shift+右键），
+    /// 之后同样走原版 TryPut 弹出继续锻造 / 敲薄 / 弯折的配方选择窗口。
+    /// 砧上已有工件时不拦，仍按原版右键把工件取下来。
     /// </summary>
     [HarmonyPatch(typeof(BlockEntityAnvil), "OnPlayerInteract")]
-    public class PatchAnvilInteractThinBillet
+    public class PatchAnvilInteractBilletPlace
     {
-        static bool Prefix(BlockEntityAnvil __instance, IWorldAccessor world, IPlayer byPlayer, ref bool __result)
+        private static readonly MethodInfo TryPutMethod =
+            AccessTools.Method(typeof(BlockEntityAnvil), "TryPut");
+
+        static bool Prefix(BlockEntityAnvil __instance, IWorldAccessor world, IPlayer byPlayer, BlockSelection blockSel, ref bool __result)
         {
             if (!AnvilFreeforge.IsWeaponAnvil(__instance)) return true;
             ItemStack held = byPlayer?.InventoryManager?.ActiveHotbarSlot?.Itemstack;
             if (!ForgeDemo.IsBillet(held)) return true;
             bool shift = byPlayer?.Entity?.Controls?.ShiftKey == true;
-            // 砧上已有工件且没按 Shift：交给原版 TryTake 把工件取下来
-            if (!shift && __instance.WorkItemStack != null) return true;
+            if (shift || __instance.WorkItemStack != null) return true;
 
-            __result = true;
-            if (world?.Side == EnumAppSide.Server)
+            __result = false;
+            if (TryPutMethod != null)
             {
-                if (!ThinAnvil.PlaceOnAnvil(world, byPlayer, __instance))
-                {
-                    world.Api?.Logger?.Notification("[freeforge] 敲薄胚料未能放上武器砧（砧上已有工件或体素数据读取失败）");
-                }
+                try { __result = (bool)TryPutMethod.Invoke(__instance, new object[] { world, byPlayer, blockSel }); }
+                catch (Exception e) { world?.Api?.Logger?.Warning("[freeforge] 胚料放上武器砧失败: {0}", e.Message); }
             }
             return false;
         }
     }
 
     /// <summary>
-    /// 武器砧上的「整体敲薄」配方。
-    /// 烧热的胚料右键放上武器砧后，原版铁砧流程会把它当成普通工件放在砧上；
-    /// 这里接管锤击：每次命中只把 WorkItemStack 的 ffThinVox 目标厚度往薄里推一步，
+    /// 武器砧上的「整体敲薄胚料」配方（在配方选择窗口里单独选中才会进入）。
+    /// 每次命中只把 WorkItemStack 的 ffThinVox 目标厚度往薄里推一步，
     /// 完全不改 Voxels 的体素排列。敲够次数（WeaponBalance.Cfg.thin.hits）后取下即得到变薄的胚料。
     /// </summary>
     public static class ThinAnvil
     {
         public const string BaseAttr = "ffThinBaseVox";
         public const string HitsAttr = "ffThinHits";
+        /// <summary>旧版直接放砧的标记，现在只用于取件时清掉老数据。</summary>
         public const string ActiveAttr = "ffThinActive";
-
-        private static readonly FieldInfo WorkItemField =
-            AccessTools.Field(typeof(BlockEntityAnvil), "workItemStack");
-        private static readonly FieldInfo RotationField =
-            AccessTools.Field(typeof(BlockEntityAnvil), "rotation");
-
-        /// <summary>把胚料直接放上武器砧：保留体素、温度、敲击进度，只补一个敲薄标记。</summary>
-        public static bool PlaceOnAnvil(IWorldAccessor world, IPlayer byPlayer, BlockEntityAnvil be)
-        {
-            if (world == null || world.Side != EnumAppSide.Server) return false;
-            if (be == null || byPlayer?.InventoryManager == null) return false;
-            if (be.WorkItemStack != null) return false;
-
-            ItemSlot slot = byPlayer.InventoryManager.ActiveHotbarSlot;
-            ItemStack held = slot?.Itemstack;
-            if (held == null || !ForgeDemo.IsBillet(held)) return false;
-            try
-            {
-                byte[] data = held.Attributes?.GetBytes("voxels");
-                if (data == null || data.Length == 0) return false;
-
-                byte[,,] vox = BlockEntityAnvil.deserializeVoxels(data);
-                if (vox == null) return false;
-                if (vox.GetLength(0) <= 16 && vox.GetLength(2) <= 16)
-                    vox = AnvilLong.Widen(vox);
-
-                ItemStack ws = held.Clone();
-                ws.StackSize = 1;
-                if (ws.Attributes == null) ws.Attributes = new Vintagestory.API.Datastructures.TreeAttribute();
-                ws.Attributes.RemoveAttribute("selectedRecipeId");
-                ws.Attributes.RemoveAttribute("rotation");
-                ws.Attributes.SetBool(ActiveAttr, true);
-
-                be.Voxels = vox;
-                SmithingRecipe rec = FindPlacementRecipe(world.Api, AnvilFreeforge.GetMetal(held));
-                be.SelectedRecipeId = rec?.RecipeId ?? -1;
-
-                WorkItemField?.SetValue(be, ws);
-                RotationField?.SetValue(be, 0);
-
-                slot.TakeOut(1);
-                slot.MarkDirty();
-                AnvilFreeforge.ResetWorked(be);
-                AnvilLong.RegenBoxes(be);
-                be.MarkDirty(false, null);
-                world.BlockAccessor?.MarkBlockDirty(be.Pos, (IPlayer)null);
-                return true;
-            }
-            catch (Exception e)
-            {
-                world.Api?.Logger?.Warning("[freeforge] 放置敲薄胚料失败: {0}", e.Message);
-                return false;
-            }
-        }
-
-        /// <summary>优先找敲薄配方；没有就用任意武器砧配方占位，敲薄标记由工件属性控制。</summary>
-        private static SmithingRecipe FindPlacementRecipe(ICoreAPI api, string metal)
-        {
-            var recipes = api?.GetSmithingRecipes();
-            if (recipes == null) return null;
-            string want = "thinbillet-" + metal;
-            SmithingRecipe fallback = null;
-            for (int i = 0; i < recipes.Count; i++)
-            {
-                SmithingRecipe r = recipes[i];
-                if (r == null) continue;
-                string cp = r.Code?.Path ?? "";
-                string np = r.Name?.Path ?? "";
-                if (string.Equals(cp, want, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(np, "thinbillet", StringComparison.OrdinalIgnoreCase))
-                    return r;
-                if (fallback == null && string.Equals(r.AnvilType, "beakhorn", StringComparison.OrdinalIgnoreCase))
-                {
-                    string outp = r.Output?.Code?.Path ?? "";
-                    if (outp.StartsWith("workitem-billet", StringComparison.OrdinalIgnoreCase))
-                        fallback = r;
-                }
-            }
-            if (fallback == null)
-            {
-                for (int i = 0; i < recipes.Count; i++)
-                {
-                    if (recipes[i] != null) return recipes[i];
-                }
-            }
-            return fallback;
-        }
 
         private static int HitsPerStep
         {
@@ -214,7 +165,7 @@ namespace Freeforge
             return maxY >= minY ? maxY - minY + 1 : 0;
         }
 
-        /// <summary>锤击一次：只推进厚度，不碰体素。</summary>
+        /// <summary>锤击一次：只推进厚度，不碰体素；弯折由单独的「弯折」配方接管。</summary>
         public static void Strike(BlockEntityAnvil be)
         {
             if (be == null) return;
@@ -222,9 +173,6 @@ namespace Freeforge
 
             ItemStack ws = be.WorkItemStack;
             if (ws?.Attributes == null) return;
-
-            // 有未锻打的弯折记录时，锤击先推进弯折（每段敲满 N 下才生效），不顺便敲薄
-            if (WeaponBends.Strike(be)) return;
 
             try
             {
@@ -261,7 +209,10 @@ namespace Freeforge
             }
         }
 
-        /// <summary>从砧上取下：保留完整属性树，只清理本次敲薄的临时进度字段。</summary>
+        /// <summary>
+        /// 从武器砧上取下胚料（继续锻造 / 敲薄 / 弯折 通用）：保留完整属性树，
+        /// 把砧上当前的体素写回去，并清理临时进度字段。
+        /// </summary>
         public static bool TryTake(IWorldAccessor world, IPlayer byPlayer, BlockEntityAnvil be)
         {
             if (be == null) return false;
@@ -271,6 +222,9 @@ namespace Freeforge
             ItemStack outStack = ws.Clone();
             if (outStack?.Attributes != null)
             {
+                byte[,,] voxels = be.Voxels;
+                if (voxels != null)
+                    outStack.Attributes.SetBytes("voxels", BlockEntityAnvil.serializeVoxels(voxels));
                 outStack.Attributes.RemoveAttribute("selectedRecipeId");
                 outStack.Attributes.RemoveAttribute("rotation");
                 outStack.Attributes.RemoveAttribute(ActiveAttr);

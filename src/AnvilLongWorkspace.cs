@@ -648,6 +648,13 @@ namespace Freeforge
                 AnvilFreeforge.MarkWorked(__instance);
                 return false;
             }
+            // 弯折配方：锤击只推进待锻打的弯折队列，不动体素排列
+            if (AnvilFreeforge.IsBendRecipe(__instance))
+            {
+                WeaponBends.StrikeInBendMode(__instance);
+                AnvilFreeforge.MarkWorked(__instance);
+                return false;
+            }
             if (!AnvilLong.IsLong(__instance.Voxels)) return true;
             AnvilLong.Hit(__instance, voxelPos);
             AnvilFreeforge.MarkWorked(__instance);
@@ -661,7 +668,7 @@ namespace Freeforge
         static bool Prefix(BlockEntityAnvil __instance, Vec3i voxelPos)
         {
             if (!AnvilFreeforge.IsWeaponAnvil(__instance)) return true;
-            if (AnvilFreeforge.IsThinRecipe(__instance)) return false;
+            if (AnvilFreeforge.IsThinRecipe(__instance) || AnvilFreeforge.IsBendRecipe(__instance)) return false;
             if (!AnvilLong.IsLong(__instance.Voxels)) return true;
             AnvilLong.Split(__instance, voxelPos);
             AnvilFreeforge.MarkWorked(__instance);
@@ -675,7 +682,7 @@ namespace Freeforge
         static bool Prefix(BlockEntityAnvil __instance, Vec3i voxelPos, BlockFacing towardsFace)
         {
             if (!AnvilFreeforge.IsWeaponAnvil(__instance)) return true;
-            if (AnvilFreeforge.IsThinRecipe(__instance)) return false;
+            if (AnvilFreeforge.IsThinRecipe(__instance) || AnvilFreeforge.IsBendRecipe(__instance)) return false;
             if (!AnvilLong.IsLong(__instance.Voxels)) return true;
             AnvilLong.Upset(__instance, voxelPos, towardsFace);
             AnvilFreeforge.MarkWorked(__instance);
@@ -703,7 +710,7 @@ namespace Freeforge
         static bool Prefix(BlockEntityAnvil __instance, bool ccw, ref bool __result)
         {
             if (!AnvilFreeforge.IsWeaponAnvil(__instance)) return true;
-            if (AnvilFreeforge.IsThinRecipe(__instance)) { __result = false; return false; }
+            if (AnvilFreeforge.IsThinRecipe(__instance) || AnvilFreeforge.IsBendRecipe(__instance)) { __result = false; return false; }
             if (!AnvilLong.IsLong(__instance.Voxels)) return true;
             __result = AnvilLong.Rotate(__instance, ccw);
             return false;
