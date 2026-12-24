@@ -30,22 +30,52 @@ namespace Freeforge
             for (int n = 0; n < BilletRecipeNames.Length; n++)
             {
                 string name = BilletRecipeNames[n];
-                string want = string.IsNullOrEmpty(metal) ? null : name + "-" + metal;
-                SmithingRecipe found = null;
+                SmithingRecipe sameMetal = null;
+                SmithingRecipe anyMetal = null;
                 for (int i = 0; i < recipes.Count; i++)
                 {
                     SmithingRecipe r = recipes[i];
-                    if (r == null) continue;
-                    string cp = r.Code?.Path ?? "";
-                    string np = r.Name?.Path ?? "";
-                    bool nameMatch = want != null
-                        ? string.Equals(cp, want, StringComparison.OrdinalIgnoreCase)
-                        : string.Equals(np, name, StringComparison.OrdinalIgnoreCase);
-                    if (nameMatch) { found = r; break; }
+                    if (r == null || !Named(r, name)) continue;
+                    if (MetalMatches(r, metal)) { sameMetal = r; break; }
+                    if (anyMetal == null) anyMetal = r;
                 }
+                SmithingRecipe found = sameMetal ?? anyMetal;
                 if (found != null) __result.Add(found);
             }
+            if (__result.Count == 0)
+                api.Logger.Warning("[freeforge] 胚料配方匹配为空（金属 {0}），配方选择窗口会没有选项", metal ?? "?");
             return false;
+        }
+
+        /// <summary>
+        /// 配方名判定。原版 SmithingRecipe.ToBytes 只同步 Name、不同步 Code，
+        /// 客户端收到的配方 Code 恒为 null，所以必须以 Name 为准，Code 只作兜底。
+        /// </summary>
+        static bool Named(SmithingRecipe r, string name)
+        {
+            string np = r.Name?.Path ?? "";
+            if (np.Length > 0)
+                return np.Equals(name, StringComparison.OrdinalIgnoreCase)
+                    || np.StartsWith(name + "-", StringComparison.OrdinalIgnoreCase);
+            string cp = r.Code?.Path ?? "";
+            return cp.Equals(name, StringComparison.OrdinalIgnoreCase)
+                || cp.StartsWith(name + "-", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// 按金属筛配方。原料与产物的代码都带金属名，而且这两项都会同步到客户端，
+        /// 所以用它们判断金属，而不是用没同步的配方 Code。
+        /// </summary>
+        static bool MetalMatches(SmithingRecipe r, string metal)
+        {
+            if (string.IsNullOrEmpty(metal)) return true;
+            string code = r.Ingredient?.Code?.Path;
+            if (string.IsNullOrEmpty(code)) code = r.Output?.Code?.Path;
+            if (string.IsNullOrEmpty(code)) return true;
+            if (code.EndsWith("*", StringComparison.Ordinal)) return true;   // 通配残留，不区分金属
+            int i = code.LastIndexOf('-');
+            if (i < 0) return true;
+            return code.Substring(i + 1).Equals(metal, StringComparison.OrdinalIgnoreCase);
         }
     }
 

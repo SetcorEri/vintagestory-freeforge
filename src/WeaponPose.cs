@@ -75,6 +75,10 @@ namespace Freeforge
         public float HandRotX { get; set; } = WeaponPose.HandRotXDefault;
         public float HandRotY { get; set; } = WeaponPose.HandRotYDefault;
         public float HandRotZ { get; set; } = WeaponPose.HandRotZDefault;
+        /// <summary>手持左右镜像（0 关 1 开），和 HandX/Y/Z 一起构成新武器的手持默认。</summary>
+        public float HandFlipX { get; set; } = WeaponPose.HandFlipXDefault;
+        /// <summary>手持上下镜像（0 关 1 开）。</summary>
+        public float HandFlipY { get; set; } = WeaponPose.HandFlipYDefault;
 
         // 钳子夹持姿态：原版渲染器读物品属性 onTongTransform，所以这套是全局的，不分哪一把
         public float TongX { get; set; } = WeaponPose.TongXDefault;
@@ -149,6 +153,11 @@ namespace Freeforge
         public const float HandRotXDefault = 0f;
         public const float HandRotYDefault = 0f;
         public const float HandRotZDefault = 0f;
+
+        // 手持镜像默认：网格锚点在刀柄中点，上下镜像开着刀才是正的；
+        // 关掉整把刀会飘出手心（这把刀的体素模型 y 轴朝下做的）
+        public const float HandFlipXDefault = 0f;
+        public const float HandFlipYDefault = 1f;
 
         // 钳子夹持：先用原版工件模板里那套数值（钳口位置就是照它做的）
         public const float TongXDefault = -0.9f;
@@ -245,7 +254,9 @@ namespace Freeforge
             // 6/7 = 手持镜像开关（左右 / 上下），0 关 1 开，也只写在这一把武器自己的属性里
             if (kind == WeaponPoseKind.Hand && axis >= 6)
             {
-                return A(stack, axis == 6 ? ItemForgedWeapon.HandFlipXAttr : ItemForgedWeapon.HandFlipYAttr, 0f);
+                // 没写属性的就读全局默认，否则界面显示"关"而模型其实是镜像过的
+                return axis == 6 ? A(stack, ItemForgedWeapon.HandFlipXAttr, Cfg.HandFlipX)
+                                 : A(stack, ItemForgedWeapon.HandFlipYAttr, Cfg.HandFlipY);
             }
 
             // 3/4/5 = 旋转角（度）：手持调的是手持旋转，地面调的是地面倾斜角，
@@ -535,6 +546,8 @@ namespace Freeforge
                 Cfg.HandRotX = Effective(handSrc, ItemForgedWeapon.HandRotXAttr, Cfg.HandRotX);
                 Cfg.HandRotY = Effective(handSrc, ItemForgedWeapon.HandRotYAttr, Cfg.HandRotY);
                 Cfg.HandRotZ = Effective(handSrc, ItemForgedWeapon.HandRotZAttr, Cfg.HandRotZ);
+                Cfg.HandFlipX = Effective(handSrc, ItemForgedWeapon.HandFlipXAttr, Cfg.HandFlipX) > 0.5f ? 1f : 0f;
+                Cfg.HandFlipY = Effective(handSrc, ItemForgedWeapon.HandFlipYAttr, Cfg.HandFlipY) > 0.5f ? 1f : 0f;
                 capi.ShowChatMessage("[freeforge] " + Loc.L("msg-posedef",
                     F(Cfg.HandX), F(Cfg.HandY), F(Cfg.HandZ), F(Cfg.HandRotX), F(Cfg.HandRotY), F(Cfg.HandRotZ)));
             }

@@ -23,6 +23,12 @@ namespace Freeforge
         public const string WeaponPrefix = "weapon-";
         public const string ChannelName = "freeforgeforge";
 
+        /// <summary>
+        /// 每条精修线都打一行日志，默认关：拖面板时一刀接一刀，参数里还要现算体素/掩码，太贵。
+        /// 用 /freeforge debug 切换，排查裁切问题时再打开。
+        /// </summary>
+        public static bool StrokeLog;
+
         /// <summary>砂轮上要磨几下才算开刃完成。</summary>
         public const int GrindHits = 10;
         /// <summary>胚料温度低于这个值才算冷却好，可以开刃。</summary>
@@ -754,16 +760,19 @@ namespace Freeforge
                     return;
                 }
                 o = WeaponRefine.ApplyCut(stack, msg.Xs, msg.Zs, msg.Side, msg.Extend);
-                ServerApi?.Logger?.Notification(
-                    "[freeforge] 裁切：点 {0}→{1} 侧={2} ok={3} 错误={4} 磨掉={5} 保留={6} 刀口数={7} 掩码={8}",
-                    msg.Xs[0] + "," + msg.Zs[0],
-                    msg.Xs[msg.Xs.Length - 1] + "," + msg.Zs[msg.Zs.Length - 1],
-                    msg.Side, o.Ok, o.ErrorKey ?? "-", o.RemovedSub, o.AfterSub,
-                    WeaponRefine.LoadCuts(stack).Count,
-                    WeaponRefine.LoadMask(stack, WeaponMeshBuilder.VoxelsOf(stack),
-                        WeaponGeometry.Pack(WeaponMeshBuilder.VoxelsOf(stack),
-                            stack.Attributes.GetInt(ItemForgedWeapon.FlipAttr, 0),
-                            WeaponMeshBuilder.SizeFor(stack))) != null ? "有" : "无");
+                if (StrokeLog)
+                {
+                    byte[,,] vx = WeaponMeshBuilder.VoxelsOf(stack);
+                    bool hasMask = WeaponRefine.LoadMask(stack, vx,
+                        WeaponGeometry.Pack(vx, stack.Attributes.GetInt(ItemForgedWeapon.FlipAttr, 0),
+                            WeaponMeshBuilder.SizeFor(stack))) != null;
+                    ServerApi?.Logger?.Notification(
+                        "[freeforge] 裁切：点 {0}→{1} 侧={2} ok={3} 错误={4} 磨掉={5} 保留={6} 刀口数={7} 掩码={8}",
+                        msg.Xs[0] + "," + msg.Zs[0],
+                        msg.Xs[msg.Xs.Length - 1] + "," + msg.Zs[msg.Zs.Length - 1],
+                        msg.Side, o.Ok, o.ErrorKey ?? "-", o.RemovedSub, o.AfterSub,
+                        WeaponRefine.LoadCuts(stack).Count, hasMask ? "有" : "无");
+                }
             }
             else if (msg.Brush)
             {

@@ -7,6 +7,37 @@
 
 ## [Unreleased]
 
+## [0.9.14] - 2026-12-24
+
+### Fixed
+
+- 修复武器砧配方选择窗口为空、敲薄胚料与弯折无法选中
+- 修复敲薄 / 弯折配方的识别在客户端失效
+
+## [0.9.13] - 2026-12-23
+
+### Changed
+
+- 手持上下镜像纳入默认姿态，存为默认时会一起保存
+
+### Fixed
+
+- 修复裸柄与刀身之间露出缝隙
+- 修复刀柄贴图不跟木种（红杉等只显示固定木纹）
+
+## [0.9.12] - 2026-12-23
+
+### Changed
+
+- 精修裁切日志默认关闭，`/freeforge debug` 打开时才输出
+
+### Fixed
+
+- 修复 `/freeforge reset` 清不掉地面旋转、枢轴与手持镜像
+- 修复装了裸柄的武器仍显示缠布外观
+- 修复 `edgeproxy` 引用缺失形状导致的启动警告
+- 修复砧座网格重算失败与调试开关读取失败被静默吞掉
+
 ## [0.9.11] - 2026-12-23
 
 ### Changed
@@ -1219,7 +1250,10 @@
 
 - modid 由 `mixpack` 改为 `freeforge`；0.1 之前锻造出的刀前缀仍是 `mixpack:`，需新开档或自行替换存档前缀
 
-[Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.11...HEAD
+[Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.14...HEAD
+[0.9.14]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.13...v0.9.14
+[0.9.13]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.12...v0.9.13
+[0.9.12]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.11...v0.9.12
 [0.9.11]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.10...v0.9.11
 [0.9.10]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.9...v0.9.10
 [0.9.9]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.8...v0.9.9

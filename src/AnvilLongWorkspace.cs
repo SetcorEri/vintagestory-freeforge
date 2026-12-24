@@ -40,9 +40,19 @@ namespace Freeforge
             return v != null && (v.GetLength(0) > 16 || v.GetLength(2) > 16);
         }
 
+        private static bool regenErrLogged;
+
         public static void RegenBoxes(BlockEntityAnvil be)
         {
-            try { RegenBoxesMethod?.Invoke(be, null); } catch { }
+            try { RegenBoxesMethod?.Invoke(be, null); }
+            catch (Exception e)
+            {
+                // 砧座每次重建都会调，只在第一次留痕，否则一闪就刷满日志；
+                // 反射一旦失效，砧上的方块网格就不会刷新，不留痕根本查不出来
+                if (regenErrLogged) return;
+                regenErrLogged = true;
+                be?.Api?.Logger?.Warning("[freeforge] 砧座网格重算失败（后续同类错误不再提示）: {0}", e.Message);
+            }
         }
 
         /// <summary>把新放上来的 16×6×16 工件加宽成 32×6×16，原体素下标不动。</summary>

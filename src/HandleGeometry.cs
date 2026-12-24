@@ -62,6 +62,17 @@ namespace Freeforge
             }
         }
 
+        /// <summary>
+        /// 裸柄专用补块：裹柄时柄口靠布条那层收口，不缠布就没人挡，
+        /// 柄体（只到本地 x = −0.14）和刀身的裁切面（x = 0）之间会露出一段缝。
+        /// 这块木头用刀柄口外廓（MouthHalfY/MouthHalfZ）从 −0.20 伸到 +0.10，
+        /// 伸过去那 0.10 是压进刀身一点，避免两个面贴平出现接缝亮线。
+        /// </summary>
+        public static readonly HBox[] BareBoxes =
+        {
+            new HBox(-0.2000f, -0.5100f, -0.5100f, 0.1000f, 0.5100f, 0.7100f, 0f, 0f, 0f, 0f, false)
+        };
+
         /// <summary>140 个方块（坐标单位 = 1 体素 = 1/16 格；本地 y = 厚度、z = 刀身宽度轴）。</summary>
         public static readonly HBox[] Boxes =
         {
@@ -321,13 +332,13 @@ namespace Freeforge
             stack.Attributes.SetInt(AttrFlip, t.Flip != 0 ? 1 : 0);
         }
 
-        /// <summary>缓存键用签名：六个量都要进键，否则挪完/转完网格不重建。</summary>
+        /// <summary>缓存键用签名：六个量 + 上下镜像 + 是否裹柄 + 有没有柄数据，都要进键，否则改完网格不重建。</summary>
         public static string RawSigOf(ItemStack stack)
         {
             if (stack?.Attributes == null) return "d";
             var inv = System.Globalization.CultureInfo.InvariantCulture;
             return string.Format(inv,
-                "{0:0.###},{1:0.###},{2:0.###},{3:0.###},{4:0.###},{5:0.###},{6},w{7}",
+                "{0:0.###},{1:0.###},{2:0.###},{3:0.###},{4:0.###},{5:0.###},{6},w{7},h{8}",
                 RawXOf(stack),
                 stack.Attributes.GetFloat(AttrY, 0f),
                 stack.Attributes.GetFloat(AttrZ, 0f),
@@ -335,7 +346,8 @@ namespace Freeforge
                 stack.Attributes.GetFloat(AttrRY, 0f),
                 stack.Attributes.GetFloat(AttrRZ, 0f),
                 stack.Attributes.GetInt(AttrFlip, 0) != 0 ? 1 : 0,
-                HandleBonusApi.IsWrapped(stack) ? 1 : 0);
+                HandleBonusApi.IsWrapped(stack) ? 1 : 0,
+                HandleBonusApi.HasHandleData(stack) ? 1 : 0);
         }
 
         public static float XOf(ItemStack stack, WeaponGeometry.Packed p)
@@ -428,6 +440,22 @@ namespace Freeforge
             out float gx, out float gy, out float gz)
             => TransformPoint(t, ycVox, zcVox, -Length * 0.5f, 0f, 0f, out gx, out gy, out gz);
 
+        /// <summary>
+        /// 刀柄本体的贴图：装上去的刀柄是什么木，就取什么木的去皮木纹。
+        /// 每个木种在 edgeproxy 的 textures 里各登记了一份（开局和别的贴图一起入册，
+        /// 运行期才能直接拿到图集坐标）。老武器没记木种、或木种没登记过，退回固定的 body 贴图。
+        /// </summary>
+        private static TextureAtlasPosition BodyTexture(ICoreClientAPI capi, ItemStack stack, TextureAtlasPosition fallback)
+        {
+            string wood = stack?.Attributes?.GetString(HandleBonusApi.WoodAttr, null);
+            if (!string.IsNullOrEmpty(wood))
+            {
+                TextureAtlasPosition p = ProxyTexture(capi, "handlebody-" + wood.ToLowerInvariant(), null);
+                if (p != null) return p;
+            }
+            return ProxyTexture(capi, "handlebody", fallback);
+        }
+
         private static TextureAtlasPosition ProxyTexture(ICoreClientAPI capi, string key, TextureAtlasPosition fallback)
         {
             try
@@ -464,7 +492,7 @@ namespace Freeforge
             {
                 fallback = new TextureAtlasPosition { x1 = 0f, y1 = 0f, x2 = 1f, y2 = 1f, atlasTextureId = 0 };
             }
-            TextureAtlasPosition bodyTex = ProxyTexture(capi, "handlebody", fallback);
+            TextureAtlasPosition bodyTex = BodyTexture(capi, stack, fallback);
             TextureAtlasPosition wrapTex = ProxyTexture(capi, "handlewrap", bodyTex);
 
             // 老存档（还没记录刀柄来源）按裹柄显示，保持原来的样子；记了裸柄的就只画柄体
@@ -473,7 +501,9 @@ namespace Freeforge
             float flipU = 2f / capi.BlockTextureAtlas.Size.Width;
             float flipV = 2f / capi.BlockTextureAtlas.Size.Height;
 
-            int boxCount = Boxes.Length;
+            int bodyCount = Boxes.Length;
+            int bareCount = showWrap ? 0 : BareBoxes.Length;
+            int boxCount = bodyCount + bareCount;
             int qCount = boxCount * 6;
             MeshData mesh = new MeshData(4 * qCount, 6 * qCount, false, true, true, true);
             mesh.XyzFaces = new byte[qCount];
@@ -498,7 +528,7 @@ namespace Freeforge
 
             for (int bi = 0; bi < boxCount; bi++)
             {
-                HBox b = Boxes[bi];
+                HBox b = bi < bodyCount ? Boxes[bi] : BareBoxes[bi - bodyCount];
 
                 // 裸柄不画裹柄那层：装的是没缠布的刀柄，手上/地上就不该出现布条
                 if (!showWrap && b.Wrap) continue;

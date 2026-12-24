@@ -38,6 +38,18 @@ namespace Freeforge
         }
 
         /// <summary>
+        /// 配方自身的标识名。原版 SmithingRecipe.ToBytes 只同步 Name，不同步 Code，
+        /// 所以客户端拿到的配方 Code 恒为 null；判断配方必须 Name 优先，Code 只作兜底。
+        /// </summary>
+        public static string RecipeNameOf(SmithingRecipe recipe)
+        {
+            if (recipe == null) return "";
+            string name = recipe.Name?.Path;
+            if (!string.IsNullOrEmpty(name)) return name;
+            return recipe.Code?.Path ?? "";
+        }
+
+        /// <summary>
         /// 当前工件选中的是不是「自由锻造」那条配方。
         /// 判据是配方输出指向本 mod 的胚料（freeforge:workitem-billet-*），
         /// 这样玩家在原版剑刃配方上仍走原版流程，互不干扰。
@@ -54,10 +66,9 @@ namespace Freeforge
                     || !outCode.Path.StartsWith(BilletPrefix))
                     return false;
                 // 敲薄 / 弯折配方同样产出胚料，但它们是另外两条配方，不能按自由锻造成型处理
-                AssetLocation code2 = recipe.Code;
-                string codePath = code2?.Path ?? "";
-                if (codePath.StartsWith("thinbillet", System.StringComparison.OrdinalIgnoreCase)) return false;
-                if (codePath.StartsWith("bendbillet", System.StringComparison.OrdinalIgnoreCase)) return false;
+                string name = RecipeNameOf(recipe);
+                if (name.StartsWith("thinbillet", System.StringComparison.OrdinalIgnoreCase)) return false;
+                if (name.StartsWith("bendbillet", System.StringComparison.OrdinalIgnoreCase)) return false;
                 return true;
             }
             catch
@@ -72,10 +83,8 @@ namespace Freeforge
             if (be == null) return false;
             try
             {
-                AssetLocation code = be.SelectedRecipe?.Code;
-                return code != null
-                    && string.Equals(code.Domain, "freeforge", System.StringComparison.OrdinalIgnoreCase)
-                    && code.Path.StartsWith("thinbillet", System.StringComparison.OrdinalIgnoreCase);
+                return be.SelectedRecipe != null
+                    && RecipeNameOf(be.SelectedRecipe).StartsWith("thinbillet", System.StringComparison.OrdinalIgnoreCase);
             }
             catch
             {
@@ -89,10 +98,8 @@ namespace Freeforge
             if (be == null) return false;
             try
             {
-                AssetLocation code = be.SelectedRecipe?.Code;
-                return code != null
-                    && string.Equals(code.Domain, "freeforge", System.StringComparison.OrdinalIgnoreCase)
-                    && code.Path.StartsWith("bendbillet", System.StringComparison.OrdinalIgnoreCase);
+                return be.SelectedRecipe != null
+                    && RecipeNameOf(be.SelectedRecipe).StartsWith("bendbillet", System.StringComparison.OrdinalIgnoreCase);
             }
             catch
             {

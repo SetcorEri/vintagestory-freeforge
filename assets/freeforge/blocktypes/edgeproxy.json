@@ -1,6 +1,6 @@
 {
 	code: "edgeproxy",
-	shape: { base: "block/basic/invisible" },
+	shape: { base: "freeforge:block/empty" },
 	textures: {
 		"bismuth": { base: "freeforge:block/edge/bismuth" },
 		"bismuthbronze": { base: "freeforge:block/edge/bismuthbronze" },
@@ -29,7 +29,28 @@
 		"uranium": { base: "freeforge:block/edge/uranium" },
 		"zinc": { base: "freeforge:block/edge/zinc" },
 		"handlebody": { base: "freeforge:block/handle/body" },
-		"handlewrap": { base: "freeforge:block/handle/wrap" }
+		"handlewrap": { base: "freeforge:block/handle/wrap" },
+
+		"handlebody-acacia": { base: "game:block/wood/debarked/acacia" },
+		"handlebody-aged": { base: "game:block/wood/debarked/aged" },
+		"handlebody-baldcypress": { base: "game:block/wood/debarked/baldcypress" },
+		"handlebody-birch": { base: "game:block/wood/debarked/birch" },
+		"handlebody-charred": { base: "game:block/wood/debarked/charred" },
+		"handlebody-ebony": { base: "game:block/wood/debarked/ebony" },
+		"handlebody-kapok": { base: "game:block/wood/debarked/kapok" },
+		"handlebody-larch": { base: "game:block/wood/debarked/larch" },
+		"handlebody-mahogany": { base: "game:block/wood/debarked/mahogany" },
+		"handlebody-maple": { base: "game:block/wood/debarked/maple" },
+		"handlebody-mossy": { base: "game:block/wood/debarked/mossy" },
+		"handlebody-oak": { base: "game:block/wood/debarked/oak" },
+		"handlebody-pine": { base: "game:block/wood/debarked/pine" },
+		"handlebody-purpleheart": { base: "game:block/wood/debarked/purpleheart" },
+		"handlebody-redwood": { base: "game:block/wood/debarked/redwood" },
+		"handlebody-rotten": { base: "game:block/wood/debarked/rotten" },
+		"handlebody-veryaged": { base: "game:block/wood/debarked/veryaged" },
+		"handlebody-veryrotten": { base: "game:block/wood/debarked/veryrotten" },
+		"handlebody-walnut": { base: "game:block/wood/debarked/walnut" },
+		"handlebody-willow": { base: "game:block/wood/debarked/willow" }
 	},
 	sidesolid: { all: false },
 	sideopaque: { all: false },

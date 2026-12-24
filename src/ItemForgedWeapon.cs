@@ -146,8 +146,7 @@ namespace Freeforge
 
             base.OnBeforeRender(capi, itemstack, target, ref renderinfo);
 
-            if (target == EnumItemRenderTarget.HandTp &&
-                (itemstack.Attributes.GetFloat(HandFlipXAttr, 0f) > 0.5f || itemstack.Attributes.GetFloat(HandFlipYAttr, 0f) > 0.5f))
+            if (target == EnumItemRenderTarget.HandTp && HandFlipped(itemstack))
             {
                 // 镜像用负缩放实现，三角形绕序会翻转；关掉背面剔除免得模型缺面发虚
                 renderinfo.CullFaces = false;
@@ -155,6 +154,23 @@ namespace Freeforge
         }
 
         #region IContainedMeshSource（工具架 / 地面摆放）
+
+        // ---- 手持镜像：属性优先，没有属性就取全局默认（存为默认时一起存进配置） ----
+
+        public static bool HandFlipXOf(ItemStack stack)
+            => FlipOf(stack, HandFlipXAttr, WeaponPose.Cfg != null ? WeaponPose.Cfg.HandFlipX : WeaponPose.HandFlipXDefault);
+
+        public static bool HandFlipYOf(ItemStack stack)
+            => FlipOf(stack, HandFlipYAttr, WeaponPose.Cfg != null ? WeaponPose.Cfg.HandFlipY : WeaponPose.HandFlipYDefault);
+
+        public static bool HandFlipped(ItemStack stack)
+            => stack != null && (HandFlipXOf(stack) || HandFlipYOf(stack));
+
+        private static bool FlipOf(ItemStack stack, string attr, float fallback)
+        {
+            if (stack?.Attributes == null) return fallback > 0.5f;
+            return stack.Attributes.GetFloat(attr, fallback) > 0.5f;
+        }
 
         /// <summary>手持变换：读这把武器自己的 handX/Y/Z 与 handRotX/Y/Z，没有就用默认值。</summary>
         public static ModelTransform HandTransform(ItemStack stack)
@@ -167,8 +183,8 @@ namespace Freeforge
             float ry = stack.Attributes.GetFloat(HandRotYAttr, WeaponPose.Cfg.HandRotY);
             float rz = stack.Attributes.GetFloat(HandRotZAttr, WeaponPose.Cfg.HandRotZ);
 
-            bool flipX = stack.Attributes.GetFloat(HandFlipXAttr, 0f) > 0.5f;
-            bool flipY = stack.Attributes.GetFloat(HandFlipYAttr, 0f) > 0.5f;
+            bool flipX = HandFlipXOf(stack);
+            bool flipY = HandFlipYOf(stack);
 
             float tx = -0.93f + hx;
             float ty = 0.03f + hy;
@@ -258,10 +274,21 @@ namespace Freeforge
             return WeaponPoseKind.Ground;
         }
 
+        private static bool debugErrLogged;
+
         private static bool DebugOn()
         {
             try { return WeaponPose.Cfg != null && WeaponPose.Cfg.Debug; }
-            catch { return true; }
+            catch (Exception e)
+            {
+                // 读不到就按"调试开着"处理，只留一次痕：这个方法每帧都会问
+                if (!debugErrLogged)
+                {
+                    debugErrLogged = true;
+                    LogWarn("[freeforge] 读取调试开关失败（后续不再提示）: {0}", e.Message);
+                }
+                return true;
+            }
         }
 
         public MeshData GenMesh(ItemSlot slot, ITextureAtlasAPI targetAtlas, BlockPos atBlockPos)

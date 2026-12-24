@@ -474,9 +474,12 @@ namespace Freeforge
         private void BuildHandleFaces()
         {
             HandleGeometry.HBox[] boxes = HandleGeometry.Boxes;
-            for (int bi = 0; bi < boxes.Length; bi++)
+            int bodyCount = boxes.Length;
+            HandleGeometry.HBox[] bare = showWrap ? null : HandleGeometry.BareBoxes;
+            int total = bodyCount + (bare?.Length ?? 0);
+            for (int bi = 0; bi < total; bi++)
             {
-                HandleGeometry.HBox b = boxes[bi];
+                HandleGeometry.HBox b = bi < bodyCount ? boxes[bi] : bare[bi - bodyCount];
                 if (!showWrap && b.Wrap) continue;
                 for (int ci = 0; ci < 8; ci++)
                     HandleGeometry.BoxCorner(b, xf, yc, zc, ci, out boxX[ci], out boxY[ci], out boxZ[ci]);

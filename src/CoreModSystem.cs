@@ -401,9 +401,13 @@ namespace Freeforge
         {
             ItemForgedWeapon.HandXAttr, ItemForgedWeapon.HandYAttr, ItemForgedWeapon.HandZAttr,
             ItemForgedWeapon.HandRotXAttr, ItemForgedWeapon.HandRotYAttr, ItemForgedWeapon.HandRotZAttr,
+            ItemForgedWeapon.HandFlipXAttr, ItemForgedWeapon.HandFlipYAttr,
             ItemForgedWeapon.RackXAttr, ItemForgedWeapon.RackYAttr, ItemForgedWeapon.RackZAttr, ItemForgedWeapon.RackScaleAttr,
             ItemForgedWeapon.ShelfXAttr, ItemForgedWeapon.ShelfYAttr, ItemForgedWeapon.ShelfZAttr,
-            ItemForgedWeapon.GroundXAttr, ItemForgedWeapon.GroundYAttr, ItemForgedWeapon.GroundZAttr, ItemForgedWeapon.GroundOriginAttr
+            ItemForgedWeapon.GroundXAttr, ItemForgedWeapon.GroundYAttr, ItemForgedWeapon.GroundZAttr,
+            ItemForgedWeapon.GroundOriginAttr,
+            ItemForgedWeapon.GroundRotXAttr, ItemForgedWeapon.GroundRotYAttr, ItemForgedWeapon.GroundRotZAttr,
+            ItemForgedWeapon.PivotXAttr, ItemForgedWeapon.PivotYAttr, ItemForgedWeapon.PivotZAttr
         };
 
         /// <summary>把手上的这一把的姿态数值全部清掉，让它回到默认值（对齐修正后需要重调时用）。</summary>
@@ -429,6 +433,11 @@ namespace Freeforge
             ForgeDemo.ServerApi.Network.GetChannel(ForgeDemo.ChannelName).SendPacket(
                 new WeaponPoseMessage { Target = 7, X = mode },
                 player);
+
+            // 服务端也跟一份：裁切日志是服务端打的，客户端那份只管姿态数值
+            if (mode == 1f) ForgeDemo.StrokeLog = true;
+            else if (mode == 2f) ForgeDemo.StrokeLog = false;
+            else ForgeDemo.StrokeLog = !ForgeDemo.StrokeLog;
 
             return TextCommandResult.Success(Loc.L(mode == 1f ? "msg-debug-on" : mode == 2f ? "msg-debug-off" : "msg-debug-toggle"));
         }
