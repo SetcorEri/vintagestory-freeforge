@@ -130,8 +130,19 @@ namespace Freeforge
         public static readonly Dictionary<string, HandleBonus> WoodTable =
             new Dictionary<string, HandleBonus>(StringComparer.OrdinalIgnoreCase);
 
-        /// <summary>裹柄的基础增益（缠布握持更稳）。同样默认中性，要调直接改这里或按布色扩表。</summary>
-        public static HandleBonus WrappedBase = new HandleBonus();
+        /// <summary>
+        /// 短柄（武士刀柄）裸柄的攻速倍率：稍慢一点。刀柄本体 JSON 里写的是同一个值，
+        /// 这里留常量是给裹柄补差用（见 WrappedBase）。
+        /// </summary>
+        public const float KatanaBareAnimMul = 0.95f;
+
+        /// <summary>
+        /// 裹柄的基础增益：缠了布握得更稳，正好把裸柄那点变慢补回来。
+        /// 倍率是相乘的，所以这里放 1/0.95 ≈ 1.0526，0.95 × 1.0526 = 1.00（= 无增益）。
+        /// 直接写 1.05 会得到 0.9975，面板仍显示 ×1.00，但手感上还是差 0.25%，不如按倒数写准。
+        /// 同样默认中性，要调直接改这里或按布色扩表。
+        /// </summary>
+        public static HandleBonus WrappedBase = new HandleBonus { AnimMul = 1f / KatanaBareAnimMul };
 
         /// <summary>按布色区分的裹柄增益，优先于 WrappedBase。</summary>
         public static readonly Dictionary<string, HandleBonus> WrapTable =

@@ -5,6 +5,7 @@ using System.Reflection;
 using HarmonyLib;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
+using Vintagestory.API.Datastructures;
 using Vintagestory.API.MathTools;
 using Vintagestory.GameContent;
 
@@ -200,6 +201,7 @@ namespace Freeforge
 
                 Matrixf local = new Matrixf().Identity().Mul(tf[i]);
                 local.Mul(PoseMatrix(stack, kind));
+                if (kind == WeaponPoseKind.Ground) local = FitGround(stack, WeaponMeshBuilder.VoxelsOf(stack), local);
 
                 Draw(meshRef, pos, camPos, local);
             }
@@ -212,6 +214,63 @@ namespace Freeforge
             byte[,,] voxels = WeaponMeshBuilder.VoxelsOf(stack);
             if (voxels == null) return null;
             return WeaponMeshBuilder.GetRenderRef(capi, stack, voxels);
+        }
+
+        // 贴地偏移缓存：键里已含体素/刀柄/尺寸/姿态，同键同一份网格算一次就够
+        private static readonly ConcurrentDictionary<string, float> groundFit = new ConcurrentDictionary<string, float>();
+
+        /// <summary>
+        /// 地面摆放自动贴地：量出这份网格在当前姿态下的最低点，把整把抬到最低点正好落在地面。
+        ///
+        /// 地面存储方块的底面就是地面（原版 tfMatrices 把物品模型坐标 y=0 对到方块底面），
+        /// 所以最低点要落在 y=0。固定写法下长柄武器下端会穿进地里，是因为位移是给短刀定的常数；
+        /// 这里改成按这把刀的实际网格高度算，长短都贴地。
+        ///
+        /// 手动调过这把的地面姿态（写了地面位移属性）就完全按玩家的来，不再自动抬。
+        /// </summary>
+        private Matrixf FitGround(ItemStack stack, byte[,,] voxels, Matrixf local)
+        {
+            WeaponPoseConfig cfg = WeaponPose.Cfg;
+            if (cfg != null && !cfg.GroundAutoFit) return local;
+            if (voxels == null) return local;
+
+            ITreeAttribute attrs = stack?.Attributes;
+            if (attrs == null) return local;
+            if (attrs.HasAttribute(ItemForgedWeapon.GroundXAttr)
+                || attrs.HasAttribute(ItemForgedWeapon.GroundYAttr)
+                || attrs.HasAttribute(ItemForgedWeapon.GroundZAttr)) return local;
+
+            string key = WeaponMeshBuilder.ContainedKey(stack, voxels);
+            if (key == null) return local;
+
+            if (!groundFit.TryGetValue(key, out float dy))
+            {
+                dy = 0f;
+                try
+                {
+                    MeshData md = WeaponMeshBuilder.GetRaw(capi, stack, voxels, WeaponMeshBuilder.SizeFor(stack), true);
+                    int vc = md?.VerticesCount ?? 0;
+                    if (vc > 0)
+                    {
+                        float minY = float.MaxValue;
+                        for (int i = 0; i < vc; i++)
+                        {
+                            Vec4f p = local.TransformVector(new Vec4f(md.xyz[i * 3], md.xyz[i * 3 + 1], md.xyz[i * 3 + 2], 1f));
+                            if (p.Y < minY) minY = p.Y;
+                        }
+                        if (minY < float.MaxValue) dy = -minY;
+                    }
+                }
+                catch (Exception e)
+                {
+                    Diag.Log(capi, "ground-fit-err", "贴地偏移算不出来，按原姿态摆放：" + e.Message);
+                }
+                groundFit[key] = dy;
+            }
+
+            if (Math.Abs(dy) < 1e-3f) return local;
+            // 在方块空间里抬：先乘平移再乘整套矩阵，避免姿态本身有转角时把偏移方向带歪
+            return new Matrixf().Identity().Translate(0f, dy, 0f).Mul(local);
         }
 
         /// <summary>和 ModelTransform / MeshData.ModelTransform 完全等价：T(t+o)·R(deg)·S·T(-o)。</summary>

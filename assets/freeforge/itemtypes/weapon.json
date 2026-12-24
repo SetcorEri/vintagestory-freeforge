@@ -110,6 +110,8 @@
 	storageFlags: 5,
 	materialDensity: 7000,
 	attributes: {
+		// 面板上显示原版那行击退（数值由刀柄的 knockbackStrength 决定）
+		showKnockbackStrength: true,
 		// 击打音效默认会去 freeforge 域找，显式指到原版音效
 		strikeSound: "game:sounds/player/strike",
 		// 工具架 / 地面摆放的变换：工具架用原版默认值，地面用 blade-arming 自己的那一套

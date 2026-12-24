@@ -1,6 +1,6 @@
 {
 	code: "handle-katana-wrapped",
-	class: "Item",
+	class: "ItemForgeHandle",
 	variantgroups: [
 		{ code: "wood", loadFromProperties: "block/wood" },
 		{ code: "color", states: ["plain", "mordant", "blue", "red", "yellow", "green", "purple", "pink", "orange", "brown", "gray", "black", "white"] }
@@ -10,7 +10,11 @@
 		body: { base: "game:block/wood/debarked/{wood}" },
 		wrap: { base: "game:block/cloth/linen/{color}" }
 	},
+	// 原版击退强度：短柄握点近、力传得直接
+	knockbackStrength: 0.8,
 	attributes: {
+		// 裸柄那份 0.95 在这里照写，缠布的基础增益（HandleBonusApi.WrappedBase）再补回 1.0
+		handleBonus: { animMul: 0.95 },
 		handbook: {
 			groupBy: ["handle-katana-*"]
 		}

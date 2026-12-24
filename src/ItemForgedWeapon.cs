@@ -514,6 +514,30 @@ namespace Freeforge
         }
 
         /// <summary>
+        /// 击退强度：走原版那一套。原版在 EntityAgent.AttackEntity 里取
+        /// <c>slot.Itemstack.Collectible.GetKnockbackStrength(stack)</c> 塞进 DamageSource，
+        /// 这是带 ItemStack 参数的虚方法，所以能按"这一把装的什么柄"分别取值。
+        ///
+        /// 数值不另设字段，直接读柄物品 itemtype 里的原版 <c>knockbackStrength</c>
+        /// （短柄 0.8、长柄 / 加长柄 0.4，
+        /// 和原版陨铁科庇斯弯刀 0.8 是同一个量纲）。
+        /// 柄没写这个字段时原版默认值是 1（= 不偏移），那就沿用武器自己的值。
+        /// </summary>
+        public override float GetKnockbackStrength(ItemStack itemstack)
+        {
+            float own = base.GetKnockbackStrength(itemstack);
+            string code = HandleBonusApi.HandleCodeOf(itemstack);
+            if (string.IsNullOrEmpty(code)) return own;
+
+            ICoreAPI api = (ICoreAPI)ForgeDemo.Api ?? ClientApi;
+            Item handleItem = api?.World?.GetItem(new AssetLocation(code));
+            if (handleItem == null) return own;
+
+            float kb = handleItem.KnockbackStrength;
+            return Math.Abs(kb - 1f) < 1e-4f ? own : kb;
+        }
+
+        /// <summary>
         /// 攻速靠动画播放倍率实现：原版没有攻速字段，挥砍节奏由动画片段长度决定。
         /// 实测：原版在 OnHeldAttackStart 里并不起挥砍动画（差分永远是 0 条），
         /// 动画要到后续帧才进 ActiveAnimationsByAnimCode，

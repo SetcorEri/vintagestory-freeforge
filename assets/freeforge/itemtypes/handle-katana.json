@@ -1,6 +1,6 @@
 {
 	code: "handle-katana",
-	class: "Item",
+	class: "ItemForgeHandle",
 	variantgroups: [
 		{ code: "wood", loadFromProperties: "block/wood" }
 	],
@@ -8,7 +8,11 @@
 	textures: {
 		body: { base: "game:block/wood/debarked/{wood}" }
 	},
+	// 原版击退强度：短柄握点近、力传得直接
+	knockbackStrength: 0.8,
 	attributes: {
+		// 裸柄比无柄稍慢一点；裹柄会 +0.05 补到 1.0（= 无增益）
+		handleBonus: { animMul: 0.95 },
 		handbook: {
 			groupBy: ["handle-katana-*"]
 		}

@@ -1,6 +1,6 @@
 {
 	code: "handle-long2",
-	class: "Item",
+	class: "ItemForgeHandle",
 	variantgroups: [
 		{ code: "wood", loadFromProperties: "block/wood" }
 	],
@@ -8,6 +8,8 @@
 	textures: {
 		body: { base: "game:block/wood/debarked/{wood}" }
 	},
+	// 原版击退强度：加长杆杠杆更长，和长柄同一档
+	knockbackStrength: 0.4,
 	attributes: {
 		handleBonus: { animMul: 0.4, rangeAdd: 1.6 },
 		handbook: {

@@ -113,6 +113,12 @@ namespace Freeforge
         public float GroundRotY { get; set; } = WeaponPose.GroundRotYDefault;
         public float GroundRotZ { get; set; } = WeaponPose.GroundRotZDefault;
 
+        /// <summary>
+        /// 地面默认姿态自动贴地：量出这份网格摆好后的最低点，把整把抬到最低点正好落在地面上。
+        /// 长柄武器不会再插进地里；手动调过这把的地面姿态（写了位移属性）就整份按玩家的来，不再自动抬。
+        /// </summary>
+        public bool GroundAutoFit { get; set; } = true;
+
         public float ShelfX { get; set; } = WeaponPose.ShelfXDefault;
         public float ShelfY { get; set; } = WeaponPose.ShelfYDefault;
         public float ShelfZ { get; set; } = WeaponPose.ShelfZDefault;

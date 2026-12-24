@@ -21,6 +21,9 @@ namespace Freeforge
             // 成品武器有自己的物品类：体素外观 + 原版剑的坐标约定
             api.RegisterItemClass("ItemForgedWeapon", typeof(ItemForgedWeapon));
 
+            // 刀柄物品类：只为了在说明面板里把装柄后生效的数值列出来
+            api.RegisterItemClass("ItemForgeHandle", typeof(ItemForgeHandle));
+
             // 数值表不在这里读：Start() 阶段不允许碰 assets（会报 "must not get assets before AssetsLoaded stage"），
             // 改由下面的 AssetsLoaded() 处理。
 
