@@ -455,10 +455,17 @@ namespace Freeforge
         {
             if (!Stats(stack, out power, out range, out animSpeed)) return false;
 
+            // 柄的数值以物品定义为准：改完 JSON 后老武器也跟着变，不用重新组装
+            ICoreAPI api = (ICoreAPI)ForgeDemo.Api ?? ClientApi;
+            HandleBonusApi.SyncOwnFromItem(api, stack);
+
             HandleBonus bonus = HandleBonusApi.Of(stack);
             power = Math.Max(0f, power * bonus.PowerMul);
             range = Math.Max(0.5f, range + bonus.RangeAdd);
             animSpeed = Math.Max(0.1f, animSpeed * bonus.AnimMul);
+
+            // 长柄/加长柄 + 工具头体素偏少：杠杆优势补 50% 攻击力（条件无法写成静态增益，所以放在这里）
+            power = Math.Max(0f, power * HandleLongRules.SmallHeadMul(stack));
             return true;
         }
 

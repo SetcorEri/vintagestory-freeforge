@@ -1,0 +1,57 @@
+{
+	code: "handle-long2",
+	class: "Item",
+	variantgroups: [
+		{ code: "wood", loadFromProperties: "block/wood" }
+	],
+	shape: { base: "item/handle-long2-body" },
+	textures: {
+		body: { base: "game:block/wood/debarked/{wood}" }
+	},
+	attributes: {
+		handleBonus: { animMul: 0.4, rangeAdd: 1.6 },
+		handbook: {
+			groupBy: ["handle-long2-*"]
+		}
+	},
+	behaviors: [
+		{
+			name: "GroundStorable",
+			properties: {
+				layout: "Quadrants",
+				ctrlKey: true,
+				collisionBox: { x1: 0, y1: 0, z1: 0, x2: 1, y2: 0.1, z2: 1 }
+			}
+		}
+	],
+	maxstacksize: 32,
+	storageFlags: 257,
+	materialDensity: 600,
+	combustibleProps: {
+		burnTemperature: 600,
+		burnDuration: 10
+	},
+	creativeinventory: { "general": ["*"], "items": ["*"] },
+	guiTransform: {
+		translation: { x: 0.78, y: 0.44, z: 0.5 },
+		rotation: { x: 20, y: 35, z: -45 },
+		origin: { x: -0.75, y: 0.06, z: 0.0 },
+		scale: 0.9
+	},
+	tpHandTransform: {
+		translation: { x: 0.78, y: -0.04169, z: -0.04254 },
+		rotation: { x: -6, y: -14.8, z: 22.3 },
+		origin: { x: -0.75, y: 0.06, z: 0.0 },
+		scale: 1.0
+	},
+	groundTransform: {
+		translation: { x: 0.75, y: 0.16, z: 0.5 },
+		rotation: { x: 0, y: 0, z: 0 },
+		origin: { x: -0.75, y: 0.06, z: 0.0 },
+		scale: 1.4
+	},
+	heldSounds: {
+		"invpickup": { path: "held/ui-inventory/woodheavy/ui-woodheavy*", pitch: { avg: 1.0, var: 0.25 }, volume: { avg: 0.75, var: 0.0 } },
+		"invplace": { path: "held/ui-inventory/woodheavy/ui-woodheavy*", pitch: { avg: 1.0, var: 0.25 }, volume: { avg: 0.75, var: 0.0 } }
+	}
+}

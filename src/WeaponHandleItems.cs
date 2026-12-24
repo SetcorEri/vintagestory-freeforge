@@ -13,53 +13,74 @@ namespace Freeforge
     /// </summary>
     public static class WeaponHandleItems
     {
-        public const string HandlePrefix = "handle-katana-";
-        public const string WrappedPrefix = "handle-katana-wrapped-";
+        /// <summary>
+        /// 所有柄物品码的公共前缀：handle-{kind}-{wood}；
+        /// 裹柄再加一段 handle-{kind}-wrapped-{wood}-{color}。
+        /// </summary>
+        public const string HandlePrefix = "handle-";
+
+        /// <summary>裹柄物品码里那一段固定标记。</summary>
+        public const string WrappedMark = "wrapped";
+
         public const float WrapSeconds = 1.5f;
 
-        public static string WoodOf(ItemStack stack)
+        /// <summary>能缠布的柄种类。长柄/加长柄是整根木杆，没有裹布版本。</summary>
+        private static readonly System.Collections.Generic.HashSet<string> wrappableKinds =
+            new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase) { "katana" };
+
+        /// <summary>
+        /// 拆柄物品码：handle-{kind}-{wood} 或 handle-{kind}-wrapped-{wood}-{color}。
+        /// 认不出来返回 false（不是本模组的柄）。
+        /// </summary>
+        public static bool Parse(ItemStack stack, out string kind, out string wood, out string cloth, out bool wrapped)
         {
+            kind = wood = cloth = null;
+            wrapped = false;
+
             string path = stack?.Collectible?.Code?.Path;
-            if (string.IsNullOrEmpty(path)) return null;
-            if (!path.StartsWith(HandlePrefix, StringComparison.OrdinalIgnoreCase)) return null;
-            string rest = path.StartsWith(WrappedPrefix, StringComparison.OrdinalIgnoreCase)
-                ? path.Substring(WrappedPrefix.Length)
-                : path.Substring(HandlePrefix.Length);
-            int cut = rest.IndexOf('-');
-            if (cut >= 0) rest = rest.Substring(0, cut);
-            return rest.Length > 0 ? rest : null;
+            if (string.IsNullOrEmpty(path)) return false;
+            if (!path.StartsWith(HandlePrefix, StringComparison.OrdinalIgnoreCase)) return false;
+
+            string[] parts = path.Substring(HandlePrefix.Length).Split('-');
+            if (parts.Length < 2 || parts[0].Length == 0 || parts[1].Length == 0) return false;
+
+            kind = parts[0].ToLowerInvariant();
+            if (string.Equals(parts[1], WrappedMark, StringComparison.OrdinalIgnoreCase))
+            {
+                if (parts.Length < 3 || parts[2].Length == 0) return false;
+                wrapped = true;
+                wood = parts[2];
+                cloth = parts.Length >= 4 && parts[3].Length > 0 ? parts[3] : null;
+            }
+            else
+            {
+                wood = parts[1];
+            }
+            return true;
         }
+
+        /// <summary>柄种类（katana / long / long2），不是柄返回 null。</summary>
+        public static string KindOf(ItemStack stack)
+            => Parse(stack, out string kind, out _, out _, out _) ? kind : null;
+
+        public static string WoodOf(ItemStack stack)
+            => Parse(stack, out _, out string wood, out _, out _) ? wood : null;
 
         public static bool IsUnwrappedHandle(ItemStack stack)
-        {
-            AssetLocation code = stack?.Collectible?.Code;
-            if (code == null) return false;
-            if (!string.Equals(code.Domain, "freeforge", StringComparison.OrdinalIgnoreCase)) return false;
-            if (!code.Path.StartsWith(HandlePrefix, StringComparison.OrdinalIgnoreCase)) return false;
-            if (code.Path.StartsWith(WrappedPrefix, StringComparison.OrdinalIgnoreCase)) return false;
-            return WoodOf(stack) != null;
-        }
+            => Parse(stack, out _, out _, out _, out bool wrapped) && !wrapped;
 
         public static bool IsHandle(ItemStack stack)
-        {
-            AssetLocation code = stack?.Collectible?.Code;
-            if (code == null) return false;
-            if (!string.Equals(code.Domain, "freeforge", StringComparison.OrdinalIgnoreCase)) return false;
-            return code.Path.StartsWith(HandlePrefix, StringComparison.OrdinalIgnoreCase) && WoodOf(stack) != null;
-        }
+            => stack?.Collectible?.Code != null
+               && string.Equals(stack.Collectible.Code.Domain, "freeforge", StringComparison.OrdinalIgnoreCase)
+               && Parse(stack, out _, out _, out _, out _);
 
-        /// <summary>裹柄的布色；裸柄返回 null。代码形如 handle-katana-wrapped-{wood}-{color}。</summary>
+        /// <summary>裹柄的布色；裸柄/木柄返回 null。</summary>
         public static string ClothOf(ItemStack stack)
-        {
-            AssetLocation code = stack?.Collectible?.Code;
-            if (code == null) return null;
-            if (!code.Path.StartsWith(WrappedPrefix, StringComparison.OrdinalIgnoreCase)) return null;
-            string wood = WoodOf(stack);
-            if (wood == null) return null;
-            string rest = code.Path.Substring(WrappedPrefix.Length + wood.Length);
-            if (rest.StartsWith("-", StringComparison.Ordinal)) rest = rest.Substring(1);
-            return rest.Length > 0 ? rest : null;
-        }
+            => Parse(stack, out _, out _, out string cloth, out bool wrapped) && wrapped ? cloth : null;
+
+        /// <summary>这种柄能不能缠布：只有登记过裹柄变体的种类可以（现在只有日本刀柄）。</summary>
+        public static bool CanWrap(ItemStack stack)
+            => IsUnwrappedHandle(stack) && KindOf(stack) is string k && wrappableKinds.Contains(k);
 
         /// <summary>主手布料物品（原版任意颜色的 cloth）返回布色，否则返回 null。</summary>
         public static string ClothColorOf(ItemStack stack)
@@ -76,9 +97,11 @@ namespace Freeforge
 
         public static ItemStack Wrap(ICoreAPI api, ItemStack handle, string clothColor)
         {
-            string wood = WoodOf(handle);
-            if (api == null || wood == null || clothColor == null) return null;
-            AssetLocation loc = new AssetLocation("freeforge", WrappedPrefix + wood + "-" + clothColor);
+            if (api == null || clothColor == null) return null;
+            if (!Parse(handle, out string kind, out string wood, out _, out _)) return null;
+            if (wood == null || !wrappableKinds.Contains(kind)) return null;
+            AssetLocation loc = new AssetLocation("freeforge",
+                HandlePrefix + kind + "-" + WrappedMark + "-" + wood + "-" + clothColor);
             Item item = api.World.GetItem(loc);
             return item == null ? null : new ItemStack(item);
         }
@@ -89,7 +112,7 @@ namespace Freeforge
             if (color == null) return false;
             if (byEntity is not EntityPlayer entity || entity.Player is not IPlayer player) return false;
             ItemSlot off = player.InventoryManager?.OffhandHotbarSlot;
-            return off != null && IsUnwrappedHandle(off.Itemstack);
+            return off != null && CanWrap(off.Itemstack);
         }
 
         public static bool HasPair(ItemSlot main, EntityAgent byEntity)
@@ -103,7 +126,7 @@ namespace Freeforge
             if (api == null || color == null) return false;
             if (byEntity is not EntityPlayer entity || entity.Player is not IPlayer player) return false;
             ItemSlot off = player.InventoryManager?.OffhandHotbarSlot;
-            if (off == null || !IsUnwrappedHandle(off.Itemstack)) return false;
+            if (off == null || !CanWrap(off.Itemstack)) return false;
 
             ItemStack cloth = main?.Itemstack;
             ItemStack handle = off.Itemstack;

@@ -1013,7 +1013,13 @@ namespace Freeforge
                 stack.Attributes.GetInt(ItemForgedWeapon.FlipAttr, 0), WeaponMeshBuilder.SizeFor(stack));
             if (!p.Valid) return;
 
-            float x = HandleGeometry.ClampX(p, msg?.X ?? HandleGeometry.DefaultX);
+            // 柄种类：已装过柄的按武器上记的柄物品码，首装按副手这把柄；都没有则按日本刀柄
+            ItemStack defSrc = stack.Attributes.HasAttribute(HandleBonusApi.ItemAttr)
+                ? stack
+                : player.InventoryManager.OffhandHotbarSlot?.Itemstack;
+            HandleGeometry.HandleDef def = HandleGeometry.DefOf(defSrc);
+
+            float x = HandleGeometry.ClampX(p, msg?.X ?? def.DefaultX);
             HandleGeometry.HXform hx = HandleGeometry.Clamp(p, new HandleGeometry.HXform
             {
                 X = x,

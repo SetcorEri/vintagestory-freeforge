@@ -302,15 +302,20 @@ namespace Freeforge
 
         /// <summary>默认变换：刀柄口套在 DefaultX，无偏移无旋转。</summary>
         public static HXform DefaultOf(WeaponGeometry.Packed p)
-            => Clamp(p, new HXform { X = DefaultX });
+            => Clamp(p, new HXform { X = Katana.DefaultX });
+
+        /// <summary>按柄种类取默认变换：柄口套在该种类的 DefaultX，无偏移无旋转。</summary>
+        public static HXform DefaultOf(HandleDef d, WeaponGeometry.Packed p)
+            => Clamp(p, new HXform { X = (d ?? Katana).DefaultX });
 
         /// <summary>读这一件存下来的完整刀柄变换（没写过就按默认口位，偏移/角度为 0）。</summary>
         public static HXform Of(ItemStack stack, WeaponGeometry.Packed p)
         {
-            var t = new HXform { X = DefaultX };
+            HandleDef d = DefOf(stack);
+            var t = new HXform { X = d.DefaultX };
             if (stack?.Attributes != null)
             {
-                t.X = stack.Attributes.GetFloat(Attr, DefaultX);
+                t.X = stack.Attributes.GetFloat(Attr, d.DefaultX);
                 t.Y = stack.Attributes.GetFloat(AttrY, 0f);
                 t.Z = stack.Attributes.GetFloat(AttrZ, 0f);
                 t.RX = stack.Attributes.GetFloat(AttrRX, 0f);
@@ -341,7 +346,7 @@ namespace Freeforge
             // 木种、裹布色、贴图取值版本都要进键：换了刀柄/换了布料必须重建网格，
             // 否则会一直显示上一把刀柄的贴图（灰布显示成别的颜色就是这么来的）
             return string.Format(inv,
-                "{0:0.###},{1:0.###},{2:0.###},{3:0.###},{4:0.###},{5:0.###},{6},w{7},h{8},b{9},c{10},v{11}",
+                "{0:0.###},{1:0.###},{2:0.###},{3:0.###},{4:0.###},{5:0.###},{6},w{7},h{8},b{9},c{10},k{11},v{12}",
                 RawXOf(stack),
                 stack.Attributes.GetFloat(AttrY, 0f),
                 stack.Attributes.GetFloat(AttrZ, 0f),
@@ -353,6 +358,7 @@ namespace Freeforge
                 HandleBonusApi.HasHandleData(stack) ? 1 : 0,
                 stack.Attributes.GetString(HandleBonusApi.WoodAttr, "-") ?? "-",
                 HandleBonusApi.WrapColorOf(stack) ?? "-",
+                DefOf(stack).Kind,
                 TexLogicVersion);
         }
 
@@ -370,6 +376,10 @@ namespace Freeforge
 
         /// <summary>刀柄握点（刀柄中点）在打包坐标里的 x：手持/摆放时把它锚到固定握点。</summary>
         public static float GripCenterX(float handleX) => handleX - Length * 0.5f;
+
+        /// <summary>按柄种类取握点 x（长柄的握点比日本刀柄远得多，必须按各自的 Length 算）。</summary>
+        public static float GripCenterX(HandleDef d, float handleX)
+            => handleX - (d != null ? d.Length : Length) * 0.5f;
 
         /// <summary>
         /// 把刀柄局部坐标（相对刀柄口，已含方块自身 x–z 平面转角）变换成预览/打包坐标（体素）：
@@ -411,6 +421,11 @@ namespace Freeforge
         /// <summary>第 ci 个角（0..7，位 0=x、1=y、2=z 取上界）的预览坐标（体素）。</summary>
         public static void BoxCorner(in HBox b, in HXform t, float ycVox, float zcVox, int ci,
             out float wx, out float wy, out float wz)
+            => BoxCorner(Katana, b, t, ycVox, zcVox, ci, out wx, out wy, out wz);
+
+        /// <summary>按指定柄种类取缩放：第 ci 个角（0..7，位 0=x、1=y、2=z 取上界）的预览坐标（体素）。</summary>
+        public static void BoxCorner(in HandleDef d, in HBox b, in HXform t, float ycVox, float zcVox, int ci,
+            out float wx, out float wy, out float wz)
         {
             float lx = (ci & 1) == 0 ? b.X0 : b.X1;
             float ly = (ci & 2) == 0 ? b.Y0 : b.Y1;
@@ -424,7 +439,8 @@ namespace Freeforge
                 lz = b.Oz + dx * s + dz * c;
             }
             // HBox 原始数据保持建模单位，这里统一乘缩放系数（旋转后再等比缩放等价）
-            lx *= Scale; ly *= Scale; lz *= Scale;
+            float sc = d != null ? d.Scale : Scale;
+            lx *= sc; ly *= sc; lz *= sc;
             TransformPoint(t, ycVox, zcVox, lx, ly, lz, out wx, out wy, out wz);
         }
 
@@ -447,7 +463,13 @@ namespace Freeforge
         /// <summary>握点（刀柄中点）在打包/预览坐标（体素）里的位置。</summary>
         public static void GripWorldVox(in HXform t, float ycVox, float zcVox,
             out float gx, out float gy, out float gz)
-            => TransformPoint(t, ycVox, zcVox, -Length * 0.5f, 0f, 0f, out gx, out gy, out gz);
+            => GripWorldVox(Katana, t, ycVox, zcVox, out gx, out gy, out gz);
+
+        /// <summary>按柄种类取握点（柄中点）在打包/预览坐标（体素）里的位置。</summary>
+        public static void GripWorldVox(in HandleDef d, in HXform t, float ycVox, float zcVox,
+            out float gx, out float gy, out float gz)
+            => TransformPoint(t, ycVox, zcVox, -(d != null ? d.Length : Length) * 0.5f, 0f, 0f,
+                out gx, out gy, out gz);
 
         /// <summary>
         /// 刀柄本体的贴图：装上去的刀柄是什么木，就取什么木的去皮木纹。
@@ -505,6 +527,116 @@ namespace Freeforge
             return fallback;
         }
 
+        // ───────────── 柄种类：长柄与日本刀柄共用同一套组装/装柄/姿态/加成逻辑，只换几何与尺寸数据 ─────────────
+
+        /// <summary>
+        /// 一种柄的全部数据。装柄、姿态、加成、预览的代码都不区分柄种类，
+        /// 差别只有这里：方块表、缩放、总长、外廓、默认口位、预览平均色。
+        /// 接新柄 = 再加一个 HandleDef 并在 defs 里登记 + 对应的 itemtype，其它代码不用动。
+        /// </summary>
+        public sealed class HandleDef
+        {
+            /// <summary>种类名，取自物品码 handle-{kind}-...，例如 "katana" / "long"。</summary>
+            public string Kind;
+            public HBox[] Boxes;
+            public HBox[] BareBoxes;
+            public float Scale = 1f;
+            /// <summary>柄总长（体素，已含 Scale），握点取它的中点。</summary>
+            public float Length;
+            /// <summary>整柄外廓半宽（厚度方向 / 宽度方向）。</summary>
+            public float HalfY, HalfZ;
+            /// <summary>柄口（插到刀身那一端）的外廓，用于裁掉插进去那截。</summary>
+            public float MouthHalfY, MouthHalfZ, MouthCenterZ;
+            /// <summary>默认口位（柄口沿刀身长度轴的位置）。</summary>
+            public float DefaultX;
+            /// <summary>预览用的柄体/裹布平均色。</summary>
+            public int BodyRgb, WrapRgb;
+            /// <summary>
+            /// 贴图按"位置 / 16 体素"逐体素取（和刀身同一套），不会把整张木纹拉长成条纹。
+            /// 开了以后长面会按 1 体素一段细分，超过一块贴图长度的柄也不会出现接缝。
+            /// </summary>
+            public bool UvPerVoxel;
+        }
+
+        /// <summary>日本刀柄（现有那套，数据就是本类上面的常量与 Boxes）。</summary>
+        public static readonly HandleDef Katana = new HandleDef
+        {
+            Kind = "katana",
+            Boxes = Boxes,
+            BareBoxes = BareBoxes,
+            Scale = Scale,
+            Length = Length,
+            HalfY = HalfY,
+            HalfZ = HalfZ,
+            MouthHalfY = MouthHalfY,
+            MouthHalfZ = MouthHalfZ,
+            MouthCenterZ = MouthCenterZ,
+            DefaultX = DefaultX,
+            BodyRgb = BodyRgb,
+            WrapRgb = WrapRgb
+        };
+
+        private static readonly System.Collections.Generic.Dictionary<string, HandleDef> defs =
+            new System.Collections.Generic.Dictionary<string, HandleDef>(StringComparer.OrdinalIgnoreCase)
+            {
+                { Katana.Kind, Katana }
+            };
+
+        /// <summary>静态构造里登记所有内置柄种类，保证第一次用到就能取到。</summary>
+        static HandleGeometry()
+        {
+            // 长柄比原版刀柄长得多，整张木纹铺一个面会被拉成细条纹，改成和刀身一样的逐体素 UV
+            HandleLong.Long.UvPerVoxel = true;
+            HandleLong.Long2.UvPerVoxel = true;
+            Register(HandleLong.Long);
+            Register(HandleLong.Long2);
+        }
+
+        /// <summary>登记一种柄（新柄的数据到了就在这里加一行，或在定义处直接调用）。</summary>
+        public static void Register(HandleDef d)
+        {
+            if (d?.Kind == null || d.Boxes == null || d.Boxes.Length == 0) return;
+            defs[d.Kind] = d;
+        }
+
+        /// <summary>按种类取柄数据；没登记过的种类退回日本刀柄（老存档不会因此变样）。</summary>
+        public static HandleDef Def(string kind)
+        {
+            if (!string.IsNullOrEmpty(kind) && defs.TryGetValue(kind, out HandleDef d)) return d;
+            return Katana;
+        }
+
+        /// <summary>从物品码里取柄种类：handle-katana-birch / handle-katana-wrapped-birch-red / handle-long-oak…</summary>
+        public static string KindOfCode(string code)
+        {
+            if (string.IsNullOrEmpty(code)) return Katana.Kind;
+            int i = code.IndexOf("handle-", StringComparison.OrdinalIgnoreCase);
+            if (i < 0) return Katana.Kind;
+            string rest = code.Substring(i + "handle-".Length);
+            int cut = rest.IndexOf('-');
+            string kind = cut >= 0 ? rest.Substring(0, cut) : rest;
+            return kind.Length > 0 ? kind.ToLowerInvariant() : Katana.Kind;
+        }
+
+        /// <summary>
+        /// 这一件用哪种柄：装好的武器看记下来的柄物品码（ffHandleItem），
+        /// 还没装的就是副手那把柄本身，两样都没有按日本刀柄。
+        /// </summary>
+        public static HandleDef DefOf(ItemStack stack)
+        {
+            if (stack == null) return Katana;
+
+            string item = stack.Attributes?.GetString(HandleBonusApi.ItemAttr, null);
+            if (!string.IsNullOrEmpty(item)) return Def(KindOfCode(item));
+
+            string path = stack.Collectible?.Code?.Path;
+            if (!string.IsNullOrEmpty(path)
+                && path.StartsWith(WeaponHandleItems.HandlePrefix, StringComparison.OrdinalIgnoreCase))
+                return Def(KindOfCode(path));
+
+            return Katana;
+        }
+
         /// <summary>
         /// 生成刀柄网格（原始武器坐标：1 体素 = 1/16 格，y 从 0.625 起、z 从 0 起，与刀身同一坐标系）。
         /// 调用方负责整体缩放与锚点平移（weapon mesh 缩放、Translate），这里不做任何缩放。
@@ -512,6 +644,8 @@ namespace Freeforge
         public static MeshData BuildMesh(ICoreClientAPI capi, ItemStack stack, WeaponGeometry.Packed p, HXform t)
         {
             if (capi == null || !p.Valid) return null;
+
+            HandleDef def = DefOf(stack);
 
             TextureAtlasPosition fallback = WeaponGeometry.AtlasPosition(capi, stack);
             if (fallback == null)
@@ -532,10 +666,29 @@ namespace Freeforge
             float flipU = 2f / capi.BlockTextureAtlas.Size.Width;
             float flipV = 2f / capi.BlockTextureAtlas.Size.Height;
 
-            int bodyCount = Boxes.Length;
-            int bareCount = showWrap ? 0 : BareBoxes.Length;
+            int bodyCount = def.Boxes.Length;
+            int bareCount = showWrap ? 0 : def.BareBoxes.Length;
             int boxCount = bodyCount + bareCount;
-            int qCount = boxCount * 6;
+
+            // 刀身厚度/宽度的中心（预览/打包坐标，单位体素）
+            float ycVox = p.Thk * 0.5f;
+            float zcVox = p.Wid * 0.5f;
+
+            // 先把每个面要切成几段算出来（UvPerVoxel：1 体素一段，贴图密度和刀身一致）
+            int qCount = 0;
+            for (int bi = 0; bi < boxCount; bi++)
+            {
+                HBox b = bi < bodyCount ? def.Boxes[bi] : def.BareBoxes[bi - bodyCount];
+                if (!showWrap && b.Wrap) continue;
+
+                for (int f = 0; f < 6; f++)
+                {
+                    Segments(def, b, f, out int cnu, out int cnv);
+                    qCount += cnu * cnv;
+                }
+            }
+            if (qCount <= 0) return null;
+
             MeshData mesh = new MeshData(4 * qCount, 6 * qCount, false, true, true, true);
             mesh.XyzFaces = new byte[qCount];
             mesh.XyzFacesCount = qCount;
@@ -549,29 +702,15 @@ namespace Freeforge
                 Values = new byte[4 * qCount]
             };
 
-            // 刀身厚度/宽度的中心（预览/打包坐标，单位体素）
-            float ycVox = p.Thk * 0.5f;
-            float zcVox = p.Wid * 0.5f;
-
-            float[] rx = new float[8], ry = new float[8], rz = new float[8];
             int vOut = 0, iOut = 0, qOut = 0;
             const float inv16 = 1f / 16f;
 
             for (int bi = 0; bi < boxCount; bi++)
             {
-                HBox b = bi < bodyCount ? Boxes[bi] : BareBoxes[bi - bodyCount];
+                HBox b = bi < bodyCount ? def.Boxes[bi] : def.BareBoxes[bi - bodyCount];
 
                 // 裸柄不画裹柄那层：装的是没缠布的刀柄，手上/地上就不该出现布条
                 if (!showWrap && b.Wrap) continue;
-
-                // 8 个角：方块自身 x–z 平面转角 → 整体转角 + 偏移 + 刀身中轴
-                for (int ci = 0; ci < 8; ci++)
-                {
-                    BoxCorner(b, t, ycVox, zcVox, ci, out float wx, out float wy, out float wz);
-                    rx[ci] = wx * inv16;
-                    ry[ci] = (0.625f * 16f + wy) * inv16;   // 原始坐标 y 从 0.625 起
-                    rz[ci] = wz * inv16;
-                }
 
                 for (int f = 0; f < 6; f++)
                 {
@@ -582,27 +721,6 @@ namespace Freeforge
                     float tileU = tex.x2 - tex.x1;
                     float tileV = tex.y2 - tex.y1;
 
-                    int[] fv = FaceVerts[f];
-                    int b0 = vOut;
-                    for (int n = 0; n < 4; n++)
-                    {
-                        int ci = fv[n];
-                        int vi = vOut + n;
-                        mesh.xyz[vi * 3] = rx[ci];
-                        mesh.xyz[vi * 3 + 1] = ry[ci];
-                        mesh.xyz[vi * 3 + 2] = rz[ci];
-                        mesh.Flags[vi] = VertexFlags.PackNormal(rnx, rny, rnz);
-                        mesh.Uv[vi * 2] = tex.x1 + 0.5f * flipU + QuadU[n] * (tileU - flipU);
-                        mesh.Uv[vi * 2 + 1] = tex.y1 + 0.5f * flipV + QuadV[n] * (tileV - flipV);
-                        mesh.Rgba[vi * 4] = 255;
-                        mesh.Rgba[vi * 4 + 1] = 255;
-                        mesh.Rgba[vi * 4 + 2] = 255;
-                        mesh.Rgba[vi * 4 + 3] = 255;
-                        mesh.CustomBytes.Values[vi] = 0;
-                    }
-
-                    mesh.AddTextureId(tex.atlasTextureId);
-
                     float ax = Math.Abs(rnx), ay = Math.Abs(rny), az = Math.Abs(rnz);
                     byte facing;
                     if (ay >= ax && ay >= az)
@@ -611,21 +729,166 @@ namespace Freeforge
                         facing = (byte)(rnx >= 0f ? BlockFacing.EAST : BlockFacing.WEST).MeshDataIndex;
                     else
                         facing = (byte)(rnz >= 0f ? BlockFacing.SOUTH : BlockFacing.NORTH).MeshDataIndex;
-                    mesh.XyzFaces[qOut++] = facing;
 
-                    mesh.Indices[iOut++] = b0;
-                    mesh.Indices[iOut++] = b0 + 1;
-                    mesh.Indices[iOut++] = b0 + 2;
-                    mesh.Indices[iOut++] = b0;
-                    mesh.Indices[iOut++] = b0 + 2;
-                    mesh.Indices[iOut++] = b0 + 3;
-                    vOut += 4;
+                    FacePlane(f, out int fixedAxis, out int axU, out int axV, out int uMask, out int vMask);
+
+                    float u0 = LocalAxis(b, axU, false), u1 = LocalAxis(b, axU, true);
+                    float v0 = LocalAxis(b, axV, false), v1 = LocalAxis(b, axV, true);
+                    float cw = LocalAxis(b, fixedAxis, (((FaceVerts[f][0] >> fixedAxis) & 1) == 1));
+
+                    int nu, nv;
+                    Segments(def, b, f, out nu, out nv);
+                    for (int iu = 0; iu < nu; iu++)
+                    {
+                        float ua = u0 + (u1 - u0) * iu / nu;
+                        float ub = u0 + (u1 - u0) * (iu + 1) / nu;
+                        for (int iv = 0; iv < nv; iv++)
+                        {
+                            float va = v0 + (v1 - v0) * iv / nv;
+                            float vb = v0 + (v1 - v0) * (iv + 1) / nv;
+
+                            // 贴图窗口按"这一小格"取。直接在角点上对 16 取模，坐标一旦跨过 0 就会整张图跳一圈
+                            // （长柄柄体的 y 是 ±0.41 这种跨零坐标，之前正是被这里拉成了细条纹）
+                            float sc = def.Scale;
+                            float ul = Math.Min(ua, ub), uh = Math.Max(ua, ub);
+                            float vl = Math.Min(va, vb), vh = Math.Max(va, vb);
+                            float fuBase = Frac(ul * sc * inv16);
+                            float fvBase = Frac(vl * sc * inv16);
+                            float fuSpan = (uh - ul) * sc * inv16;
+                            float fvSpan = (vh - vl) * sc * inv16;
+
+                            int b0 = vOut;
+                            for (int n = 0; n < 4; n++)
+                            {
+                                bool uHi = ((uMask >> n) & 1) == 1;
+                                bool vHi = ((vMask >> n) & 1) == 1;
+                                float lu = uHi ? ub : ua;
+                                float lv = vHi ? vb : va;
+
+                                float lx = fixedAxis == 0 ? cw : axU == 0 ? lu : lv;
+                                float ly = fixedAxis == 1 ? cw : axU == 1 ? lu : lv;
+                                float lz = fixedAxis == 2 ? cw : axU == 2 ? lu : lv;
+
+                                LocalToWorld(def, b, t, ycVox, zcVox, lx, ly, lz,
+                                    out float wx, out float wy, out float wz);
+
+                                int vi = vOut + n;
+                                mesh.xyz[vi * 3] = wx * inv16;
+                                mesh.xyz[vi * 3 + 1] = (0.625f * 16f + wy) * inv16;   // 原始坐标 y 从 0.625 起
+                                mesh.xyz[vi * 3 + 2] = wz * inv16;
+                                mesh.Flags[vi] = VertexFlags.PackNormal(rnx, rny, rnz);
+
+                                float fu, fv;
+                                if (def.UvPerVoxel)
+                                {
+                                    // 和刀身同一套：1 体素 = 1 像素，密度一致不拉伸
+                                    fu = fuBase + (lu > ul + 1e-5f ? fuSpan : 0f);
+                                    fv = fvBase + (lv > vl + 1e-5f ? fvSpan : 0f);
+                                }
+                                else
+                                {
+                                    fu = QuadU[n];
+                                    fv = QuadV[n];
+                                }
+
+                                mesh.Uv[vi * 2] = tex.x1 + 0.5f * flipU + fu * (tileU - flipU);
+                                mesh.Uv[vi * 2 + 1] = tex.y1 + 0.5f * flipV + fv * (tileV - flipV);
+                                mesh.Rgba[vi * 4] = 255;
+                                mesh.Rgba[vi * 4 + 1] = 255;
+                                mesh.Rgba[vi * 4 + 2] = 255;
+                                mesh.Rgba[vi * 4 + 3] = 255;
+                                mesh.CustomBytes.Values[vi] = 0;
+                            }
+
+                            mesh.AddTextureId(tex.atlasTextureId);
+                            mesh.XyzFaces[qOut++] = facing;
+
+                            mesh.Indices[iOut++] = b0;
+                            mesh.Indices[iOut++] = b0 + 1;
+                            mesh.Indices[iOut++] = b0 + 2;
+                            mesh.Indices[iOut++] = b0;
+                            mesh.Indices[iOut++] = b0 + 2;
+                            mesh.Indices[iOut++] = b0 + 3;
+                            vOut += 4;
+                        }
+                    }
                 }
             }
 
             mesh.VerticesCount = vOut;
             mesh.IndicesCount = iOut;
             return mesh;
+        }
+
+        /// <summary>
+        /// 面 f 的三个轴：哪个是固定轴、面内两个轴（按轴序号升序），
+        /// 以及四个角在每个面内轴上取的是低界还是高界（位掩码，第 n 位对应第 n 个角）。
+        /// </summary>
+        private static void FacePlane(int f, out int fixedAxis, out int axU, out int axV,
+            out int uMask, out int vMask)
+        {
+            int[] fv = FaceVerts[f];
+            fixedAxis = 0;
+            for (int a = 0; a < 3; a++)
+            {
+                bool same = true;
+                for (int n = 1; n < 4; n++)
+                    if (((fv[n] >> a) & 1) != ((fv[0] >> a) & 1)) { same = false; break; }
+                if (same) { fixedAxis = a; break; }
+            }
+            axU = fixedAxis == 0 ? 1 : 0;
+            axV = fixedAxis == 2 ? 1 : 2;
+
+            uMask = 0; vMask = 0;
+            for (int n = 0; n < 4; n++)
+            {
+                uMask |= ((fv[n] >> axU) & 1) << n;
+                vMask |= ((fv[n] >> axV) & 1) << n;
+            }
+        }
+
+        /// <summary>取小数部分（对负数也返回 [0,1) 内的值），把贴图坐标折回一张图里。</summary>
+        private static float Frac(float v)
+        {
+            v -= (float)Math.Floor(v);
+            return v;
+        }
+
+        /// <summary>这个面要切成几段：UvPerVoxel 时按体素 1:1 切（长柄 24 体素超过一块贴图才不会出现接缝）。</summary>
+        private static void Segments(in HandleDef d, in HBox b, int f, out int nu, out int nv)
+        {
+            nu = 1; nv = 1;
+            if (d == null || !d.UvPerVoxel) return;
+
+            FacePlane(f, out _, out int axU, out int axV, out _, out _);
+            float sc = d.Scale;
+            float eu = Math.Abs(LocalAxis(b, axU, true) - LocalAxis(b, axU, false)) * sc;
+            float ev = Math.Abs(LocalAxis(b, axV, true) - LocalAxis(b, axV, false)) * sc;
+            nu = Math.Max(1, (int)Math.Ceiling(eu - 1e-3f));
+            nv = Math.Max(1, (int)Math.Ceiling(ev - 1e-3f));
+            if (nu > 64) nu = 64;
+            if (nv > 64) nv = 64;
+        }
+
+        private static float LocalAxis(in HBox b, int axis, bool hi)
+            => axis == 0 ? (hi ? b.X1 : b.X0)
+             : axis == 1 ? (hi ? b.Y1 : b.Y0)
+             : (hi ? b.Z1 : b.Z0);
+
+        /// <summary>刀柄局部坐标 → 预览/打包坐标（体素）：先套方块自身的 x–z 转角，再乘缩放、套整体转角与偏移。</summary>
+        private static void LocalToWorld(in HandleDef d, in HBox b, in HXform t, float ycVox, float zcVox,
+            float lx, float ly, float lz, out float wx, out float wy, out float wz)
+        {
+            if (Math.Abs(b.Rot) > 1e-4f)
+            {
+                float rad = b.Rot * (float)Math.PI / 180f;
+                float c = (float)Math.Cos(rad), s = (float)Math.Sin(rad);
+                float dx = lx - b.Ox, dz = lz - b.Oz;
+                lx = b.Ox + dx * c - dz * s;
+                lz = b.Oz + dx * s + dz * c;
+            }
+            float sc = d != null ? d.Scale : Scale;
+            TransformPoint(t, ycVox, zcVox, lx * sc, ly * sc, lz * sc, out wx, out wy, out wz);
         }
     }
 }

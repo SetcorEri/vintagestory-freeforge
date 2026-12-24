@@ -27,7 +27,8 @@ namespace Freeforge
         private GuiElementHandlePreview preview;
         private GuiElementDynamicText statText;
 
-        public GuiDialogHandle(ICoreClientAPI capi, ItemStack stack, Action<HandleGeometry.HXform> onConfirm) : base(capi)
+        public GuiDialogHandle(ICoreClientAPI capi, ItemStack stack, ItemStack handleStack,
+            Action<HandleGeometry.HXform> onConfirm) : base(capi)
         {
             this.onConfirm = onConfirm;
 
@@ -37,13 +38,17 @@ namespace Freeforge
             if (!p.Valid) throw new InvalidOperationException(Loc.L("err-refine-novoxels"));
             packedLen = p.Len;
 
+            // 柄种类：已经装过柄的看武器上记的柄，还没装的看副手这把柄；都没有按日本刀柄
+            HandleGeometry.HandleDef def = HandleGeometry.DefOf(
+                stack.Attributes.HasAttribute(HandleBonusApi.ItemAttr) ? stack : (handleStack ?? stack));
+
             // 已经装过柄的用存下来的变换，第一次装则从默认口位开始
             HandleGeometry.HXform initial = stack.Attributes.HasAttribute(HandleGeometry.Attr)
                 ? HandleGeometry.Of(stack, p)
-                : HandleGeometry.DefaultOf(p);
+                : HandleGeometry.DefaultOf(def, p);
 
             CairoFont smallFont = CairoFont.WhiteSmallText();
-            preview = new GuiElementHandlePreview(capi, ElementBounds.Fixed(0, TopY, TotalW, PanelH), stack, p, initial);
+            preview = new GuiElementHandlePreview(capi, ElementBounds.Fixed(0, TopY, TotalW, PanelH), stack, p, initial, def);
             preview.OnChanged = RefreshStat;
             statText = new GuiElementDynamicText(capi, " ", smallFont, ElementBounds.Fixed(0, StatY, TotalW, 22));
 
@@ -162,6 +167,9 @@ namespace Freeforge
         private HandleGeometry.HXform xf;
         public HandleGeometry.HXform Xf => xf;
 
+        /// <summary>这一把装的是哪种柄（长柄/日本刀柄），几何、总长、外廓都从这里取。</summary>
+        private readonly HandleGeometry.HandleDef def;
+
         /// <summary>预览里画不画裹柄那层：副手拿的是裸柄就不画，和装上去之后一致。</summary>
         private readonly bool showWrap;
 
@@ -215,8 +223,10 @@ namespace Freeforge
         };
 
         public GuiElementHandlePreview(ICoreClientAPI capi, ElementBounds bounds,
-            ItemStack stack, WeaponGeometry.Packed p, HandleGeometry.HXform initial) : base(capi, bounds)
+            ItemStack stack, WeaponGeometry.Packed p, HandleGeometry.HXform initial,
+            HandleGeometry.HandleDef def) : base(capi, bounds)
         {
+            this.def = def ?? HandleGeometry.Katana;
             len = p.Len;
             wid = p.Wid;
             thk = p.Thk;
@@ -417,11 +427,11 @@ namespace Freeforge
             sinP = (float)Math.Sin(rad);
 
             // 相机固定看向整段可用范围 [-4, len]，拖刀柄时画面不跟着晃；四周多留余量给偏移/旋转
-            mcx = (len - HandleGeometry.Length) * 0.5f;
+            mcx = (len - def.Length) * 0.5f;
             mcy = yc;
             mcz = zc;
 
-            float hx = (len + HandleGeometry.Length) * 0.5f + 3f;
+            float hx = (len + def.Length) * 0.5f + 3f;
             float hy = Math.Max(yc, 0.8f) + 3.5f;
             float hz = Math.Max(zc, 0.5f) + 3.5f;
             float extX = Math.Abs(cosY) * hx + Math.Abs(sinY) * hz;
@@ -479,18 +489,18 @@ namespace Freeforge
 
         private void BuildHandleFaces()
         {
-            HandleGeometry.HBox[] boxes = HandleGeometry.Boxes;
+            HandleGeometry.HBox[] boxes = def.Boxes;
             int bodyCount = boxes.Length;
-            HandleGeometry.HBox[] bare = showWrap ? null : HandleGeometry.BareBoxes;
+            HandleGeometry.HBox[] bare = showWrap ? null : def.BareBoxes;
             int total = bodyCount + (bare?.Length ?? 0);
             for (int bi = 0; bi < total; bi++)
             {
                 HandleGeometry.HBox b = bi < bodyCount ? boxes[bi] : bare[bi - bodyCount];
                 if (!showWrap && b.Wrap) continue;
                 for (int ci = 0; ci < 8; ci++)
-                    HandleGeometry.BoxCorner(b, xf, yc, zc, ci, out boxX[ci], out boxY[ci], out boxZ[ci]);
+                    HandleGeometry.BoxCorner(def, b, xf, yc, zc, ci, out boxX[ci], out boxY[ci], out boxZ[ci]);
 
-                int rgb = b.Wrap ? HandleGeometry.WrapRgb : HandleGeometry.BodyRgb;
+                int rgb = b.Wrap ? def.WrapRgb : def.BodyRgb;
                 for (int f = 0; f < 6; f++)
                 {
                     HandleGeometry.BoxNormal(b, xf, FaceNormals[f][0], FaceNormals[f][1], FaceNormals[f][2],
@@ -558,9 +568,9 @@ namespace Freeforge
         /// <summary>刀柄口所在位置画一圈金色框，看得清刀柄口到底套在哪。</summary>
         private void DrawMouthMarker()
         {
-            float hy = HandleGeometry.MouthHalfY;
-            float hz = HandleGeometry.MouthHalfZ;
-            float cz = HandleGeometry.MouthCenterZ;
+            float hy = def.MouthHalfY;
+            float hz = def.MouthHalfZ;
+            float cz = def.MouthCenterZ;
             HandleGeometry.TransformPoint(xf, yc, zc, 0f, hy, cz + hz, out float ax, out float ay, out float az);
             HandleGeometry.TransformPoint(xf, yc, zc, 0f, hy, cz - hz, out float bx, out float by, out float bz);
             HandleGeometry.TransformPoint(xf, yc, zc, 0f, -hy, cz - hz, out float cx, out float cy, out float cz2);
@@ -1390,9 +1400,9 @@ namespace Freeforge
         private bool HitHandleRect(float bx, float by)
         {
             if (pscale < 1e-4f) return false;
-            float[] lxs = { -HandleGeometry.Length, 0f };
-            float[] lys = { -HandleGeometry.HalfY, HandleGeometry.HalfY };
-            float[] lzs = { -HandleGeometry.HalfZ, HandleGeometry.HalfZ };
+            float[] lxs = { -def.Length, 0f };
+            float[] lys = { -def.HalfY, def.HalfY };
+            float[] lzs = { -def.HalfZ, def.HalfZ };
 
             float minSx = float.MaxValue, maxSx = float.MinValue;
             float minSy = float.MaxValue, maxSy = float.MinValue;

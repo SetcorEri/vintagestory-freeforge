@@ -7,6 +7,19 @@
 
 ## [Unreleased]
 
+## [0.9.22] - 2026-12-24
+
+### Added
+
+- 长柄：2 根支撑梁竖排 + 小刀合成，装柄后攻速降至 0.6、攻击范围 +1 格，刀身体素偏少（低于 15）时攻击力 +50%
+- 加长柄：3 根支撑梁竖排 + 小刀合成，攻速 0.4、攻击范围 +1.6 格，其余增益与长柄一致
+- 装柄预览、手持与摆放渲染都按实际柄种类取几何与握点
+- 长柄木杆的贴图按体素逐格取，木纹密度与刀身一致，不再被拉成细条纹
+
+### Changed
+
+- 刀柄的攻速、范围与攻击力增益改为读刀柄物品当前的配置，已装好柄的武器不必重新装柄就能拿到新数值
+
 ## [0.9.21] - 2026-12-24
 
 ### Added
@@ -1333,6 +1346,7 @@
 - modid 由 `mixpack` 改为 `freeforge`；0.1 之前锻造出的刀前缀仍是 `mixpack:`，需新开档或自行替换存档前缀
 
 [Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.18...HEAD
+[0.9.22]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.21...v0.9.22
 [0.9.21]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.20...v0.9.21
 [0.9.20]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.19...v0.9.20
 [0.9.19]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.18...v0.9.19

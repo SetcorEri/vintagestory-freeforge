@@ -312,7 +312,7 @@ namespace Freeforge
             float zAnchor = TargetZC - (sz0 + sz1) * 0.5f * s;
             if (hasHandle)
             {
-                HandleGeometry.GripWorldVox(hx, p.Thk * 0.5f, p.Wid * 0.5f,
+                HandleGeometry.GripWorldVox(HandleGeometry.DefOf(stack), hx, p.Thk * 0.5f, p.Wid * 0.5f,
                     out float gx, out float gy, out float gz);
                 xAnchor = TargetXMin - gx / 16f * s;
                 yAnchor = TargetYC - (0.625f + gy / 16f) * s;

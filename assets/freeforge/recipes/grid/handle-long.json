@@ -1,0 +1,15 @@
+[
+	{
+		ingredientPattern: "KS,S_",
+		ingredients: {
+			"K": { type: "item", tags: ["tool-knife"], isTool: true },
+			"S": { type: "block", code: "supportbeam-{wood}", quantity: 2 }
+		},
+		allowedVariants: {
+			wood: ["birch", "oak", "maple", "pine", "acacia", "kapok", "baldcypress", "larch", "redwood", "ebony", "walnut", "purpleheart", "willow", "aged"]
+		},
+		width: 2,
+		height: 2,
+		output: { type: "item", code: "freeforge:handle-long-{wood}", quantity: 1 }
+	}
+]

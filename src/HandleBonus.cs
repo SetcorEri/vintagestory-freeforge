@@ -299,6 +299,33 @@ namespace Freeforge
                 ? new HandleBonus()
                 : HandleBonus.ReadFrom(weapon.Attributes.GetTreeAttribute(BonusAttr));
 
+        /// <summary>
+        /// 用「当前」刀柄物品定义里的 handleBonus 覆盖装柄那一刻的快照。
+        /// 柄的数值是调平衡时天天改的东西，不能让已经装好的武器一直沿用旧数，
+        /// 否则改完 JSON 只有重新组装的武器才会变，玩家（和测试）看到的还是老样子。
+        /// </summary>
+        public static void SyncOwnFromItem(ICoreAPI api, ItemStack weapon)
+        {
+            if (api?.World == null || weapon?.Attributes == null) return;
+            string code = HandleCodeOf(weapon);
+            if (string.IsNullOrEmpty(code)) return;
+
+            Item item = api.World.GetItem(new AssetLocation(code));
+            if (item == null) return;
+
+            HandleBonus live = HandleBonus.FromJson(item.Attributes?["handleBonus"]);
+            HandleBonus snap = HandleBonus.ReadFrom(weapon.Attributes.GetTreeAttribute(OwnAttr));
+            if (Math.Abs(live.PowerMul - snap.PowerMul) < 1e-4f
+                && Math.Abs(live.RangeAdd - snap.RangeAdd) < 1e-4f
+                && Math.Abs(live.AnimMul - snap.AnimMul) < 1e-4f
+                && Math.Abs(live.DurabilityMul - snap.DurabilityMul) < 1e-4f) return;
+
+            var tree = new TreeAttribute();
+            live.WriteTo(tree);
+            weapon.Attributes[OwnAttr] = tree;
+            Refresh(weapon);
+        }
+
         public static bool HasHandleData(ItemStack weapon)
             => weapon?.Attributes?.HasAttribute(ItemAttr) == true;
 

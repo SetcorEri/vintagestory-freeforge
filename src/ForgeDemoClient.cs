@@ -379,7 +379,9 @@ namespace Freeforge
 
             try
             {
-                handleDialog = new GuiDialogHandle(capi, stack, t =>
+                // 副手那把柄决定这次装的是哪种柄（长柄/日本刀柄），预览的几何与总长都按它取
+                ItemStack handleStack = capi.World?.Player?.InventoryManager?.OffhandHotbarSlot?.Itemstack;
+                handleDialog = new GuiDialogHandle(capi, stack, handleStack, t =>
                 {
                     capi.Network.GetChannel(ForgeDemo.ChannelName)
                         .SendPacket(new WeaponHandleMessage
