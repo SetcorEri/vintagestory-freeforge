@@ -683,12 +683,17 @@ namespace Freeforge
                 }
             }
 
+            // 命中冻结必须在原版读到这个字段之前写好：同一个物品模板下的武器共用一个
+            // CollectibleBehavior 实例，以前放在 base 之后写，base 里读到的其实是
+            // "上一刀 / 上一个玩家"留下的值（混持或联机时会互换冻结时长）。
+            ItemStack freezeStack = slot?.Itemstack;
+            bool hasMul = StatsTotal(freezeStack, out _, out _, out float mul);
+            if (hasMul) ScaleHitFreeze(mul);
+
             base.OnHeldAttackStart(slot, byEntity, blockSel, entitySel, ref handling);
 
             if (manager?.ActiveAnimationsByAnimCode == null) return;
-            if (!StatsTotal(slot?.Itemstack, out _, out _, out float mul)) return;
-
-            ScaleHitFreeze(mul);
+            if (!hasMul) return;
 
             // 起手这一步原版已经把攻击动画起起来了，立刻按倍率改一次，
             // 第一刀就能用到正确速度（以前第一刀往往是靠待命姿势的加速凑出手感的）。
@@ -698,10 +703,17 @@ namespace Freeforge
         public override bool OnHeldAttackStep(float secondsUsed, ItemSlot slot, EntityAgent byEntity,
             BlockSelection blockSel, EntitySelection entitySel)
         {
+            ItemStack stack = slot?.Itemstack;
+            float mul = 1f;
+            bool hasMul = stack != null && StatsTotal(stack, out _, out _, out mul);
+
+            // 连段的第二、三刀不会再走 OnHeldAttackStart，冻结时长必须每步跟着当前这把刀重算；
+            // 同样要在 base 之前写，base 里才是这一次按当前武器读到的值。
+            if (hasMul) ScaleHitFreeze(mul);
+
             bool keep = base.OnHeldAttackStep(secondsUsed, slot, byEntity, blockSel, entitySel);
 
-            ItemStack stack = slot?.Itemstack;
-            if (stack == null || !StatsTotal(stack, out _, out _, out float mul)) return keep;
+            if (!hasMul) return keep;
 
             // 旧方案从 ActiveAnimationsByAnimCode 里猜挥砍动画，实测抓到的是待命姿势，
             // 既没加速到刀刃上，还会跟新方案抢同一个 AnimationSpeed，先停用。
@@ -709,10 +721,6 @@ namespace Freeforge
 
             // 连段第二、三刀不会走 OnHeldAttackStart，攻击动画每步按当前这把刀的倍率重算。
             ScaleRunningHitAnim(byEntity, mul, swingSeq);
-
-            // 连段的第二、三刀不会再走 OnHeldAttackStart，冻结时长必须每步跟着当前这把刀重算。
-            // 之前是在收招时写回原值，结果第二刀起冻结回到原版 150ms，把连攻速硬拖慢。
-            ScaleHitFreeze(mul);
 
             return keep;
         }

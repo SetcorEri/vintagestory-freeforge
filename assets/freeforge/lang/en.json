@@ -302,6 +302,7 @@
   "msg-section-done": "Bend recorded ({0} queued)",
   "msg-section-cleared": "Queued bends cleared",
   "err-bend-none": "No new bend to record: box a section and rotate or move it before clicking Record.",
+  "err-bend-format": "Malformed bend data ({0} numbers, expected a multiple of 8). Rejected - please box the section again and record.",
   "err-bend-no-queue": "No queued bends to forge: record a section in the Bend tab of the refine panel first.",
   "err-bend-cold": "The billet is too cold ({0:0} °C); heat it above {1:0} °C before hammering the bend.",
   "msg-bend-recorded": "Bend recorded · {0} queued (each takes {1} hammer strikes on the weapon anvil)",

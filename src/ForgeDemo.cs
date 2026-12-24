@@ -250,10 +250,18 @@ namespace Freeforge
             else if (msg?.Data != null && msg.Data.Length > 0)
             {
                 float[] data = msg.Data;
+
+                // 客户端 SectionData() 固定每块 8 个数：x0,x1,z0,z1,角度,dx,dz,父层。
+                // 以前是拿总长度取模去猜 7 或 5，一旦猜错就整段错位、弯折分段全乱，还不报错；
+                // 现在只认 8，长度对不上直接拒收，宁可让玩家重画也不静默改坏数据。
+                if (data.Length % 8 != 0)
+                {
+                    Reply(player, Loc.L("err-bend-format", data.Length));
+                    return;
+                }
+
                 var list = new List<WeaponSections.Sec>();
-                int stride = 8;
-                if (data.Length % 8 != 0) stride = data.Length % 7 == 0 ? 7 : 5;
-                for (int i = 0; i + 4 < data.Length; i += stride)
+                for (int i = 0; i + 7 < data.Length; i += 8)
                 {
                     list.Add(new WeaponSections.Sec
                     {
@@ -262,9 +270,9 @@ namespace Freeforge
                         Z0 = (int)Math.Round(data[i + 2]),
                         Z1 = (int)Math.Round(data[i + 3]),
                         Angle = data[i + 4],
-                        OffX = stride >= 7 && i + 5 < data.Length ? data[i + 5] : 0f,
-                        OffZ = stride >= 7 && i + 6 < data.Length ? data[i + 6] : 0f,
-                        Parent = stride >= 8 && i + 7 < data.Length ? (int)Math.Round(data[i + 7]) : -1
+                        OffX = data[i + 5],
+                        OffZ = data[i + 6],
+                        Parent = (int)Math.Round(data[i + 7])
                     });
                 }
                 if (list.Count > 0) incoming.Add(WeaponBends.SnapshotOf(list));
@@ -636,11 +644,38 @@ namespace Freeforge
             return weapon;
         }
 
-        /// <summary>把服务端这一份物品属性打包推给客户端（精修后客户端那份不会自己跟着变）。</summary>
-        public static void SendRefineSync(IServerPlayer player, ItemStack stack)
+        /// <summary>
+        /// 每个玩家上一次收到的那份属性指纹。同一份属性不再重复整包下发，
+        /// 属性里含体素，一次动作一整包在联机和大武器上很吃带宽。
+        /// </summary>
+        private static readonly Dictionary<string, long> lastRefineSync = new Dictionary<string, long>();
+
+        private static long SyncSig(byte[] data)
+        {
+            // FNV-1a 64：只用来判断"和上次发的是不是同一份"，不参与任何持久化
+            ulong h = 14695981039346656037UL;
+            for (int i = 0; i < data.Length; i++)
+            {
+                h ^= data[i];
+                h *= 1099511628211UL;
+            }
+            return (long)h;
+        }
+
+        /// <summary>
+        /// 把服务端这一份物品属性打包推给客户端（精修后客户端那份不会自己跟着变）。
+        /// <paramref name="force"/> = true 时不去重，用于"客户端那份已经错了，必须重发"的场合。
+        /// </summary>
+        public static void SendRefineSync(IServerPlayer player, ItemStack stack, bool force = false)
         {
             if (player == null || stack?.Attributes == null || ServerApi == null) return;
             byte[] data = ((TreeAttribute)stack.Attributes).ToBytes();
+
+            long sig = SyncSig(data);
+            string key = player.PlayerUID ?? "?";
+            if (!force && lastRefineSync.TryGetValue(key, out long last) && last == sig) return;
+            lastRefineSync[key] = sig;
+
             ServerApi.Network.GetChannel(ChannelName).SendPacket(new RefineSyncMessage { Data = data }, player);
         }
 
@@ -670,7 +705,8 @@ namespace Freeforge
             {
                 // 面板画的时候和服务端现在的状态不一致：拒收，并把最新的推回去让面板重开
                 Reply(player, Loc.L("err-refine-stale"));
-                SendRefineSync(player, stack);
+                // 这一份客户端肯定没有：绕过"同指纹不发"的去重，强制重发
+                SendRefineSync(player, stack, true);
                 return;
             }
 
@@ -706,7 +742,8 @@ namespace Freeforge
                 if (!o.Ok)
                 {
                     ServerApi?.SendIngameError(player, o.ErrorKey, Loc.L(o.ErrorKey));
-                    SendRefineSync(player, stack);
+                    // 被拒收：属性没变但客户端面板已经按本地改动画过了，必须强推一份把它拉回服务端真相
+                    SendRefineSync(player, stack, true);
                     return;
                 }
                 slot.MarkDirty();
@@ -736,7 +773,8 @@ namespace Freeforge
                 if (!o.Ok)
                 {
                     ServerApi?.SendIngameError(player, o.ErrorKey, Loc.L(o.ErrorKey));
-                    SendRefineSync(player, stack);
+                    // 被拒收：属性没变但客户端面板已经按本地改动画过了，必须强推一份把它拉回服务端真相
+                    SendRefineSync(player, stack, true);
                     return;
                 }
 
@@ -790,7 +828,8 @@ namespace Freeforge
 
                 // 屏幕正中弹红字，别再往聊天栏刷
                 ServerApi?.SendIngameError(player, o.ErrorKey, err);
-                SendRefineSync(player, stack);
+                // 同上：拒收后强推一份，别让面板停在服务端并不认可的状态
+                SendRefineSync(player, stack, true);
                 return;
             }
 

@@ -7,6 +7,14 @@
 
 ## [Unreleased]
 
+## [0.9.20] - 2026-12-24
+
+### Fixed
+
+- 修复两把速度不同的武器（或联机时两个玩家）会互相改动对方的命中冻结时长
+- 修复多段选区弯折的数据长度异常时会被静默按错误长度解析，现在直接拒收并提示
+- 修复同一份武器数据在无变化时被反复整包下发，联机时明显吃带宽
+
 ## [0.9.19] - 2026-12-24
 
 ### Changed
@@ -1315,6 +1323,7 @@
 - modid 由 `mixpack` 改为 `freeforge`；0.1 之前锻造出的刀前缀仍是 `mixpack:`，需新开档或自行替换存档前缀
 
 [Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.18...HEAD
+[0.9.20]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.19...v0.9.20
 [0.9.19]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.18...v0.9.19
 [0.9.18]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.17...v0.9.18
 [0.9.17]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.16...v0.9.17
