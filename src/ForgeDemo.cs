@@ -877,12 +877,9 @@ namespace Freeforge
             WeaponPose.SetValue(slot.Itemstack, kind, msg.Axis, msg.Value);
             slot.MarkDirty();
 
-            // 让客户端把那个方块重新画一遍，不然看到的是旧网格
-            if (kind != WeaponPoseKind.Hand)
-            {
-                ServerApi.Network.GetChannel(ChannelName).SendPacket(
-                    new WeaponPoseMessage { Target = 6, X = msg.Bx, Y = msg.By, Z = msg.Bz }, player);
-            }
+            // 这里以前每改一步就让那个方块重新生成网格（Target=6）。但网格是我们自己按属性实时画的，
+            // 每步强制重算反而会在两次重建之间露出空帧，看着就是"调姿态时武器在闪"。
+            // 客户端已经先在本地那份物品堆叠上写过数值，画面立刻跟手；服务端只负责落盘。
         }
 
         private static ItemSlot FindPoseSlot(IServerPlayer player, WeaponPoseAdjustMessage msg)

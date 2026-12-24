@@ -13,7 +13,20 @@ namespace Freeforge
     {
         private readonly WeaponPoseKind kind;
         private readonly BlockPos pos;
-        private readonly int selIndex;
+        private int selIndex;
+
+        /// <summary>
+        /// 打开界面时锁定的那一件：方块里有多把武器时就是准星指着的那个格子，
+        /// 之后每次 ± 都改它，不会再跑回方块里的第一把。
+        /// </summary>
+        private ItemSlot target;
+
+        // 按住连发：和"自由放置"mod 一样，按住加减号会持续移动
+        private const float HoldDelay = 0.35f;
+        private const float HoldInterval = 0.07f;
+        private int holdAxis = -1;
+        private float holdDir;
+        private float holdTimer;
 
         public override string ToggleKeyCombinationCode => null;
 
@@ -22,6 +35,18 @@ namespace Freeforge
             this.kind = kind;
             this.pos = pos;
             this.selIndex = selIndex;
+
+            // 锁定目标：方块里的具体格子优先，手上那把兜底
+            if (pos == null)
+            {
+                target = capi.World.Player?.InventoryManager?.ActiveHotbarSlot;
+            }
+            else
+            {
+                int idx = WeaponPose.LookedAtSlotIndex(capi, out ItemSlot slot);
+                target = slot;
+                if (idx >= 0) this.selIndex = idx;
+            }
 
             ElementBounds bgBounds = ElementStdBounds.DialogBackground()
                 .WithFixedPadding(GuiStyle.ElementToDialogPadding, GuiStyle.ElementToDialogPadding);
@@ -79,8 +104,52 @@ namespace Freeforge
         {
             return compo
                 .AddStaticText(label, font, ElementBounds.Fixed(0, y + 4, 40, 26))
-                .AddButton("−", () => Step(axis, -1f), ElementBounds.Fixed(44, y, 38, 28), EnumButtonStyle.Normal)
-                .AddButton("+", () => Step(axis, 1f), ElementBounds.Fixed(86, y, 38, 28), EnumButtonStyle.Normal);
+                .AddButton("−", () => Press(axis, -1f), ElementBounds.Fixed(44, y, 38, 28), EnumButtonStyle.Normal)
+                .AddButton("+", () => Press(axis, 1f), ElementBounds.Fixed(86, y, 38, 28), EnumButtonStyle.Normal);
+        }
+
+        /// <summary>按一下先走一步，同时记下"按住哪个按钮"，由 OnRenderGUI 负责连发。</summary>
+        private bool Press(int axis, float dir)
+        {
+            holdAxis = axis;
+            holdDir = dir;
+            holdTimer = HoldDelay;
+            Step(axis, dir);
+            return true;
+        }
+
+        /// <summary>
+        /// 按住连发：和"自由放置"mod 一样按住加减号会持续移动。
+        /// 松手或关界面立刻停，不会残留一个自己在走的按钮。
+        /// </summary>
+        public override void OnRenderGUI(float deltaTime)
+        {
+            base.OnRenderGUI(deltaTime);
+
+            // 攒着的数值按 120ms 一批发给服务端
+            if (sendTimer > 0f)
+            {
+                sendTimer -= deltaTime;
+                if (sendTimer <= 0f) FlushPose(0f);
+            }
+
+            if (holdAxis < 0) return;
+
+            if (!capi.Input.MouseButton.Left || !IsOpened())
+            {
+                holdAxis = -1;
+                FlushPose(0f); // 松手立刻把最后那点位移落盘
+                return;
+            }
+
+            holdTimer -= deltaTime;
+            // 一帧最多补 4 步：卡帧的时候别让数值一次跳一大截
+            int guard = 0;
+            while (holdTimer <= 0f && guard++ < 4)
+            {
+                Step(holdAxis, holdDir);
+                holdTimer += HoldInterval;
+            }
         }
 
         private string Title()
@@ -97,9 +166,8 @@ namespace Freeforge
 
         private bool Step(int axis, float dir)
         {
-            ItemStack stack = pos == null
-                ? capi.World.Player?.InventoryManager?.ActiveHotbarSlot?.Itemstack
-                : WeaponPose.LookedAtWeapon(capi);
+            // 用打开界面时锁定的那一件：方块里有多把武器时，不会再跑回第一把
+            ItemStack stack = TargetStack();
 
             // 钳子姿态是全局的（写物品模板），其余三套写"这一件"的属性，都得先有那件东西
             if (stack?.Collectible == null || !WeaponMeshBuilder.IsForgeItem(stack)) return true;
@@ -119,26 +187,56 @@ namespace Freeforge
                 return true;
             }
 
-            capi.Network.GetChannel(ForgeDemo.ChannelName).SendPacket(new WeaponPoseAdjustMessage
-            {
-                Kind = (int)kind,
-                Axis = axis,
-                Value = next,
-                Bx = pos?.X ?? 0,
-                By = pos?.Y ?? 0,
-                Bz = pos?.Z ?? 0,
-                SelIndex = selIndex
-            });
+            // 服务端按 120ms 一批落盘：按住连发时不必每一步都发一个包，
+            // 否则每个包都会让方块重新生成网格，画面会连续闪
+            QueueSend(axis, next);
 
             if (WeaponPose.Cfg.Debug) WeaponPose.PrintValues(capi);
             return true;
         }
 
+        /// <summary>待发送的最新数值：每个轴只留最后一次，定时或松手时统一落地。</summary>
+        private readonly System.Collections.Generic.Dictionary<int, float> pending =
+            new System.Collections.Generic.Dictionary<int, float>();
+
+        private float sendTimer;
+
+        private void QueueSend(int axis, float value)
+        {
+            pending[axis] = value;
+            if (sendTimer <= 0f) FlushPose(0.12f);
+        }
+
+        private void FlushPose(float delay)
+        {
+            sendTimer = delay;
+            if (pending.Count == 0) return;
+
+            foreach (System.Collections.Generic.KeyValuePair<int, float> kv in pending)
+            {
+                capi.Network.GetChannel(ForgeDemo.ChannelName).SendPacket(new WeaponPoseAdjustMessage
+                {
+                    Kind = (int)kind,
+                    Axis = kv.Key,
+                    Value = kv.Value,
+                    Bx = pos?.X ?? 0,
+                    By = pos?.Y ?? 0,
+                    Bz = pos?.Z ?? 0,
+                    SelIndex = selIndex
+                });
+            }
+            pending.Clear();
+        }
+
         private ItemStack TargetStack()
         {
-            return pos == null
-                ? capi.World.Player?.InventoryManager?.ActiveHotbarSlot?.Itemstack
-                : WeaponPose.LookedAtWeapon(capi);
+            // 锁定目标失效（方块被拆、物品被拿走）时才重新问一次准星
+            if (target?.Itemstack?.Collectible is ItemForgedWeapon) return target.Itemstack;
+
+            target = pos == null
+                ? capi.World.Player?.InventoryManager?.ActiveHotbarSlot
+                : WeaponPose.LookedAtSlot(capi);
+            return target?.Itemstack;
         }
 
         /// <summary>切换左右（axis 6）/ 上下（axis 7）镜像：本地先写，立刻看到效果，再发给服务端落盘。</summary>
@@ -167,12 +265,14 @@ namespace Freeforge
 
         private bool OnClose()
         {
+            FlushPose(0f); // 关界面前把攒着的数值发完，不然最后几下白调
             TryClose();
             return true;
         }
 
         private void OnTitleBarCloseClicked()
         {
+            FlushPose(0f);
             TryClose();
         }
     }

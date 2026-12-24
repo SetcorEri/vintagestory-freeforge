@@ -273,11 +273,14 @@ namespace Freeforge
                     break;
 
                 case WeaponPoseKind.Shelf:
+                    // 长武器以前借的是工具架那套 RackLong*，两套数值一分开调就会互相带偏，
+                    // 现在书架有自己的一档 ShelfLong*（默认值与书架短武器相同）。
                     t.Translation.Set(
-                        stack.Attributes.GetFloat(ShelfXAttr, isLong ? cfg.RackLongX : cfg.ShelfX),
-                        stack.Attributes.GetFloat(ShelfYAttr, isLong ? cfg.RackLongY : cfg.ShelfY),
-                        stack.Attributes.GetFloat(ShelfZAttr, isLong ? cfg.RackLongZ : cfg.ShelfZ));
+                        stack.Attributes.GetFloat(ShelfXAttr, isLong ? cfg.ShelfLongX : cfg.ShelfX),
+                        stack.Attributes.GetFloat(ShelfYAttr, isLong ? cfg.ShelfLongY : cfg.ShelfY),
+                        stack.Attributes.GetFloat(ShelfZAttr, isLong ? cfg.ShelfLongZ : cfg.ShelfZ));
                     t.Rotation.Set(0f, 180f, 1f);
+                    if (isLong) scale = cfg.ShelfLongScale;
                     t.ScaleXYZ.Set(scale, scale, scale);
                     t.Origin.Set(0.5f, 0.5f, 0.5f);
                     break;

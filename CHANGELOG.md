@@ -7,6 +7,18 @@
 
 ## [Unreleased]
 
+## [0.9.17] - 2026-12-24
+
+### Changed
+
+- 书架上的长武器改用书架自己的姿态参数，不再借用工具架的长武器刻度
+- 姿态面板的加减号支持按住连续微调
+
+### Fixed
+
+- 修复调整姿态时不管指向哪一格都只改同一个位置，现在按准星命中的格子定位
+- 修复调整姿态时武器闪烁
+
 ## [0.9.16] - 2026-12-24
 
 ### Fixed
@@ -1302,3 +1314,4 @@
 [0.8.0]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.7.15...v0.8.0
 [0.7.15]: https://github.com/SetcorEri/vintagestory-freeforge/releases/tag/v0.7.15
 [SemVer]: https://semver.org/lang/zh-CN/
+

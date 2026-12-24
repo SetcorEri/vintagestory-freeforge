@@ -112,7 +112,6 @@ namespace Freeforge
         public float ShelfX { get; set; } = WeaponPose.ShelfXDefault;
         public float ShelfY { get; set; } = WeaponPose.ShelfYDefault;
         public float ShelfZ { get; set; } = WeaponPose.ShelfZDefault;
-
         // ---- 长武器分段：长度超过 LongLengthThreshold 的武器另用一套摆放 ----------
         // 长武器在架子和地上都要靠倾斜躲开穿模，短刀用同一套会斜得不自然。
 
@@ -131,6 +130,13 @@ namespace Freeforge
         public float GroundLongRotX { get; set; } = WeaponPose.GroundLongRotXDefault;
         public float GroundLongRotY { get; set; } = WeaponPose.GroundLongRotYDefault;
         public float GroundLongRotZ { get; set; } = WeaponPose.GroundLongRotZDefault;
+
+        // 书架长武器：以前直接借用工具架那套 RackLong*，两者一旦分别调过就会互相串味。
+        // 现在书架有自己的一档，默认值与书架短武器相同，不改数值时外观和以前完全一致。
+        public float ShelfLongX { get; set; } = WeaponPose.ShelfLongXDefault;
+        public float ShelfLongY { get; set; } = WeaponPose.ShelfLongYDefault;
+        public float ShelfLongZ { get; set; } = WeaponPose.ShelfLongZDefault;
+        public float ShelfLongScale { get; set; } = WeaponPose.ShelfLongScaleDefault;
 
         /// <summary>物品栏图标（GUI）的额外位移与缩放，让整把武器在格子里居中。</summary>
         public float GuiX { get; set; } = WeaponPose.GuiXDefault;
@@ -210,6 +216,12 @@ namespace Freeforge
         public const float GroundLongRotXDefault = GroundRotXDefault;
         public const float GroundLongRotYDefault = GroundRotYDefault;
         public const float GroundLongRotZDefault = GroundRotZDefault;
+
+        // 书架长武器：先跟书架短武器一致（旧行为就是拿工具架的值，这里不再借用）
+        public const float ShelfLongXDefault = ShelfXDefault;
+        public const float ShelfLongYDefault = ShelfYDefault;
+        public const float ShelfLongZDefault = ShelfZDefault;
+        public const float ShelfLongScaleDefault = RackScaleDefault;
 
         public const float Step = 0.05f;
 
@@ -641,11 +653,12 @@ namespace Freeforge
                 F(Cfg.RackX), F(Cfg.RackY), F(Cfg.RackZ), F(Cfg.RackScale),
                 F(Cfg.GroundX), F(Cfg.GroundY), F(Cfg.GroundZ), F(Cfg.GroundOriginX),
                 F(Cfg.ShelfX), F(Cfg.ShelfY), F(Cfg.ShelfZ));
-            capi.Logger.Notification("[freeforge] 长武器默认(>{0}) rack={1},{2},{3},{4} ground={5},{6},{7},{8} rot={9},{10},{11}",
+            capi.Logger.Notification("[freeforge] 长武器默认(>{0}) rack={1},{2},{3},{4} ground={5},{6},{7},{8} rot={9},{10},{11} shelf={12},{13},{14},{15}",
                 Cfg.LongLengthThreshold,
                 F(Cfg.RackLongX), F(Cfg.RackLongY), F(Cfg.RackLongZ), F(Cfg.RackLongScale),
                 F(Cfg.GroundLongX), F(Cfg.GroundLongY), F(Cfg.GroundLongZ), F(Cfg.GroundLongOriginX),
-                F(Cfg.GroundLongRotX), F(Cfg.GroundLongRotY), F(Cfg.GroundLongRotZ));
+                F(Cfg.GroundLongRotX), F(Cfg.GroundLongRotY), F(Cfg.GroundLongRotZ),
+                F(Cfg.ShelfLongX), F(Cfg.ShelfLongY), F(Cfg.ShelfLongZ), F(Cfg.ShelfLongScale));
 
             ItemStack stack = LookedAtWeapon(capi) ?? capi.World.Player?.InventoryManager?.ActiveHotbarSlot?.Itemstack;
             if (stack != null && WeaponMeshBuilder.IsForgeItem(stack))
@@ -697,31 +710,106 @@ namespace Freeforge
 
         public static ItemStack LookedAtWeapon(ICoreClientAPI capi)
         {
+            return LookedAtSlot(capi)?.Itemstack;
+        }
+
+        /// <summary>
+        /// 准星指着的那个**格子**里有什么。
+        /// 以前这里一律返回"这个方块里第一把武器"，所以不管瞄哪一格，调的都是同一个位置；
+        /// 现在按原版自己定位格子的规则走：工具架看命中点落象限、书架看选择框序号偏移、
+        /// 地面摆放直接问 BlockEntityGroundStorage.GetSlotAt。
+        /// </summary>
+        public static ItemSlot LookedAtSlot(ICoreClientAPI capi)
+        {
+            LookedAtSlotIndex(capi, out ItemSlot slot);
+            return slot;
+        }
+
+        /// <summary>准星指着的那一格：返回槽位号，并通过 <paramref name="slot"/> 带出那一格。</summary>
+        public static int LookedAtSlotIndex(ICoreClientAPI capi, out ItemSlot slot)
+        {
+            slot = null;
             BlockSelection sel = capi.World.Player?.CurrentBlockSelection;
-            if (sel == null) return null;
+            if (sel == null) return -1;
 
             BlockEntity be = capi.World.BlockAccessor.GetBlockEntity(sel.Position);
-            if (be is Vintagestory.GameContent.BlockEntityDisplay display)
+            if (be == null) return -1;
+
+            IInventory inv = InventoryOf(be);
+            if (inv == null) return -1;
+
+            int idx = SlotIndexAt(sel, be, inv);
+            if (idx >= 0 && idx < inv.Count && inv[idx]?.Itemstack?.Collectible is ItemForgedWeapon)
             {
-                foreach (ItemSlot slot in display.Inventory)
+                slot = inv[idx];
+                return idx;
+            }
+
+            // 定位不到（或那一格是空的）才退回"方块里第一把"，至少不会什么都调不动
+            for (int i = 0; i < inv.Count; i++)
+            {
+                if (inv[i]?.Itemstack?.Collectible is ItemForgedWeapon)
                 {
-                    if (slot?.Itemstack?.Collectible is ItemForgedWeapon) return slot.Itemstack;
+                    slot = inv[i];
+                    return i;
                 }
             }
-            else if (be is Vintagestory.GameContent.BlockEntityToolrack)
-            {
-                // 工具架的背包是 public 字段，反射查找要同时带上 Public 与 NonPublic
-                var inv = be.GetType().GetField("inventory", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)?.GetValue(be) as IInventory;
-                if (inv != null)
-                {
-                    foreach (ItemSlot slot in inv)
-                    {
-                        if (slot?.Itemstack?.Collectible is ItemForgedWeapon) return slot.Itemstack;
-                    }
-                }
-            }
-            return null;
+            return -1;
         }
+
+        /// <summary>准星那一下落在哪个槽位上；-1 表示这套方块没有可靠的映射。</summary>
+        public static int SlotIndexAt(BlockSelection sel, BlockEntity be, IInventory inv)
+        {
+            if (sel == null || be == null || inv == null) return -1;
+
+            if (be is Vintagestory.GameContent.BlockEntityToolrack)
+            {
+                // 原版 BlockEntityToolrack.OnPlayerInteract 的判断，2x2 四格
+                BlockFacing facing = BlockFacing.FromCode(be.Block?.LastCodePart()) ?? BlockFacing.NORTH;
+                Vec3d hit = sel.HitPosition ?? new Vec3d(0.5, 0.5, 0.5);
+                int num = hit.Y < 0.5 ? 2 : 0;
+                if (facing == BlockFacing.NORTH && hit.X > 0.5) num++;
+                if (facing == BlockFacing.SOUTH && hit.X < 0.5) num++;
+                if (facing == BlockFacing.WEST && hit.Z > 0.5) num++;
+                if (facing == BlockFacing.EAST && hit.Z < 0.5) num++;
+                return num < inv.Count ? num : -1;
+            }
+
+            if (be is Vintagestory.GameContent.BlockEntityGroundStorage gs)
+            {
+                // 地面摆放：原版自己有 GetSlotAt，直接借它的结论
+                ItemSlot slot = gs.GetSlotAt(sel);
+                if (slot == null) return -1;
+                for (int i = 0; i < inv.Count; i++)
+                {
+                    if (ReferenceEquals(inv[i], slot)) return i;
+                }
+                return -1;
+            }
+
+            if (be is Vintagestory.GameContent.BlockEntityBookshelf)
+            {
+                // 书架的格位是选择框的一部分：原版用 SelectionBoxIndex - 5 取槽
+                int i = sel.SelectionBoxIndex - 5;
+                return i >= 0 && i < inv.Count ? i : -1;
+            }
+
+            // 其它展示类方块：选择框序号常常就等于槽位号，能对上就用
+            if (sel.SelectionBoxIndex >= 0 && sel.SelectionBoxIndex < inv.Count) return sel.SelectionBoxIndex;
+            return -1;
+        }
+
+        private static IInventory InventoryOf(BlockEntity be)
+        {
+            if (be == null) return null;
+            if (be is IBlockEntityContainer container) return container.Inventory;
+
+            // 工具架的背包是 public 字段，反射查找要同时带上 Public 与 NonPublic
+            return be.GetType().GetField("inventory",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)
+                ?.GetValue(be) as IInventory;
+        }
+
 
         /// <summary>调完立刻让眼前这个方块重新生成网格，不然看到的是缓存的老姿态。</summary>
         public static void RefreshAt(ICoreClientAPI capi, BlockPos pos)
