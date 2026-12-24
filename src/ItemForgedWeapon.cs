@@ -50,10 +50,18 @@ namespace Freeforge
         public const string RackYAttr = "rackY";
         public const string RackZAttr = "rackZ";
         public const string RackScaleAttr = "rackScale";
+        /// <summary>工具架上的旋转角（度）：以前是写死的 0/180/1，现在跟位移一样可调。</summary>
+        public const string RackRotXAttr = "rackRotX";
+        public const string RackRotYAttr = "rackRotY";
+        public const string RackRotZAttr = "rackRotZ";
 
         public const string ShelfXAttr = "shelfX";
         public const string ShelfYAttr = "shelfY";
         public const string ShelfZAttr = "shelfZ";
+        /// <summary>书架上的旋转角（度）：同上，可调。</summary>
+        public const string ShelfRotXAttr = "shelfRotX";
+        public const string ShelfRotYAttr = "shelfRotY";
+        public const string ShelfRotZAttr = "shelfRotZ";
 
         public const string GroundXAttr = "groundX";
         public const string GroundYAttr = "groundY";
@@ -266,7 +274,10 @@ namespace Freeforge
                         stack.Attributes.GetFloat(RackXAttr, isLong ? cfg.RackLongX : cfg.RackX),
                         stack.Attributes.GetFloat(RackYAttr, isLong ? cfg.RackLongY : cfg.RackY),
                         stack.Attributes.GetFloat(RackZAttr, isLong ? cfg.RackLongZ : cfg.RackZ));
-                    t.Rotation.Set(0f, 180f, 1f);
+                    t.Rotation.Set(
+                        stack.Attributes.GetFloat(RackRotXAttr, cfg.RackRotX),
+                        stack.Attributes.GetFloat(RackRotYAttr, cfg.RackRotY),
+                        stack.Attributes.GetFloat(RackRotZAttr, cfg.RackRotZ));
                     scale = stack.Attributes.GetFloat(RackScaleAttr, isLong ? cfg.RackLongScale : cfg.RackScale);
                     t.ScaleXYZ.Set(scale, scale, scale);
                     t.Origin.Set(0.5f, 0.5f, 0.5f);
@@ -279,7 +290,10 @@ namespace Freeforge
                         stack.Attributes.GetFloat(ShelfXAttr, isLong ? cfg.ShelfLongX : cfg.ShelfX),
                         stack.Attributes.GetFloat(ShelfYAttr, isLong ? cfg.ShelfLongY : cfg.ShelfY),
                         stack.Attributes.GetFloat(ShelfZAttr, isLong ? cfg.ShelfLongZ : cfg.ShelfZ));
-                    t.Rotation.Set(0f, 180f, 1f);
+                    t.Rotation.Set(
+                        stack.Attributes.GetFloat(ShelfRotXAttr, cfg.ShelfRotX),
+                        stack.Attributes.GetFloat(ShelfRotYAttr, cfg.ShelfRotY),
+                        stack.Attributes.GetFloat(ShelfRotZAttr, cfg.ShelfRotZ));
                     if (isLong) scale = cfg.ShelfLongScale;
                     t.ScaleXYZ.Set(scale, scale, scale);
                     t.Origin.Set(0.5f, 0.5f, 0.5f);

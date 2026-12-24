@@ -1,9 +1,31 @@
+using System;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.MathTools;
 
 namespace Freeforge
 {
+    /// <summary>
+    /// 按下就生效的按钮。原版按钮是"松开时"才触发 onClick，
+    /// 想要按住连发必须在按下那一刻就开始（抄自自由摆放 mod 的 RepeatButton）。
+    /// </summary>
+    public class RepeatButton : GuiElementTextButton
+    {
+        private readonly Action onPress;
+
+        public RepeatButton(ICoreClientAPI capi, string text, CairoFont font, ElementBounds bounds, Action onPress)
+            : base(capi, text, font, font, () => true, bounds, EnumButtonStyle.Normal)
+        {
+            this.onPress = onPress;
+        }
+
+        public override void OnMouseDownOnElement(ICoreClientAPI api, MouseEvent args)
+        {
+            base.OnMouseDownOnElement(api, args);
+            try { onPress?.Invoke(); } catch { }
+        }
+    }
+
     /// <summary>
     /// 姿态微调对话框：XYZ 各两个按钮（±0.05），不显示具体数字，数值用 /freeforge debug 看。
     /// 每次按键都发给服务端，只写“这一把武器”的属性，所以不会波及别的武器或原版物品。
@@ -21,12 +43,12 @@ namespace Freeforge
         /// </summary>
         private ItemSlot target;
 
-        // 按住连发：和"自由放置"mod 一样，按住加减号会持续移动
-        private const float HoldDelay = 0.35f;
-        private const float HoldInterval = 0.07f;
-        private int holdAxis = -1;
-        private float holdDir;
-        private float holdTimer;
+        // 按住连发：抄自由摆放 mod 的做法——游戏 tick 驱动，鼠标松开就停
+        private long tickId = -1;
+        private int repeatAxis = -2;
+        private float repeatDir;
+        private long repeatStart;
+        private long lastRepeat;
 
         public override string ToggleKeyCombinationCode => null;
 
@@ -60,7 +82,7 @@ namespace Freeforge
                 .BeginChildElements(bgBounds);
 
             compo.AddStaticText(
-                Loc.L("ui-pose-hint", WeaponPose.Step.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)),
+                Loc.L("ui-pose-hint", WeaponPose.StepFor(0).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)),
                 font, ElementBounds.Fixed(0, y, 280, 20));
             y += 30;
 
@@ -83,73 +105,92 @@ namespace Freeforge
                 compo.AddButton(Loc.L("ui-pose-flip-y"), () => ToggleFlip(7), ElementBounds.Fixed(130, rowY, 120, 28), EnumButtonStyle.Normal, "flip-y");
             }
 
-            // 旋转：地面 / 手持 / 钳子这三套都有旋转
-            if (kind == WeaponPoseKind.Ground || kind == WeaponPoseKind.Hand || kind == WeaponPoseKind.Tong)
-            {
-                compo.AddStaticText(
-                    Loc.L("ui-pose-tilt-hint", WeaponPose.RotStep.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)),
-                    font, ElementBounds.Fixed(0, y, 280, 20));
-                y += 30;
-                compo = AddRow(compo, "RX", y, 3, font); y += 34;
-                compo = AddRow(compo, "RY", y, 4, font); y += 34;
-                compo = AddRow(compo, "RZ", y, 5, font); y += 34;
-            }
+            // 旋转：四套摆放都能转（工具架/书架的旋转以前是写死的，现在跟位移一样是每把武器自己的属性）
+            compo.AddStaticText(
+                Loc.L("ui-pose-tilt-hint", WeaponPose.StepFor(3).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)),
+                font, ElementBounds.Fixed(0, y, 280, 20));
+            y += 30;
+            compo = AddRow(compo, "RX", y, 3, font); y += 34;
+            compo = AddRow(compo, "RY", y, 4, font); y += 34;
+            compo = AddRow(compo, "RZ", y, 5, font); y += 34;
+
+            // 复制 / 粘贴 / 恢复默认：跟自由摆放那套一样，方便一次调好再往别的刀上套
+            compo.AddButton(Loc.L("ui-pose-copy"), OnCopy, ElementBounds.Fixed(0, y, 72, 28), EnumButtonStyle.Normal, "pose-copy");
+            compo.AddButton(Loc.L("ui-pose-paste"), OnPaste, ElementBounds.Fixed(76, y, 72, 28), EnumButtonStyle.Normal, "pose-paste");
+            compo.AddButton(Loc.L("ui-pose-reset"), OnReset, ElementBounds.Fixed(152, y, 100, 28), EnumButtonStyle.Normal, "pose-reset");
+            y += 34;
 
             compo.AddButton(Loc.L("btn-close"), OnClose, ElementBounds.Fixed(146, y, 80, 28), EnumButtonStyle.Normal);
 
             SingleComposer = compo.EndChildElements().Compose();
+
+            // 连发靠游戏 tick（40ms 一次），不依赖界面重绘
+            tickId = capi.Event.RegisterGameTickListener(OnTick, 40);
+            capi.Event.MouseUp += GlobalMouseUp;
+        }
+
+        public override void OnGuiClosed()
+        {
+            StopRepeat();
+            FlushPose(); // 关界面前把攒着的数值发完，不然最后几下白调
+            try { capi.Event.MouseUp -= GlobalMouseUp; } catch { }
+            if (tickId >= 0)
+            {
+                capi.Event.UnregisterGameTickListener(tickId);
+                tickId = -1;
+            }
+        }
+
+        private void GlobalMouseUp(MouseEvent e)
+        {
+            StopRepeat();
+            FlushPose(); // 松手立刻把这一串位移落盘（拖动过程中一个包都不发）
+        }
+
+        private void StopRepeat()
+        {
+            repeatAxis = -2;
+        }
+
+        private void OnTick(float dt)
+        {
+            if (repeatAxis < 0) return;
+
+            // 松开鼠标就停。这里读的是原始按键状态，跟对话框是否抢焦点无关
+            if (!capi.Input.MouseButton.Left)
+            {
+                StopRepeat();
+                FlushPose();
+                return;
+            }
+
+            long now = System.Environment.TickCount64;
+            if (now - repeatStart < 320) return;
+            if (now - lastRepeat < 40) return;
+
+            lastRepeat = now;
+            ApplyStep(repeatAxis, repeatDir);
         }
 
         private GuiComposer AddRow(GuiComposer compo, string label, int y, int axis, CairoFont font)
         {
+            // 用 ASCII 的减号：U+2212 在部分语言的默认字体里没有字形，会显示成方块
             return compo
                 .AddStaticText(label, font, ElementBounds.Fixed(0, y + 4, 40, 26))
-                .AddButton("−", () => Press(axis, -1f), ElementBounds.Fixed(44, y, 38, 28), EnumButtonStyle.Normal)
-                .AddButton("+", () => Press(axis, 1f), ElementBounds.Fixed(86, y, 38, 28), EnumButtonStyle.Normal);
+                .AddInteractiveElement(new RepeatButton(capi, "-", font, ElementBounds.Fixed(44, y, 38, 28), () => Step(axis, -1f)), "pose-minus-" + axis)
+                .AddInteractiveElement(new RepeatButton(capi, "+", font, ElementBounds.Fixed(86, y, 38, 28), () => Step(axis, 1f)), "pose-plus-" + axis);
         }
 
-        /// <summary>按一下先走一步，同时记下"按住哪个按钮"，由 OnRenderGUI 负责连发。</summary>
-        private bool Press(int axis, float dir)
+        /// <summary>按下那一下先走一步，之后由 OnTick 按 320ms/40ms 的节奏连发。</summary>
+        private void ArmRepeat(int axis, float dir)
         {
-            holdAxis = axis;
-            holdDir = dir;
-            holdTimer = HoldDelay;
-            Step(axis, dir);
-            return true;
-        }
+            // 换到另一个轴之前，先把上一个轴攒着的数值发出去，免得它一直挂在本地
+            if (repeatAxis >= 0 && repeatAxis != axis) FlushPose();
 
-        /// <summary>
-        /// 按住连发：和"自由放置"mod 一样按住加减号会持续移动。
-        /// 松手或关界面立刻停，不会残留一个自己在走的按钮。
-        /// </summary>
-        public override void OnRenderGUI(float deltaTime)
-        {
-            base.OnRenderGUI(deltaTime);
-
-            // 攒着的数值按 120ms 一批发给服务端
-            if (sendTimer > 0f)
-            {
-                sendTimer -= deltaTime;
-                if (sendTimer <= 0f) FlushPose(0f);
-            }
-
-            if (holdAxis < 0) return;
-
-            if (!capi.Input.MouseButton.Left || !IsOpened())
-            {
-                holdAxis = -1;
-                FlushPose(0f); // 松手立刻把最后那点位移落盘
-                return;
-            }
-
-            holdTimer -= deltaTime;
-            // 一帧最多补 4 步：卡帧的时候别让数值一次跳一大截
-            int guard = 0;
-            while (holdTimer <= 0f && guard++ < 4)
-            {
-                Step(holdAxis, holdDir);
-                holdTimer += HoldInterval;
-            }
+            repeatAxis = axis;
+            repeatDir = dir;
+            repeatStart = System.Environment.TickCount64;
+            lastRepeat = repeatStart;
         }
 
         private string Title()
@@ -164,7 +205,15 @@ namespace Freeforge
             }
         }
 
+        /// <summary>按钮按下：先走一步，再把"按住哪个轴"记下来交给 OnTick 连发。</summary>
         private bool Step(int axis, float dir)
+        {
+            ArmRepeat(axis, dir);
+            return ApplyStep(axis, dir);
+        }
+
+        /// <summary>真的改一格并排队发包（连发每一拍都走这里，不能再重新计时）。</summary>
+        private bool ApplyStep(int axis, float dir)
         {
             // 用打开界面时锁定的那一件：方块里有多把武器时，不会再跑回第一把
             ItemStack stack = TargetStack();
@@ -172,7 +221,7 @@ namespace Freeforge
             // 钳子姿态是全局的（写物品模板），其余三套写"这一件"的属性，都得先有那件东西
             if (stack?.Collectible == null || !WeaponMeshBuilder.IsForgeItem(stack)) return true;
 
-            float step = axis >= 3 ? WeaponPose.RotStep : WeaponPose.Step;
+            float step = WeaponPose.StepFor(axis);
             float next = WeaponPose.CurrentValue(stack, kind, axis) + step * dir;
 
             // 先在本地这份物品堆叠上写一遍，画面立刻跟手；服务端随后落盘并回传刷新
@@ -187,29 +236,27 @@ namespace Freeforge
                 return true;
             }
 
-            // 服务端按 120ms 一批落盘：按住连发时不必每一步都发一个包，
-            // 否则每个包都会让方块重新生成网格，画面会连续闪
+            // 拖动过程中只改本地这一份，一个包都不发：服务端每次 MarkDirty 都会把整份物品
+            // 回传给客户端，而回传的总比手上慢一拍，画面就会"闪回"到上一步。
+            // 等松手 / 关界面时一次性把每个轴的最终值发过去。
             QueueSend(axis, next);
 
             if (WeaponPose.Cfg.Debug) WeaponPose.PrintValues(capi);
             return true;
         }
 
-        /// <summary>待发送的最新数值：每个轴只留最后一次，定时或松手时统一落地。</summary>
+        /// <summary>待发送的最新数值：每个轴只留最后一次，松手或关界面时统一落地。</summary>
         private readonly System.Collections.Generic.Dictionary<int, float> pending =
             new System.Collections.Generic.Dictionary<int, float>();
-
-        private float sendTimer;
 
         private void QueueSend(int axis, float value)
         {
             pending[axis] = value;
-            if (sendTimer <= 0f) FlushPose(0.12f);
         }
 
-        private void FlushPose(float delay)
+        /// <summary>把攒着的数值一次性发给服务端（每个轴一个包）。</summary>
+        private void FlushPose()
         {
-            sendTimer = delay;
             if (pending.Count == 0) return;
 
             foreach (System.Collections.Generic.KeyValuePair<int, float> kv in pending)
@@ -263,16 +310,116 @@ namespace Freeforge
             return true;
         }
 
+        /// <summary>
+        /// 复制出来的一份数值（每套姿态一份），照自由摆放的做法放在客户端内存里，
+        /// 不写进游戏存档：它只是"把这一把调好的数搬到另一把上"的临时中转。
+        /// </summary>
+        private static readonly System.Collections.Generic.Dictionary<WeaponPoseKind, float[]> clipboard =
+            new System.Collections.Generic.Dictionary<WeaponPoseKind, float[]>();
+
+        /// <summary>这一套姿态有几个轴要复制：6 个之外，手持还多左右/上下两个镜像。</summary>
+        private int AxisCount()
+        {
+            switch (kind)
+            {
+                case WeaponPoseKind.Hand: return 8;
+                case WeaponPoseKind.Tong: return 6;
+                default: return 6;
+            }
+        }
+
+        private bool OnCopy()
+        {
+            ItemStack stack = TargetStack();
+            if (stack?.Collectible == null || !WeaponMeshBuilder.IsForgeItem(stack)) return true;
+
+            int n = AxisCount();
+            float[] vals = new float[n];
+            for (int i = 0; i < n; i++) vals[i] = WeaponPose.CurrentValue(stack, kind, i);
+            clipboard[kind] = vals;
+
+            capi.ShowChatMessage("[freeforge] " + Loc.L("ui-pose-copied"));
+            return true;
+        }
+
+        private bool OnPaste()
+        {
+            float[] vals;
+            if (!clipboard.TryGetValue(kind, out vals) || vals == null)
+            {
+                capi.ShowChatMessage("[freeforge] " + Loc.L("ui-pose-nothing-copied"));
+                return true;
+            }
+
+            ItemStack stack = TargetStack();
+            if (stack?.Collectible == null || !WeaponMeshBuilder.IsForgeItem(stack)) return true;
+
+            int n = Math.Min(vals.Length, AxisCount());
+            for (int i = 0; i < n; i++)
+            {
+                WeaponPose.SetValue(stack, kind, i, vals[i]);
+                if (kind == WeaponPoseKind.Tong) continue; // 钳子那份是全局的，下面统一刷模板
+                QueueSend(i, vals[i]);
+            }
+
+            if (kind == WeaponPoseKind.Tong)
+            {
+                WeaponPose.ApplyTongToAll(capi);
+                WeaponPose.Save(capi);
+            }
+
+            if (WeaponPose.Cfg.Debug) WeaponPose.PrintValues(capi);
+            return true;
+        }
+
+        /// <summary>恢复默认：把这一套姿态的属性整份删掉，退回全局默认值。</summary>
+        private bool OnReset()
+        {
+            ItemStack stack = TargetStack();
+            if (stack?.Collectible == null || !WeaponMeshBuilder.IsForgeItem(stack)) return true;
+
+            if (kind == WeaponPoseKind.Tong)
+            {
+                // 钳子那套是全局配置，按内置默认值重来一遍
+                WeaponPose.Cfg.TongX = WeaponPose.TongXDefault;
+                WeaponPose.Cfg.TongY = WeaponPose.TongYDefault;
+                WeaponPose.Cfg.TongZ = WeaponPose.TongZDefault;
+                WeaponPose.Cfg.TongRotX = WeaponPose.TongRotXDefault;
+                WeaponPose.Cfg.TongRotY = WeaponPose.TongRotYDefault;
+                WeaponPose.Cfg.TongRotZ = WeaponPose.TongRotZDefault;
+                WeaponPose.ApplyTongToAll(capi);
+                WeaponPose.Save(capi);
+                return true;
+            }
+
+            WeaponPose.ClearValues(stack, kind);
+
+            // Axis = -1 是"这一套全清"，服务端照着删，不在物品上留任何残值
+            capi.Network.GetChannel(ForgeDemo.ChannelName).SendPacket(new WeaponPoseAdjustMessage
+            {
+                Kind = (int)kind,
+                Axis = -1,
+                Value = 0f,
+                Bx = pos?.X ?? 0,
+                By = pos?.Y ?? 0,
+                Bz = pos?.Z ?? 0,
+                SelIndex = selIndex
+            });
+
+            if (WeaponPose.Cfg.Debug) WeaponPose.PrintValues(capi);
+            return true;
+        }
+
         private bool OnClose()
         {
-            FlushPose(0f); // 关界面前把攒着的数值发完，不然最后几下白调
+            FlushPose(); // 关界面前把攒着的数值发完，不然最后几下白调
             TryClose();
             return true;
         }
 
         private void OnTitleBarCloseClicked()
         {
-            FlushPose(0f);
+            FlushPose();
             TryClose();
         }
     }

@@ -99,6 +99,10 @@ namespace Freeforge
         public float RackY { get; set; } = WeaponPose.RackYDefault;
         public float RackZ { get; set; } = WeaponPose.RackZDefault;
         public float RackScale { get; set; } = WeaponPose.RackScaleDefault;
+        /// <summary>工具架上的旋转角（度），默认 0/180/1 就是以前写死的那一套。</summary>
+        public float RackRotX { get; set; } = WeaponPose.RackRotXDefault;
+        public float RackRotY { get; set; } = WeaponPose.RackRotYDefault;
+        public float RackRotZ { get; set; } = WeaponPose.RackRotZDefault;
 
         public float GroundX { get; set; } = WeaponPose.GroundXDefault;
         public float GroundY { get; set; } = WeaponPose.GroundYDefault;
@@ -112,6 +116,16 @@ namespace Freeforge
         public float ShelfX { get; set; } = WeaponPose.ShelfXDefault;
         public float ShelfY { get; set; } = WeaponPose.ShelfYDefault;
         public float ShelfZ { get; set; } = WeaponPose.ShelfZDefault;
+        /// <summary>书架上的旋转角（度），默认 0/180/1 与以前写死的一致。</summary>
+        public float ShelfRotX { get; set; } = WeaponPose.ShelfRotXDefault;
+        public float ShelfRotY { get; set; } = WeaponPose.ShelfRotYDefault;
+        public float ShelfRotZ { get; set; } = WeaponPose.ShelfRotZDefault;
+
+        /// <summary>姿态面板每次位移多少格（自由摆放同款可调，默认沿用我们调好的 0.05）。</summary>
+        public float MoveStep { get; set; } = WeaponPose.Step;
+
+        /// <summary>姿态面板每次旋转多少度。</summary>
+        public float TurnStep { get; set; } = WeaponPose.RotStep;
         // ---- 长武器分段：长度超过 LongLengthThreshold 的武器另用一套摆放 ----------
         // 长武器在架子和地上都要靠倾斜躲开穿模，短刀用同一套会斜得不自然。
 
@@ -178,6 +192,10 @@ namespace Freeforge
         public const float RackYDefault = 0.8f;
         public const float RackZDefault = -0.65f;
         public const float RackScaleDefault = 1.66f;
+        // 工具架/书架原来写死的摆放旋转，现在当作默认值，改起来不动外观
+        public const float RackRotXDefault = 0f;
+        public const float RackRotYDefault = 180f;
+        public const float RackRotZDefault = 1f;
 
         // 地面：按实测调好的数值
         public const float GroundXDefault = -0.3f;
@@ -200,6 +218,9 @@ namespace Freeforge
         public const float ShelfXDefault = RackXDefault;
         public const float ShelfYDefault = RackYDefault;
         public const float ShelfZDefault = RackZDefault;
+        public const float ShelfRotXDefault = RackRotXDefault;
+        public const float ShelfRotYDefault = RackRotYDefault;
+        public const float ShelfRotZDefault = RackRotZDefault;
 
         // ---- 长武器分段默认值（长度 > 16 体素）----
         public const int LongLengthThresholdDefault = 16;
@@ -271,19 +292,28 @@ namespace Freeforge
                                  : A(stack, ItemForgedWeapon.HandFlipYAttr, Cfg.HandFlipY);
             }
 
-            // 3/4/5 = 旋转角（度）：手持调的是手持旋转，地面调的是地面倾斜角，
-            // 各自只写在这一把武器自己的属性里
+            // 3/4/5 = 旋转角（度）：四套摆放各有自己的一份，只写在这一把武器自己的属性里
             if (axis >= 3)
             {
-                if (kind == WeaponPoseKind.Hand)
+                switch (kind)
                 {
-                    return axis == 3 ? A(stack, ItemForgedWeapon.HandRotXAttr, Cfg.HandRotX)
-                         : axis == 4 ? A(stack, ItemForgedWeapon.HandRotYAttr, Cfg.HandRotY)
-                         : A(stack, ItemForgedWeapon.HandRotZAttr, Cfg.HandRotZ);
+                    case WeaponPoseKind.Hand:
+                        return axis == 3 ? A(stack, ItemForgedWeapon.HandRotXAttr, Cfg.HandRotX)
+                             : axis == 4 ? A(stack, ItemForgedWeapon.HandRotYAttr, Cfg.HandRotY)
+                             : A(stack, ItemForgedWeapon.HandRotZAttr, Cfg.HandRotZ);
+                    case WeaponPoseKind.Rack:
+                        return axis == 3 ? A(stack, ItemForgedWeapon.RackRotXAttr, Cfg.RackRotX)
+                             : axis == 4 ? A(stack, ItemForgedWeapon.RackRotYAttr, Cfg.RackRotY)
+                             : A(stack, ItemForgedWeapon.RackRotZAttr, Cfg.RackRotZ);
+                    case WeaponPoseKind.Shelf:
+                        return axis == 3 ? A(stack, ItemForgedWeapon.ShelfRotXAttr, Cfg.ShelfRotX)
+                             : axis == 4 ? A(stack, ItemForgedWeapon.ShelfRotYAttr, Cfg.ShelfRotY)
+                             : A(stack, ItemForgedWeapon.ShelfRotZAttr, Cfg.ShelfRotZ);
+                    default:
+                        return axis == 3 ? A(stack, ItemForgedWeapon.GroundRotXAttr, Cfg.GroundRotX)
+                             : axis == 4 ? A(stack, ItemForgedWeapon.GroundRotYAttr, Cfg.GroundRotY)
+                             : A(stack, ItemForgedWeapon.GroundRotZAttr, Cfg.GroundRotZ);
                 }
-                return axis == 3 ? A(stack, ItemForgedWeapon.GroundRotXAttr, Cfg.GroundRotX)
-                     : axis == 4 ? A(stack, ItemForgedWeapon.GroundRotYAttr, Cfg.GroundRotY)
-                     : A(stack, ItemForgedWeapon.GroundRotZAttr, Cfg.GroundRotZ);
             }
 
             switch (kind)
@@ -338,17 +368,29 @@ namespace Freeforge
 
             if (axis >= 3)
             {
-                if (kind == WeaponPoseKind.Hand)
+                switch (kind)
                 {
-                    stack.Attributes.SetFloat(axis == 3 ? ItemForgedWeapon.HandRotXAttr
-                        : axis == 4 ? ItemForgedWeapon.HandRotYAttr
-                        : ItemForgedWeapon.HandRotZAttr, value);
-                    return;
+                    case WeaponPoseKind.Hand:
+                        stack.Attributes.SetFloat(axis == 3 ? ItemForgedWeapon.HandRotXAttr
+                            : axis == 4 ? ItemForgedWeapon.HandRotYAttr
+                            : ItemForgedWeapon.HandRotZAttr, value);
+                        return;
+                    case WeaponPoseKind.Rack:
+                        stack.Attributes.SetFloat(axis == 3 ? ItemForgedWeapon.RackRotXAttr
+                            : axis == 4 ? ItemForgedWeapon.RackRotYAttr
+                            : ItemForgedWeapon.RackRotZAttr, value);
+                        return;
+                    case WeaponPoseKind.Shelf:
+                        stack.Attributes.SetFloat(axis == 3 ? ItemForgedWeapon.ShelfRotXAttr
+                            : axis == 4 ? ItemForgedWeapon.ShelfRotYAttr
+                            : ItemForgedWeapon.ShelfRotZAttr, value);
+                        return;
+                    default:
+                        stack.Attributes.SetFloat(axis == 3 ? ItemForgedWeapon.GroundRotXAttr
+                            : axis == 4 ? ItemForgedWeapon.GroundRotYAttr
+                            : ItemForgedWeapon.GroundRotZAttr, value);
+                        return;
                 }
-                stack.Attributes.SetFloat(axis == 3 ? ItemForgedWeapon.GroundRotXAttr
-                    : axis == 4 ? ItemForgedWeapon.GroundRotYAttr
-                    : ItemForgedWeapon.GroundRotZAttr, value);
-                return;
             }
 
             switch (kind)
@@ -364,6 +406,61 @@ namespace Freeforge
                     break;
                 default:
                     stack.Attributes.SetFloat(axis == 0 ? ItemForgedWeapon.GroundXAttr : axis == 1 ? ItemForgedWeapon.GroundYAttr : ItemForgedWeapon.GroundZAttr, value);
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// 这一轴一次挪多少（自由摆放同款：位移、旋转各有一个可调步长，配置文件里改）。
+        /// 配置读成 0 或不合法就退回内置常量，免得面板按不动。
+        /// </summary>
+        public static float StepFor(int axis)
+        {
+            float v = axis >= 3 ? Cfg.TurnStep : Cfg.MoveStep;
+            if (v > 0.0005f) return v;
+            return axis >= 3 ? RotStep : Step;
+        }
+
+        /// <summary>把这一套姿态整份删掉，等于恢复默认（自由摆放的"恢复默认"就是这么做的）。</summary>
+        public static void ClearValues(ItemStack stack, WeaponPoseKind kind)
+        {
+            if (stack?.Attributes == null) return;
+
+            switch (kind)
+            {
+                case WeaponPoseKind.Rack:
+                    stack.Attributes.RemoveAttribute(ItemForgedWeapon.RackXAttr);
+                    stack.Attributes.RemoveAttribute(ItemForgedWeapon.RackYAttr);
+                    stack.Attributes.RemoveAttribute(ItemForgedWeapon.RackZAttr);
+                    stack.Attributes.RemoveAttribute(ItemForgedWeapon.RackRotXAttr);
+                    stack.Attributes.RemoveAttribute(ItemForgedWeapon.RackRotYAttr);
+                    stack.Attributes.RemoveAttribute(ItemForgedWeapon.RackRotZAttr);
+                    break;
+                case WeaponPoseKind.Shelf:
+                    stack.Attributes.RemoveAttribute(ItemForgedWeapon.ShelfXAttr);
+                    stack.Attributes.RemoveAttribute(ItemForgedWeapon.ShelfYAttr);
+                    stack.Attributes.RemoveAttribute(ItemForgedWeapon.ShelfZAttr);
+                    stack.Attributes.RemoveAttribute(ItemForgedWeapon.ShelfRotXAttr);
+                    stack.Attributes.RemoveAttribute(ItemForgedWeapon.ShelfRotYAttr);
+                    stack.Attributes.RemoveAttribute(ItemForgedWeapon.ShelfRotZAttr);
+                    break;
+                case WeaponPoseKind.Ground:
+                    stack.Attributes.RemoveAttribute(ItemForgedWeapon.GroundXAttr);
+                    stack.Attributes.RemoveAttribute(ItemForgedWeapon.GroundYAttr);
+                    stack.Attributes.RemoveAttribute(ItemForgedWeapon.GroundZAttr);
+                    stack.Attributes.RemoveAttribute(ItemForgedWeapon.GroundRotXAttr);
+                    stack.Attributes.RemoveAttribute(ItemForgedWeapon.GroundRotYAttr);
+                    stack.Attributes.RemoveAttribute(ItemForgedWeapon.GroundRotZAttr);
+                    break;
+                case WeaponPoseKind.Hand:
+                    stack.Attributes.RemoveAttribute(ItemForgedWeapon.HandXAttr);
+                    stack.Attributes.RemoveAttribute(ItemForgedWeapon.HandYAttr);
+                    stack.Attributes.RemoveAttribute(ItemForgedWeapon.HandZAttr);
+                    stack.Attributes.RemoveAttribute(ItemForgedWeapon.HandRotXAttr);
+                    stack.Attributes.RemoveAttribute(ItemForgedWeapon.HandRotYAttr);
+                    stack.Attributes.RemoveAttribute(ItemForgedWeapon.HandRotZAttr);
+                    stack.Attributes.RemoveAttribute(ItemForgedWeapon.HandFlipXAttr);
+                    stack.Attributes.RemoveAttribute(ItemForgedWeapon.HandFlipYAttr);
                     break;
             }
         }

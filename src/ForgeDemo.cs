@@ -874,7 +874,9 @@ namespace Freeforge
 
             if (slot?.Itemstack?.Collectible == null || !WeaponMeshBuilder.IsForgeItem(slot.Itemstack)) return;
 
-            WeaponPose.SetValue(slot.Itemstack, kind, msg.Axis, msg.Value);
+            // Axis = -1：恢复默认（自由摆放那套做法就是整份删掉，等于回到原版坐标）
+            if (msg.Axis < 0) WeaponPose.ClearValues(slot.Itemstack, kind);
+            else WeaponPose.SetValue(slot.Itemstack, kind, msg.Axis, msg.Value);
             slot.MarkDirty();
 
             // 这里以前每改一步就让那个方块重新生成网格（Target=6）。但网格是我们自己按属性实时画的，

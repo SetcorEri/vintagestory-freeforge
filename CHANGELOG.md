@@ -7,6 +7,21 @@
 
 ## [Unreleased]
 
+## [0.9.18] - 2026-12-24
+
+### Added
+
+- 姿态面板新增「复制 / 粘贴 / 恢复默认」，可以把一把调好的摆放姿态整套套到别的武器上
+- 工具架与书架上的武器现在也能调旋转（RX/RY/RZ），四套摆放（工具架、书架、地面、手持）轴数与自由度一致
+
+### Changed
+
+- 姿态面板的位移与旋转步长改为配置文件里的 `MoveStep` / `TurnStep` 可调，默认仍是 0.05 格 / 5 度
+
+### Fixed
+
+- 修复按住加减号微调时画面会闪回上一步（拖动期间只改本地数值，松手或关面板才落盘）
+
 ## [0.9.17] - 2026-12-24
 
 ### Changed
@@ -1285,7 +1300,9 @@
 
 - modid 由 `mixpack` 改为 `freeforge`；0.1 之前锻造出的刀前缀仍是 `mixpack:`，需新开档或自行替换存档前缀
 
-[Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.16...HEAD
+[Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.18...HEAD
+[0.9.18]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.17...v0.9.18
+[0.9.17]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.16...v0.9.17
 [0.9.16]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.15...v0.9.16
 [0.9.15]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.14...v0.9.15
 [0.9.14]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.13...v0.9.14
