@@ -81,11 +81,13 @@ namespace Freeforge
         {
             public int Side;
             public bool Extend;     // true = 端点外沿延长线切到料边
+            public bool Bounded;    // true = 只切首尾两端点之间，端点以外整片保留
             public float MinX, MaxX;
             public float[] Pts;      // x/z 交替，打包坐标
         }
 
-        private static void AppendCutHistory(ItemStack stack, float[] curve, int side, bool extend, int[] xs, int[] zs)
+        private static void AppendCutHistory(ItemStack stack, float[] curve, int side, bool extend, int[] xs, int[] zs,
+            bool bounded = false)
         {
             if (stack?.Attributes == null || curve == null || curve.Length < 4) return;
 
@@ -95,8 +97,9 @@ namespace Freeforge
 
             int n = curve.Length / 2;
             list.Add(n);
-            // ±2 = 这一刀一直切到料边；±1 = 端点锁死
-            list.Add((side >= 0 ? 1 : -1) * (extend ? 2 : 1));
+            // ±3 = 只切两端点之间；±2 = 这一刀一直切到料边；±1 = 老版按列比 z 的算法
+            int mag = bounded ? 3 : (extend ? 2 : 1);
+            list.Add((side >= 0 ? 1 : -1) * mag);
             list.Add(Math.Min(xs[0], xs[xs.Length - 1]));
             list.Add(Math.Max(xs[0], xs[xs.Length - 1]));
             list.AddRange(curve);
@@ -115,7 +118,9 @@ namespace Freeforge
             {
                 int n = (int)Math.Round(raw[i]);
                 int side = raw[i + 1] >= 0 ? 1 : -1;
-                bool extend = Math.Abs(raw[i + 1]) > 1.5f;
+                int mag = (int)Math.Round(Math.Abs(raw[i + 1]));
+                bool bounded = mag >= 3;
+                bool extend = mag >= 2;
                 float minX = raw[i + 2], maxX = raw[i + 3];
                 i += 4;
                 if (n <= 0 || i + n * 2 > raw.Length) break;
@@ -124,7 +129,7 @@ namespace Freeforge
                 Array.Copy(raw, i, pts, 0, n * 2);
                 i += n * 2;
 
-                res.Add(new CutRec { Side = side, Extend = extend, MinX = minX, MaxX = maxX, Pts = pts });
+                res.Add(new CutRec { Side = side, Extend = extend, Bounded = bounded, MinX = minX, MaxX = maxX, Pts = pts });
             }
             return res;
         }
@@ -929,14 +934,16 @@ namespace Freeforge
             // 那些刀的掩码早就定形了，这里只负责把边缘修直，换算法会把老武器啃掉一块。
             if (!c.Extend) return ColumnSignedDist(c, wx, wz);
 
-            return HalfPlaneSignedDist(c.Pts, c.Side, wx, wz);
+            return HalfPlaneSignedDist(c.Pts, c.Side, wx, wz, c.Bounded);
         }
 
         /// <summary>
-        /// 半平面有符号距离：刀口线无限延长，点落在保留侧为正、磨掉侧为负。
+        /// 半平面有符号距离：点在保留侧为正、磨掉侧为负。
         /// 侧别用最近那一段的叉积定，跟线的斜率、画的方向都无关。
+        /// bounded = true 时只切首尾两端点之间：投影落到端点以外就一律当"保留"，
+        /// 这样刀口不会顺着延长线把端点之外的料一起削掉。
         /// </summary>
-        private static float HalfPlaneSignedDist(float[] p, int side, float wx, float wz)
+        private static float HalfPlaneSignedDist(float[] p, int side, float wx, float wz, bool bounded = false)
         {
             int m = p.Length / 2;
             if (m < 2) return float.MaxValue;
@@ -957,6 +964,12 @@ namespace Freeforge
                 if (d2 < best) { best = d2; bi = i; }
             }
 
+            if (bounded && !InsideSpan(p, wx, wz))
+            {
+                // 端点以外不切：返回正距离（保留）
+                return (float)Math.Sqrt(best);
+            }
+
             float x0 = p[bi * 2], z0 = p[bi * 2 + 1];
             float x1 = p[bi * 2 + 2], z1 = p[bi * 2 + 3];
             float dx = x1 - x0, dz = z1 - z0;
@@ -966,6 +979,22 @@ namespace Freeforge
             bool kept = side > 0 ? cross >= 0f : cross <= 0f;
             float dist = (float)Math.Sqrt(best);
             return kept ? dist : -dist;
+        }
+
+        /// <summary>
+        /// 点是否落在"首尾两点"这段跨度之内（按首尾连线投影算）。
+        /// 修型的一刀只允许在两点之间生效，端点以外整片保留。
+        /// </summary>
+        public static bool InsideSpan(float[] p, float wx, float wz)
+        {
+            if (p == null || p.Length < 4) return false;
+            int last = p.Length - 2;
+            float ax = p[0], az = p[1];
+            float tx = p[last] - ax, tz = p[last + 1] - az;
+            float len2 = tx * tx + tz * tz;
+            if (len2 < 1e-6f) return false;
+            float u = ((wx - ax) * tx + (wz - az) * tz) / len2;
+            return u >= 0f && u <= 1f;
         }
 
         /// <summary>
@@ -1007,6 +1036,8 @@ namespace Freeforge
             float cross = dx * (wz - z0) - dz * (wx - x0);
             float sd = cross / len;                    // 正 = 叉积正侧
             bool kept = c.Side > 0 ? sd >= 0f : sd <= 0f;
+            // 只切两端点之间的刀口：端点以外一律当保留侧（正距离）
+            if (c.Bounded && !InsideSpan(p, wx, wz)) return Math.Abs(sd);
             return kept ? Math.Abs(sd) : -Math.Abs(sd);
         }
 
@@ -1944,7 +1975,7 @@ namespace Freeforge
 
             stack.Attributes.RemoveAttribute(StrokeAttr);
             stack.Attributes[CutPtsAttr] = new FloatArrayAttribute(curve);
-            AppendCutHistory(stack, curve, side, extend, xs, zs);
+            AppendCutHistory(stack, curve, side, extend, xs, zs, true);
             stack.Attributes.SetInt(TrimGrindDoneAttr, 0);
             stack.Attributes.SetInt(BaseSubAttr, baseline);
 
@@ -1972,8 +2003,8 @@ namespace Freeforge
 
         /// <summary>
         /// 一刀的磨除区域（服务端、本地、面板预览共用同一套判定）。
-        /// 一刀 = 沿这条线切开的半平面：线无限延长到料边，线"另一侧"整片磨掉。
-        /// side: +1 = 保留叉积正侧（z 更大那侧）、磨掉另一侧；-1 = 反过来。
+        /// 一刀 = 沿这两个端点之间的那段线切开的区域：只在两点之间的跨度里生效，
+        /// 端点以外（延长线上）的料整片保留。side: +1 = 保留叉积正侧（z 更大那侧）、磨掉另一侧；-1 = 反过来。
         /// </summary>
         public static bool[] ComputeCut(bool[] solid, int w, int h, float[] curve, int[] xs, int[] zs, int side, bool extend = false)
         {
@@ -1984,6 +2015,7 @@ namespace Freeforge
             // 以前按"每一列的轮廓高度 z(x)"比上下，横切的线（x 跨度只有几格）只影响那一小段，
             // 端点以外的列顺着切线跑到料外，于是"线画在料下面、上方那块却只磨掉一小条"。
             // 现在整条线当一个半平面：跟线在哪个方向、多斜都没关系。
+            // 但半平面必须收在两点之间（Bounded），否则延长线会顺着刀口把两头也削掉。
             float minX = float.MaxValue, maxX = float.MinValue;
             int m = curve.Length / 2;
             for (int i = 0; i < m; i++)
@@ -1993,7 +2025,7 @@ namespace Freeforge
                 if (cx > maxX) maxX = cx;
             }
 
-            var rec = new CutRec { Side = side, Extend = true, MinX = minX, MaxX = maxX, Pts = curve };
+            var rec = new CutRec { Side = side, Extend = true, Bounded = true, MinX = minX, MaxX = maxX, Pts = curve };
 
             for (int z = 0; z < h; z++)
             for (int x = 0; x < w; x++)

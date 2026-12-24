@@ -230,8 +230,11 @@ namespace Freeforge
         static void Postfix(BlockEntityAnvil __instance)
         {
             AnvilFreeforge.ResetWorked(__instance);
+            if (!AnvilFreeforge.IsWeaponAnvil(__instance)) return;
+            // 记一条工件厚度层，用来核对"贴底层 1 层薄件敲不动"这类问题
+            AnvilLong.DiagLayers(__instance);
             // 胚料放回武器砧（任意一条胚料配方）都按平滑外观渲染
-            if (AnvilFreeforge.IsWeaponAnvil(__instance) && ForgeDemo.IsBillet(__instance.WorkItemStack))
+            if (ForgeDemo.IsBillet(__instance.WorkItemStack))
             {
                 __instance.WorkItemStack?.Attributes?.SetBool(ThinAnvil.ActiveAttr, true);
             }

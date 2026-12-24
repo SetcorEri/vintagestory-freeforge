@@ -25,9 +25,53 @@ public static class PlaneCut
 
 		public float D;
 
+		/// <summary>
+		/// 这一刀只在两端点之间生效（修型：点两下定的一刀）。
+		/// HasBound = false 时就是原来的"无限平面"，刃口/刃面等其它裁剪一律走这条路。
+		/// </summary>
+		public bool HasBound;
+
+		public float Bx;
+
+		public float Bz;
+
+		public float Ex;
+
+		public float Ez;
+
 		public float Signed(float x, float y, float z)
 		{
 			return Nx * x + Ny * y + Nz * z + D;
+		}
+
+		/// <summary>这块料（x,z）在不在这一刀的跨度里；没设边界就一律算在。</summary>
+		public bool AppliesAt(float x, float z)
+		{
+			if (!HasBound)
+			{
+				return true;
+			}
+			float tx = Ex - Bx;
+			float tz = Ez - Bz;
+			float len2 = tx * tx + tz * tz;
+			if (len2 < 1E-06f)
+			{
+				return true;
+			}
+			float u = ((x - Bx) * tx + (z - Bz) * tz) / len2;
+			return u >= 0f && u <= 1f;
+		}
+
+		/// <summary>把这一刀限在 (x0,z0)-(x1,z1) 这段里（模型空间）。</summary>
+		public Plane BoundedTo(float x0, float z0, float x1, float z1)
+		{
+			Plane result = this;
+			result.HasBound = true;
+			result.Bx = x0;
+			result.Bz = z0;
+			result.Ex = x1;
+			result.Ez = z1;
+			return result;
 		}
 
 		public Plane Flipped()
@@ -266,6 +310,30 @@ public static class PlaneCut
 			for (int i = 0; i < tris.Count; i++)
 			{
 				Tri tri = tris[i];
+				if (plane.HasBound)
+				{
+					// 有边界的一刀：先把三角形按两端点跨度切成"段内 / 段外"，
+					// 段外原样留着（不裁），只给段内那块下刀，切面封盖也自然被端点截断。
+					List<V[]> inside = new List<V[]>(2);
+					List<V[]> outside = new List<V[]>(2);
+					SplitSpan(tri.Pts, plane, inside, outside);
+					for (int q = 0; q < outside.Count; q++)
+					{
+						Tri ot = new Tri { Pts = outside[q], Tex = tri.Tex, Face = tri.Face };
+						if (!IsDegenerate(ot.Pts)) next.Add(ot);
+					}
+					for (int q = 0; q < inside.Count; q++)
+					{
+						List<V> poly2 = new List<V>(inside[q]);
+						List<V> clip2 = ClipOne(poly2, plane, segs);
+						if (clip2 != null && clip2.Count >= 3)
+						{
+							Tri nt2 = new Tri { Pts = clip2.ToArray(), Tex = tri.Tex, Face = tri.Face };
+							if (!IsDegenerate(nt2.Pts)) next.Add(nt2);
+						}
+					}
+					continue;
+				}
 				List<V> poly = new List<V>(tri.Pts);
 				List<V> clipped = ClipOne(poly, plane, segs);
 				if (clipped != null && clipped.Count >= 3)
@@ -514,8 +582,132 @@ public static class PlaneCut
 		return clean;
 	}
 
-	private static V Lerp(V a, V b, float t)
+	/// <summary>
+	/// 把一个凸多边形按"端点跨度"切成段内 / 段外两部分（只处理 X/Z，竖直方向不动）。
+	/// 段内 = 投影落在首尾两点之间；段外 = 两端延长线上的部分，原样保留。
+	/// </summary>
+	private static void SplitSpan(V[] pts, Plane plane, List<V[]> inside, List<V[]> outside)
 	{
+		float tx = plane.Ex - plane.Bx;
+		float tz = plane.Ez - plane.Bz;
+		float len2 = tx * tx + tz * tz;
+		if (len2 < 1E-06f)
+		{
+			inside.Add(pts);
+			return;
+		}
+
+		// 两个边界值：u0 = 离起点的投影（>=0 才算进了跨度），u1 = 离终点的投影（>=0 才算还没出去）
+		int n = pts.Length;
+		float[] v0 = new float[n];
+		float[] v1 = new float[n];
+		for (int i = 0; i < n; i++)
+		{
+			v0[i] = ((pts[i].X - plane.Bx) * tx + (pts[i].Z - plane.Bz) * tz) / len2;
+			v1[i] = 1f - v0[i];
+		}
+
+		// 被起点线切开：起点外侧那段就是"段外"
+		SliceByValues(pts, v0, out List<V> keptStart, out List<V> cutStart);
+		if (cutStart != null)
+		{
+			outside.Add(cutStart.ToArray());
+		}
+		if (keptStart == null)
+		{
+			return;
+		}
+
+		// 起点之内再按终点线切一次：终点外侧那段也是"段外"，中间那段才是段内
+		float[] k0 = new float[keptStart.Count];
+		for (int i = 0; i < keptStart.Count; i++)
+		{
+			k0[i] = 1f - ((keptStart[i].X - plane.Bx) * tx + (keptStart[i].Z - plane.Bz) * tz) / len2;
+		}
+		SliceByValues(keptStart.ToArray(), k0, out List<V> keptEnd, out List<V> cutEnd);
+		if (cutEnd != null)
+		{
+			outside.Add(cutEnd.ToArray());
+		}
+		if (keptEnd != null && keptEnd.Count >= 3)
+		{
+			inside.Add(keptEnd.ToArray());
+		}
+	}
+
+	/// <summary>按每个顶点的符号值裁多边形：kept = 值 &gt;= 0 的那块，cut = 值 &lt; 0 的那块。</summary>
+	private static void SliceByValues(V[] poly, float[] vals, out List<V> kept, out List<V> cut)
+	{
+		kept = SliceBySign(poly, vals, true);
+		cut = SliceBySign(poly, vals, false);
+	}
+
+	private static List<V> SliceBySign(V[] poly, float[] s, bool keepPositive)
+	{
+		int n = poly.Length;
+		int inside = 0;
+		for (int i = 0; i < n; i++)
+		{
+			if (InSide(s[i], keepPositive))
+			{
+				inside++;
+			}
+		}
+		if (inside == 0)
+		{
+			return null;
+		}
+		if (inside == n)
+		{
+			return new List<V>(poly);
+		}
+
+		List<V> result = new List<V>(n + 2);
+		for (int i = 0; i < n; i++)
+		{
+			int j = (i + 1) % n;
+			bool inA = InSide(s[i], keepPositive);
+			bool inB = InSide(s[j], keepPositive);
+			if (inA)
+			{
+				result.Add(poly[i]);
+			}
+			if (inA != inB)
+			{
+				float denom = s[i] - s[j];
+				float t = (Math.Abs(denom) < 1E-12f) ? 0.5f : (s[i] / denom);
+				if (t < 0f)
+				{
+					t = 0f;
+				}
+				else if (t > 1f)
+				{
+					t = 1f;
+				}
+				result.Add(Lerp(poly[i], poly[j], t));
+			}
+		}
+		List<V> clean = new List<V>(result.Count);
+		for (int i = 0; i < result.Count; i++)
+		{
+			if (clean.Count == 0 || Dist2(clean[clean.Count - 1], result[i]) > 1E-14f)
+			{
+				clean.Add(result[i]);
+			}
+		}
+		if (clean.Count > 1 && Dist2(clean[0], clean[clean.Count - 1]) <= 1E-14f)
+		{
+			clean.RemoveAt(clean.Count - 1);
+		}
+		return (clean.Count >= 3) ? clean : null;
+	}
+
+	private static bool InSide(float s, bool keepPositive)
+	{
+		return keepPositive ? (s >= -1E-06f) : (s <= 1E-06f);
+	}
+
+	private static V Lerp(V a, V b, float t)	{
 		return new V
 		{
 			X = a.X + (b.X - a.X) * t,
@@ -550,6 +742,12 @@ public static class PlaneCut
 		if (segs.Count < 3)
 		{
 			return;
+		}
+		if (plane.HasBound)
+		{
+			// 只切两点之间的刀：切面在两端点是"断"的，封盖的圈缺两段竖边。
+			// 把悬空的端点按 (x,z) 配对连起来（正好补在端点那条竖线上），圈就闭合了。
+			CloseOpenEnds(segs);
 		}
 		Dictionary<(int, int, int), List<int>> map = new Dictionary<(int, int, int), List<int>>();
 		for (int i = 0; i < segs.Count; i++)
@@ -627,6 +825,53 @@ public static class PlaneCut
 			}
 			TriangulateCap(outTris, loop, plane, capTextureId, capU0, capV0, capU1, capV1, capUvPeriod);
 		}
+	}
+
+	/// <summary>
+	/// 有边界的一刀封盖时，把悬空的端点配起来补一段（同一 (x,z) 上的上下两点连一条竖边）。
+	/// 位置被这一刀截断的两头就靠这两段竖边封口，不留透视的洞。
+	/// </summary>
+	private static void CloseOpenEnds(List<Seg> segs)
+	{
+		var count = new Dictionary<(int, int, int), int>();
+		for (int i = 0; i < segs.Count; i++)
+		{
+			var ka = Key(segs[i].A);
+			var kb = Key(segs[i].B);
+			if (ka.Equals(kb)) continue;
+			count[ka] = (count.TryGetValue(ka, out int ca) ? ca : 0) + 1;
+			count[kb] = (count.TryGetValue(kb, out int cb) ? cb : 0) + 1;
+		}
+
+		// 悬空点 = 只属于一段的点，按 (x,z) 分组（同一竖线上的上下两点才配得上）
+		var loose = new Dictionary<(int, int), List<V>>();
+		for (int i = 0; i < segs.Count; i++)
+		{
+			for (int e = 0; e < 2; e++)
+			{
+				V v = (e == 0) ? segs[i].A : segs[i].B;
+				if (count[Key(v)] != 1) continue;
+				var key = ((int)Math.Round((double)v.X * 4096.0), (int)Math.Round((double)v.Z * 4096.0));
+				if (!loose.TryGetValue(key, out List<V> l))
+				{
+					l = new List<V>(2);
+					loose[key] = l;
+				}
+				l.Add(v);
+			}
+		}
+
+		var add = new List<Seg>();
+		foreach (var kv in loose)
+		{
+			List<V> l = kv.Value;
+			for (int i = 0; i + 1 < l.Count; i += 2)
+			{
+				if (Math.Abs(l[i].Y - l[i + 1].Y) < 1E-05f) continue;
+				add.Add(new Seg { A = l[i], B = l[i + 1] });
+			}
+		}
+		segs.AddRange(add);
 	}
 
 	private static void TriangulateCap(List<Tri> outTris, List<V> loop, Plane plane, int capTextureId, float capU0, float capV0, float capU1, float capV1, float capUvPeriod)

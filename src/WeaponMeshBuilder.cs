@@ -257,8 +257,12 @@ namespace Freeforge
         {
             if (capi == null || stack == null || voxels == null) return null;
 
+            // 胚料/砧上工件不自动定朝向：它的两头体素数量随敲击随时变，一按"哪头轻"翻转，
+            // 整件就会被 180° 翻过来画（玩家看到的就是"被镜像了"），锤击位置也会跟着镜像错位。
+            // 成品武器仍然按刀柄端定向。
+            bool orient = !IsBillet(stack);
             WeaponGeometry.Packed p = WeaponGeometry.Pack(voxels,
-                stack.Attributes.GetInt(ItemForgedWeapon.FlipAttr, 0), size);
+                stack.Attributes.GetInt(ItemForgedWeapon.FlipAttr, 0), size, orient);
             if (!p.Valid) return null;
 
             // 刀柄：和刀身同一坐标系的独立网格，整体缩放/平移之前并进来
@@ -266,7 +270,7 @@ namespace Freeforge
             bool hasHandle = HandleGeometry.HasHandle(stack);
             HandleGeometry.HXform hx = default;
 
-            MeshData mesh = BuildBlade(capi, stack, voxels, p);
+            MeshData mesh = BuildBlade(capi, stack, voxels, p, true, orient);
             if (mesh == null) return null;
 
             if (hasHandle)
@@ -287,16 +291,16 @@ namespace Freeforge
             mesh.Scale(new Vec3f(0f, 0f, 0f), s, s, s);
             if (!anchorToHand)
             {
-                // 胚料：保持原版坐标，只把"打包时被挪到 0"的那段补回来。
-                // 打包后长度轴、宽度轴都从 0 起，原版网格却是从 minX / minZ 起，
-                // 不补回来手持和物品栏图标就会整体偏移（0.4 的平滑网格同理）。
+                // 胚料：坐标必须和原版体素格 1:1。原版网格是"哪个体素画在哪"的直译，
+                // 所以只补"打包时被挪到 0"的那段。
+                if (p.LengthZ)
+                {
+                    // 长度沿 z 的工件：打包把长度轴换到了 x，不转回来的话画出来是镜像
+                    // （转置是镜像变换，坐标对调的同时必须把四边形绕序反过来，否则面朝里）
+                    SwapXZReverseWinding(mesh);
+                }
                 int[] b = WeaponGeometry.Bounds(voxels);
-                // 打包把长度轴固定到 x；原版网格用的是原始轴向
-                bool lengthZ = (b[5] - b[4]) >= (b[1] - b[0]);
-                float dx = (lengthZ ? b[4] : b[0]) / 16f;
-                float dz = (lengthZ ? b[0] : b[4]) / 16f;
-                // 网格已经按 s 缩放过，补偿的位移也要跟着乘 s，否则放大后整体会偏出去
-                mesh.Translate(dx * s, 0f, dz * s);
+                mesh.Translate(b[0] / 16f * s, 0f, b[4] / 16f * s);
                 return mesh;
             }
 
@@ -325,14 +329,48 @@ namespace Freeforge
         }
 
         /// <summary>
+        /// 把网格里每个顶点的 x 与 z 对调（转置），并把每个四边形的绕序反过来。
+        /// 用于"长度沿 z"的工件：打包阶段把长度轴换到了 x，这里换回原版坐标系，
+        /// 不换就是镜像；换了不反绕序，面就会朝里（看不见）。
+        /// </summary>
+        private static void SwapXZReverseWinding(MeshData mesh)
+        {
+            if (mesh?.xyz == null) return;
+            int verts = mesh.VerticesCount;
+            float[] xyz = mesh.xyz;
+            for (int i = 0; i < verts; i++)
+            {
+                int o = i * 3;
+                float t = xyz[o];
+                xyz[o] = xyz[o + 2];
+                xyz[o + 2] = t;
+            }
+
+            int[] idx = mesh.Indices;
+            if (idx == null) return;
+            int quads = mesh.IndicesCount / 6;
+            for (int q = 0; q < quads; q++)
+            {
+                int o = q * 6;
+                int v0 = idx[o], v1 = idx[o + 1], v2 = idx[o + 2], v3 = idx[o + 5];
+                idx[o] = v0;
+                idx[o + 1] = v3;
+                idx[o + 2] = v2;
+                idx[o + 3] = v0;
+                idx[o + 4] = v2;
+                idx[o + 5] = v1;
+            }
+        }
+
+        /// <summary>
         /// 刀身本体网格（原始打包坐标，未缩放未平移、不含刀柄）：平滑/方块、精修裁切、
         /// 分区旋转、开刃斜面、敲薄全在这一步里生效。手持网格与 3D 预览共用这一份，
         /// 预览看到的就是手上和摆放时真正的样子。
         /// </summary>
         private static MeshData BuildBlade(ICoreClientAPI capi, ItemStack stack, byte[,,] voxels,
-            WeaponGeometry.Packed p, bool clipUnderHandle = true)
+            WeaponGeometry.Packed p, bool clipUnderHandle = true, bool orient = true)
         {
-            MeshData mesh = WeaponGeometry.Build(capi, stack, voxels, ModeOf(stack), SizeFor(stack), clipUnderHandle);
+            MeshData mesh = WeaponGeometry.Build(capi, stack, voxels, ModeOf(stack), SizeFor(stack), clipUnderHandle, orient);
             if (mesh == null) return null;
 
             // 平面切割：方块外观（smooth）那条路在 EmitVoxelBoxes 里已经"先裁后转"处理过了，
@@ -391,7 +429,11 @@ namespace Freeforge
                 {
                     nx = -nx; nz = -nz; d = -d;
                 }
-                planes.Add(new PlaneCut.Plane { Nx = nx, Ny = 0f, Nz = nz, D = d });
+                var pl = new PlaneCut.Plane { Nx = nx, Ny = 0f, Nz = nz, D = d };
+                // 修型的一刀只切两点之间（0.9.24 起存的刀口带 Bounded 标记）；
+                // 老刀口（Extend=true 但没标记）继续按无限平面切到料边，免得已经收过形的武器被改样
+                if (c.Bounded) pl = pl.BoundedTo(x0, z0, x1, z1);
+                planes.Add(pl);
             }
             return planes;
         }

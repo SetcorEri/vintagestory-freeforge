@@ -99,6 +99,16 @@ namespace Freeforge
         /// 保证同一把刀在新旧两条渲染路径下列位一致。
         /// </summary>
         public static Packed Pack(byte[,,] voxels, int flip, float size)
+            => Pack(voxels, flip, size, true);
+
+        /// <param name="orient">
+        /// 是否按"哪头轻哪头是握把"自动定朝向。成品武器要（刀柄端固定在 0），
+        /// 砧上的胚料/工件绝对不能：胚料是毛坯，两头的体素数量随敲击随时变，
+        /// 一旦凑巧变了，整块工件就被 180° 翻过来画 —— 玩家看到的就是"放上去被镜像了"，
+        /// 而且撞出的位置和看到的呈镜像关系，敲起来像反方向。
+        /// 给 false 时保持原网格轴向、不翻转。
+        /// </param>
+        public static Packed Pack(byte[,,] voxels, int flip, float size, bool orient)
         {
             var p = new Packed { Valid = false };
             if (voxels == null) return p;
@@ -111,13 +121,23 @@ namespace Freeforge
             int minX = b[0], maxX = b[1], minY = b[2], maxY = b[3], minZ = b[4], maxZ = b[5];
             if (maxX < 0 || maxZ < 0 || maxY < 0) return p;
 
-            bool lengthZ = (maxZ - minZ) >= (maxX - minX);
+            // 长宽相等时，胚料一律按"长度沿 x"（原版网格就是 x 轴），
+            // 免得同一个工件在两次摆放之间被换成沿 z 打包、看着像转了 90°
+            bool lengthZ = orient ? (maxZ - minZ) >= (maxX - minX) : (maxZ - minZ) > (maxX - minX);
 
             int wMin = EndWeight(voxels, lengthZ, false, minX, maxX, minZ, maxZ);
             int wMax = EndWeight(voxels, lengthZ, true, minX, maxX, minZ, maxZ);
-            bool gripAtMaxEnd = wMax < wMin;
-            if (wMin == wMax) gripAtMaxEnd = false;
-            if (flip != 0) gripAtMaxEnd = !gripAtMaxEnd;
+            bool gripAtMaxEnd;
+            if (!orient)
+            {
+                gripAtMaxEnd = flip != 0;
+            }
+            else
+            {
+                gripAtMaxEnd = wMax < wMin;
+                if (wMin == wMax) gripAtMaxEnd = false;
+                if (flip != 0) gripAtMaxEnd = !gripAtMaxEnd;
+            }
 
             int pLen = lengthZ ? (maxZ - minZ + 1) : (maxX - minX + 1);
             int pWid = lengthZ ? (maxX - minX + 1) : (maxZ - minZ + 1);
@@ -1061,11 +1081,11 @@ namespace Freeforge
 
         /// <summary>同上，但缩放由调用方给定（胚料不是按 forgeSize 缩放的，它一直是 1:1）。</summary>
         public static MeshData Build(ICoreClientAPI capi, ItemStack stack, byte[,,] voxels, string mode, float size,
-            bool clipHandle = true)
+            bool clipHandle = true, bool orient = true)
         {
             var p = Pack(voxels,
                 stack.Attributes.GetInt(ItemForgedWeapon.FlipAttr, 0),
-                size);
+                size, orient);
             if (!p.Valid) return null;
 
             if (mode == ModeSmooth)
@@ -1757,7 +1777,7 @@ namespace Freeforge
                 {
                     float bx = xs / 64f, bz = zs / 64f;
                     for (int k = 0; k < cutPlanes.Count; k++)
-                        if (cutPlanes[k].Signed(bx, 0.625f, bz) < -1e-4f) return false;
+                        if (cutPlanes[k].AppliesAt(bx, bz) && cutPlanes[k].Signed(bx, 0.625f, bz) < -1e-4f) return false;
                 }
                 return true;
             };
@@ -1825,6 +1845,8 @@ namespace Freeforge
                     for (int k = 0; k < cutPlanes.Count; k++)
                     {
                         PlaneCut.Plane pl = cutPlanes[k];
+                        // 只切两点之间的那一刀：这一格不在跨度里就不受影响
+                        if (!pl.AppliesAt((x0 + x1) * 0.5f, (z0 + z1) * 0.5f)) continue;
                         float minS = float.MaxValue, maxS = float.MinValue;
                         for (int cx = 0; cx < 2; cx++)
                         for (int cy = 0; cy < 2; cy++)
@@ -1928,6 +1950,8 @@ namespace Freeforge
                         for (int k = 0; k < cutPlanes.Count; k++)
                         {
                             PlaneCut.Plane pl = cutPlanes[k];
+                            // 只切两点之间的那一刀：这一格不在跨度里就不裁
+                            if (!pl.AppliesAt((bx0 + bx1) * 0.5f, (bz0 + bz1) * 0.5f)) continue;
                             float minS = float.MaxValue;
                             for (int cx = 0; cx < 2; cx++)
                             for (int cy2 = 0; cy2 < 2; cy2++)
@@ -2750,7 +2774,7 @@ namespace Freeforge
                 {
                     cutsEff = new List<WeaponRefine.CutRec>();
                     for (int c2 = 0; c2 < cuts.Count; c2++)
-                        cutsEff.Add(new WeaponRefine.CutRec { Side = -cuts[c2].Side, Extend = cuts[c2].Extend, MinX = cuts[c2].MinX, MaxX = cuts[c2].MaxX, Pts = cuts[c2].Pts });
+                        cutsEff.Add(new WeaponRefine.CutRec { Side = -cuts[c2].Side, Extend = cuts[c2].Extend, Bounded = cuts[c2].Bounded, MinX = cuts[c2].MinX, MaxX = cuts[c2].MaxX, Pts = cuts[c2].Pts });
                     for (int q = 0; q < cellCut.Length; q++)
                         if (cellCut[q] < 1e8f) cellCut[q] = -cellCut[q];
                 }

@@ -7,6 +7,26 @@
 
 ## [Unreleased]
 
+## [0.9.26] - 2026-12-24
+
+### Fixed
+
+- 砧上工件显示偏了半格：胚料放回武器砧后不再整体飞出砧面，锤击位置与看到的金属一致
+- 放回砧上的工件会先摆回锻造起始朝向再开打：形状不再被镜像、不再偏到砧面外，红色配方轮廓和工件重新对齐
+- 「旋转工件」回到原版的样子：绕方块中心转，不再整件甩到隔壁方块上；一格内的工件直接走原版旋转
+
+## [0.9.25] - 2026-12-24
+
+### Fixed
+
+- 精修「修型」的一刀现在只切在点下的两个端点之间：端点以外不再顺着刀口线把两头削掉，切面与轮廓也一起截断
+
+## [0.9.24] - 2026-12-24
+
+### Fixed
+
+- 锻出来的胚料放回武器砧继续锻造时敲不动：贴在最底层的一层薄件现在能正常锤击、把金属往四周铺开（原版逻辑只允许敲非底层）
+
 ## [0.9.23] - 2026-12-24
 
 ### Added
@@ -1355,7 +1375,11 @@
 
 - modid 由 `mixpack` 改为 `freeforge`；0.1 之前锻造出的刀前缀仍是 `mixpack:`，需新开档或自行替换存档前缀
 
-[Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.18...HEAD
+[Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.26...HEAD
+[0.9.26]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.25...v0.9.26
+[0.9.25]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.24...v0.9.25
+[0.9.24]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.23...v0.9.24
+[0.9.23]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.22...v0.9.23
 [0.9.22]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.21...v0.9.22
 [0.9.21]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.20...v0.9.21
 [0.9.20]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.19...v0.9.20

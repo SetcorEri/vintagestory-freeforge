@@ -40,6 +40,32 @@ namespace Freeforge
             return v != null && (v.GetLength(0) > 16 || v.GetLength(2) > 16);
         }
 
+        /// <summary>
+        /// 放砧时留一条记录：工件占了几格、厚度落在哪几层。
+        /// "第二次放上砧敲不动"这类问题全靠这一行判断是不是贴底层（y=0）的 1 层薄件。
+        /// </summary>
+        public static void DiagLayers(BlockEntityAnvil be)
+        {
+            byte[,,] v = be?.Voxels;
+            if (v == null) return;
+            int lx = v.GetLength(0), ly = v.GetLength(1), lz = v.GetLength(2);
+            int minY = int.MaxValue, maxY = -1, count = 0;
+            for (int x = 0; x < lx; x++)
+                for (int y = 0; y < ly; y++)
+                    for (int z = 0; z < lz; z++)
+                    {
+                        if (v[x, y, z] == 0) continue;
+                        count++;
+                        if (y < minY) minY = y;
+                        if (y > maxY) maxY = y;
+                    }
+            if (count == 0) return;
+
+            Diag.Log(be.Api, string.Format("anvil-layers-{0}x{1}x{2}-y{3}-{4}", lx, ly, lz, minY, maxY),
+                string.Format("砧上工件 {0}×{1}×{2}，占 {3} 格，厚度落 y={4}..{5}（最底层是 y=0）",
+                    lx, ly, lz, count, minY, maxY));
+        }
+
         private static bool regenErrLogged;
 
         public static void RegenBoxes(BlockEntityAnvil be)
@@ -53,6 +79,87 @@ namespace Freeforge
                 regenErrLogged = true;
                 be?.Api?.Logger?.Warning("[freeforge] 砧座网格重算失败（后续同类错误不再提示）: {0}", e.Message);
             }
+        }
+
+        /// <summary>
+        /// 把工件摆回"自由锻造"的起始坐标系：长度沿 x、宽度沿 z、各轴从 0 起，尺寸统一成 32×6×16。
+        ///
+        /// 为什么必须做：取下来的工件是把砧上那一整张网格原样存进物品属性的，里面既有
+        /// 玩家"旋转工件"转成沿 z 的朝向，也可能停在加宽那半张（x≥16）上。再次放上砧时
+        /// 原版一句 deserialize 就照搬回来 —— 于是"继续锻造"的起点和第一次"自由锻造"
+        /// 的起点根本不是同一个坐标系：模型沿长度轴转了 90°（看着被镜像）、整件偏到砧外、
+        /// 红色配方轮廓还在规范位置上，敲哪都对不上。
+        /// 这里在放上砧的瞬间统一归位，两个阶段之后走的就是同一套坐标。
+        /// </summary>
+        public static byte[,,] Normalize(byte[,,] v)
+        {
+            if (v == null) return null;
+            int dimX = v.GetLength(0), dimY = v.GetLength(1), dimZ = v.GetLength(2);
+
+            int minX = dimX, maxX = -1, minY = dimY, maxY = -1, minZ = dimZ, maxZ = -1;
+            for (int x = 0; x < dimX; x++)
+                for (int y = 0; y < dimY; y++)
+                    for (int z = 0; z < dimZ; z++)
+                    {
+                        if (v[x, y, z] == 0) continue;
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        if (y < minY) minY = y;
+                        if (y > maxY) maxY = y;
+                        if (z < minZ) minZ = z;
+                        if (z > maxZ) maxZ = z;
+                    }
+            if (maxX < 0) return v;
+
+            // 长度跑到了 z 轴上：绕 Y 轴转 90° 转回来（真旋转，不是镜像，
+            // 所以工件外形保持不变、"旋转工件"转过的那一刀也不会变反手）
+            byte[,,] src = v;
+            int sx, sy, sz;
+            bool turned = (maxZ - minZ) > (maxX - minX);
+            if (turned)
+            {
+                byte[,,] rot = new byte[dimZ, dimY, dimX];
+                for (int x = 0; x < dimX; x++)
+                    for (int y = 0; y < dimY; y++)
+                        for (int z = 0; z < dimZ; z++)
+                        {
+                            byte val = v[x, y, z];
+                            if (val == 0) continue;
+                            rot[z, y, dimX - 1 - x] = val;
+                        }
+                src = rot;
+                sx = dimZ; sy = dimY; sz = dimX;
+                int tMinX = minZ, tMaxX = maxZ, tMinZ = dimX - 1 - maxX, tMaxZ = dimX - 1 - minX;
+                minX = tMinX; maxX = tMaxX; minZ = tMinZ; maxZ = tMaxZ;
+            }
+            else
+            {
+                sx = dimX; sy = dimY; sz = dimZ;
+            }
+
+            // 各轴平移到 0，并塞进标准工作台：短件保持原版 16×6×16（旋转、拾取全走原版），
+            // 超过一格长的工件才撑到 32 格的工作台（要留出横向铺金属的余量）
+            int needX = maxX - minX + 1;
+            int outX = needX > 16 ? Math.Max(LenCells, needX) : 16;
+            int outY = Math.Max(6, maxY - minY + 1);
+            int needZ = maxZ - minZ + 1;
+            int outZ = needZ > 16 ? needZ : 16;
+            byte[,,] dst = new byte[outX, outY, outZ];
+            for (int x = minX; x <= maxX; x++)
+                for (int y = minY; y <= maxY; y++)
+                    for (int z = minZ; z <= maxZ; z++)
+                    {
+                        byte val = src[x, y, z];
+                        if (val == 0) continue;
+                        dst[x - minX, y - minY, z - minZ] = val;
+                    }
+
+            if (turned)
+            {
+                Diag.Log("billet-normalized-turned",
+                    "工件长度原本沿 z，放上砧时已转回沿 x");
+            }
+            return dst;
         }
 
         /// <summary>把新放上来的 16×6×16 工件加宽成 32×6×16，原体素下标不动。</summary>
@@ -237,7 +344,11 @@ namespace Freeforge
             byte[,,] v = be.Voxels;
             int lx = v.GetLength(0), ly = v.GetLength(1), lz = v.GetLength(2);
             if (!In(p, lx, ly, lz)) return;
-            if (v[p.X, p.Y, p.Z] != 1 || p.Y <= 0) return;
+            // 原版这里还有一条「p.Y <= 0 直接返回」，那是为了下面铺开时读 y-1 不越界。
+            // 但本 mod 锻出来的胚料几乎都是 1 层厚、正好贴在最底层（vox-prof 记作 thk=1），
+            // 照原版写就等于整块敲不动 —— 表现就是「第二次放上砧继续锻造，怎么敲都没反应」。
+            // 所以这里只保留"该格不是金属就不动"，把越界的 y-1 改成落在同一层。
+            if (v[p.X, p.Y, p.Z] != 1) return;
 
             int moved = 0;
             for (int i = -1; i <= 1; i++)
@@ -264,8 +375,10 @@ namespace Freeforge
                     if (v[p.X + k, p.Y, p.Z + l] == 1 && free2)
                     {
                         v[p.X + k, p.Y, p.Z + l] = 0;
-                        if (v[p.X + 2 * k, p.Y - 1, p.Z + 2 * l] == 0)
-                            v[p.X + 2 * k, p.Y - 1, p.Z + 2 * l] = 1;
+                        // 贴底层（y=0）时没有下一层可落，就落在同一层
+                        int dropY = p.Y - 1;
+                        if (dropY >= 0 && v[p.X + 2 * k, dropY, p.Z + 2 * l] == 0)
+                            v[p.X + 2 * k, dropY, p.Z + 2 * l] = 1;
                         else
                             v[p.X + 2 * k, p.Y, p.Z + 2 * l] = 1;
                     }
@@ -275,10 +388,14 @@ namespace Freeforge
                     }
                 }
 
-            if (best != null && v[p.X, p.Y, p.Z] == 1)
+            // 贴底层（y=0）只走上面那条"把邻格挤出去"的路：金属往外铺、不减少体素。
+            // 原版那条"整格挪到斜对面"在底层挪完会在原处留个洞，薄刃上会敲出一排孔，
+            // 看着像把刀敲漏了，所以底层不启用。
+            if (best != null && p.Y > 0 && v[p.X, p.Y, p.Z] == 1)
             {
                 v[p.X, p.Y, p.Z] = 0;
-                if (v[best.X, best.Y - 1, best.Z] == 0) v[best.X, best.Y - 1, best.Z] = 1;
+                int dropY = best.Y - 1;
+                if (dropY >= 0 && v[best.X, dropY, best.Z] == 0) v[best.X, dropY, best.Z] = 1;
                 else v[best.X, best.Y, best.Z] = 1;
             }
         }
@@ -420,18 +537,56 @@ namespace Freeforge
             return false;
         }
 
-        /// <summary>工件旋转：尺寸随轴互换，长边跟着换到另一条轴上。</summary>
+        /// <summary>
+        /// 工件旋转：和原版逐格同一条公式 —— 绕**方块中心** (8,8) 转 90°，
+        /// 顺时针 cw： (cx,cz) → (cz, 16-cx)，逆时针 ccw： (cx,cz) → (16-cz, cx)。
+        /// 原版只认 16×6×16，长件转过来必然跨两格，所以按落点范围把网格撑大
+        /// （永不丢金属，也不像以前那样绕 32 格的中线转 —— 那会把工件整件甩到隔壁方块上）。
+        /// </summary>
         public static bool Rotate(BlockEntityAnvil be, bool ccw)
         {
             byte[,,] src = be.Voxels;
             if (src == null) return false;
 
             int a = src.GetLength(0), b = src.GetLength(1), c = src.GetLength(2);
-            byte[,,] dst = new byte[c, b, a];
+
+            // 先算落点，确定要不要平移（负坐标会让下标越界）
+            int minNX = int.MaxValue, maxNX = int.MinValue, minNZ = int.MaxValue, maxNZ = int.MinValue;
+            int count = 0;
             for (int i = 0; i < a; i++)
                 for (int j = 0; j < b; j++)
                     for (int k = 0; k < c; k++)
-                        dst[k, j, i] = ccw ? src[i, j, c - 1 - k] : src[a - 1 - i, j, k];
+                    {
+                        if (src[i, j, k] == 0) continue;
+                        float cx = i + 0.5f, cz = k + 0.5f;
+                        int nx = (int)Math.Round(ccw ? 16f - cz - 0.5f : cz - 0.5f);
+                        int nz = (int)Math.Round(ccw ? cx - 0.5f : 16f - cx - 0.5f);
+                        if (nx < minNX) minNX = nx;
+                        if (nx > maxNX) maxNX = nx;
+                        if (nz < minNZ) minNZ = nz;
+                        if (nz > maxNZ) maxNZ = nz;
+                        count++;
+                    }
+            if (count == 0) return false;
+
+            int shiftX = minNX < 0 ? -minNX : 0;
+            int shiftZ = minNZ < 0 ? -minNZ : 0;
+            int outX = Math.Max(16, maxNX + shiftX + 1);
+            int outZ = Math.Max(16, maxNZ + shiftZ + 1);
+            byte[,,] dst = new byte[outX, b, outZ];
+
+            for (int i = 0; i < a; i++)
+                for (int j = 0; j < b; j++)
+                    for (int k = 0; k < c; k++)
+                    {
+                        byte val = src[i, j, k];
+                        if (val == 0) continue;
+                        float cx = i + 0.5f, cz = k + 0.5f;
+                        int nx = (int)Math.Round(ccw ? 16f - cz - 0.5f : cz - 0.5f) + shiftX;
+                        int nz = (int)Math.Round(ccw ? cx - 0.5f : 16f - cx - 0.5f) + shiftZ;
+                        if (nx < 0 || nx >= outX || nz < 0 || nz >= outZ) continue;
+                        dst[nx, j, nz] = val;
+                    }
 
             be.Voxels = dst;
             be.rotation = (be.rotation + (ccw ? 270 : 90)) % 360;
@@ -455,7 +610,10 @@ namespace Freeforge
 
     // ---------------- Harmony 挂钩 ----------------
 
-    /// <summary>放上工件后把工作台加宽到 32×6×16。</summary>
+    /// <summary>
+    /// 放上工件后统一归位（长度沿 x、各轴从 0 起）+ 把工作台加宽到 32×6×16。
+    /// 归位这一步让"继续锻造"和第一次"自由锻造"从同一个坐标系出发。
+    /// </summary>
     [HarmonyPatch(typeof(BlockEntityAnvil), "TryPut")]
     public class PatchAnvilTryPutWiden
     {
@@ -463,12 +621,20 @@ namespace Freeforge
         {
             if (!AnvilFreeforge.IsWeaponAnvil(__instance)) return;
             byte[,,] v = __instance.Voxels;
-            if (v == null || v.GetLength(0) != 16 || v.GetLength(2) != 16) return;
+            if (v == null) return;
 
-            __instance.Voxels = AnvilLong.Widen(v);
+            byte[,,] norm = AnvilLong.Normalize(v);
+            if (norm == null) return;
+
+            bool changed = !ReferenceEquals(norm, v)
+                || norm.GetLength(0) != v.GetLength(0)
+                || norm.GetLength(1) != v.GetLength(1)
+                || norm.GetLength(2) != v.GetLength(2);
+            __instance.Voxels = norm;
             AnvilLong.RegenBoxes(__instance);
-            __instance.MarkDirty(false, null);
-            __instance.Api?.Logger?.Notification("[freeforge] 武器砧工作台已加长到 {0}×6×16", AnvilLong.LenCells);
+            if (changed) __instance.MarkDirty(false, null);
+            __instance.Api?.Logger?.Notification("[freeforge] 武器砧工作台已归位到 {0}×{1}×{2}",
+                norm.GetLength(0), norm.GetLength(1), norm.GetLength(2));
         }
     }
 
@@ -518,19 +684,9 @@ namespace Freeforge
                     WeaponMeshBuilder.BilletSize, false);
                 if (smooth != null)
                 {
-                    // 按用户要求沿工件长度方向平移 0.5 格
-                    float minX = float.MaxValue, maxX = float.MinValue;
-                    float minZ = float.MaxValue, maxZ = float.MinValue;
-                    float[] xyz = smooth.xyz;
-                    for (int vi = 0; vi < xyz.Length; vi += 3)
-                    {
-                        if (xyz[vi] < minX) minX = xyz[vi];
-                        if (xyz[vi] > maxX) maxX = xyz[vi];
-                        if (xyz[vi + 2] < minZ) minZ = xyz[vi + 2];
-                        if (xyz[vi + 2] > maxZ) maxZ = xyz[vi + 2];
-                    }
-                    if (maxX - minX >= maxZ - minZ) smooth.Translate(-0.5f, 0f, 0f);
-                    else smooth.Translate(0f, 0f, -0.5f);
+                    // 坐标必须和体素格 1:1 对齐：原版 AnvilWorkItemRenderer 只有位移没有旋转也没有缩放，
+                    // 每体素就是 x/16、y 从 0.625 起。这里只要多挪半格，画出来的工件就和
+                    // 选择框/体素格错位 8 格 —— 看着"工件飞到砧外面"，敲的时候也像方向反了。
                     __result = smooth;
                     return false;
                 }

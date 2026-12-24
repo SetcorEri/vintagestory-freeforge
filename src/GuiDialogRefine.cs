@@ -1899,6 +1899,8 @@ else
                         ? WeaponRefine.ZAtXExt(c.Pts, x + 0.5f, out zc, out _)
                         : WeaponRefine.ZAtX(c.Pts, x + 0.5f, out zc);
                     if (!ok) continue;
+                    // 只切两点之间的刀口：这一列的切点落在端点以外就不参与轮廓
+                    if (c.Bounded && !WeaponRefine.InsideSpan(c.Pts, x + 0.5f, zc)) continue;
                     if (c.Side > 0) { if (zc > zBot) zBot = zc; }
                     else { if (zc < zTop) zTop = zc; }
                 }
@@ -2861,8 +2863,8 @@ else
                 if (ix < 0 || iz < 0 || ix >= gw || iz >= gh) return false;
                 if (!src.RawSolidAt(iz * gw + ix)) return false;
                 for (int pi = 0; pi < renderPlanes.Count; pi++)
-                    if (renderPlanes[pi].Signed(xs, 0f, zs) < -1e-4f) return false;
-                if (hasLivePlane && livePlane.Signed(xs, 0f, zs) < -1e-4f) return false;
+                    if (renderPlanes[pi].AppliesAt(xs, zs) && renderPlanes[pi].Signed(xs, 0f, zs) < -1e-4f) return false;
+                if (hasLivePlane && livePlane.AppliesAt(xs, zs) && livePlane.Signed(xs, 0f, zs) < -1e-4f) return false;
                 return true;
             };
             // 开刃：支持多条刃线（每条用各自的开刃侧）；刀尖过渡线挂到离它最近的那条有效刃线上，
@@ -2929,6 +2931,8 @@ else
                     for (int pi = 0; pi < renderPlanes.Count; pi++)
                     {
                         PlaneCut.Plane pl = renderPlanes[pi];
+                        // 只切两点之间的那一刀：这一格不在这刀的跨度里就整格不裁
+                        if (!pl.AppliesAt(bx0 + 0.5f, bz0 + 0.5f)) continue;
                         float minS = float.MaxValue;
                         for (int a = 0; a < 2; a++)
                         for (int b = 0; b < 2; b++)
@@ -2942,7 +2946,7 @@ else
                             pls.Add(pl);
                         }
                     }
-                    if (hasLivePlane)
+                    if (hasLivePlane && livePlane.AppliesAt(bx0 + 0.5f, bz0 + 0.5f))
                     {
                         PlaneCut.Plane pl = livePlane;
                         float minS = float.MaxValue;
@@ -3026,11 +3030,14 @@ else
             AddBoxFace(faces, c, 0, 3, 2, 1, 0f, 0f, -1f);
             AddBoxFace(faces, c, 4, 5, 6, 7, 0f, 0f, 1f);
 
+            float boxCx = (x0 + x1) * 0.5f, boxCz = (z0 + z1) * 0.5f;
             for (int pi = 0; pi < renderPlanes.Count && faces.Count > 0; pi++)
             {
+                // 只切两点之间的那一刀：这个盒子不在这刀跨度里就整块不裁
+                if (!renderPlanes[pi].AppliesAt(boxCx, boxCz)) continue;
                 faces = PlaneClip.ClipPolyhedron(faces, renderPlanes[pi]);
             }
-            if (hasLivePlane && faces.Count > 0)
+            if (hasLivePlane && faces.Count > 0 && livePlane.AppliesAt(boxCx, boxCz))
             {
                 faces = PlaneClip.ClipPolyhedron(faces, livePlane);
             }
@@ -4295,7 +4302,8 @@ else
                 nx = -nx; nz = -nz; d = -d;
             }
             if (float.IsNaN(d) || float.IsInfinity(d)) return false;
-            pl = new PlaneCut.Plane { Nx = nx, Ny = 0f, Nz = nz, D = d };
+            // 修型的一刀只切在这两个点之间：端点以外整片保留，不会顺着延长线把两头削掉
+            pl = new PlaneCut.Plane { Nx = nx, Ny = 0f, Nz = nz, D = d }.BoundedTo(x0, z0, x1, z1);
             return true;
         }
 
@@ -4309,7 +4317,16 @@ else
             {
                 int last = c.Pts.Length - 2;
                 if (TryMakePlane(c.Pts[0], c.Pts[1], c.Pts[last], c.Pts[last + 1], c.Side, out PlaneCut.Plane pl))
+                {
+                    // 老刀口（没带 Bounded 标记）当年就是一直切到料边的，预览也得照样无限延长，
+                    // 否则老武器一开面板外形就跟手持的不一样
+                    if (!c.Bounded)
+                    {
+                        pl.HasBound = false;
+                        pl.Bx = pl.Bz = pl.Ex = pl.Ez = 0f;
+                    }
                     return pl;
+                }
             }
             return new PlaneCut.Plane { Nx = 0f, Ny = 0f, Nz = 0f, D = 1f };
         }
