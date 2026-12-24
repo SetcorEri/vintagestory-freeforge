@@ -430,7 +430,8 @@ namespace Freeforge
                     capTex = mt.atlasTextureId;
                 }
             }
-            catch { }
+            catch (Exception ex) { Diag.Log(capi, "cap-uv", "裁切面取贴图 UV 失败，capTex 保持原值：" + ex.Message); }
+
             MeshData clipped = PlaneCut.ClipMesh(mesh, planes, capTex, capU0, capV0, capU1, capV1, WeaponGeometry.UvPeriodCube);
             if (!planeDiagDone)
             {
@@ -512,7 +513,12 @@ namespace Freeforge
                 TextureAtlasPosition tp = WeaponGeometry.AtlasPosition(capi, stack);
                 if (tp != null) texId = tp.atlasTextureId;
             }
-            catch { }
+            catch (Exception ex)
+            {
+                // 取不到图集坐标就交出一份没有贴图的占位网格（画不出像素），以前这里完全无声
+                Diag.Log(capi, "placeholder-atlas", "占位网格取图集坐标失败：" + ex.Message);
+            }
+
             if (texId <= 0) return m;
 
             m.TextureIds = new[] { texId };

@@ -177,28 +177,6 @@ namespace Freeforge
             return be != null && AnvilFreeforge.IsWeaponAnvil(be);
         }
 
-        /// <summary>
-        /// 整体敲薄：这块料得是烧热的（低于可锻温度敲不动，和砧上锤料一个道理），
-        /// 满足条件就让客户端弹厚度选择框；具体写值在 OnThinMessage 里做。
-        /// </summary>
-        private static bool OnThinStart(ICoreAPI api, ItemStack stack, IPlayer player)
-        {
-            float temp = stack.Collectible.GetTemperature(api.World, stack);
-            float workable = stack.Collectible.Attributes?["workableTemperature"].AsFloat(WorkableTemp) ?? WorkableTemp;
-            if (temp < workable)
-            {
-                if (api.Side == EnumAppSide.Server) Tell(player, Loc.L("err-thin-cold"));
-                return true;
-            }
-
-            if (api.Side == EnumAppSide.Server && player is IServerPlayer sp && ServerApi != null)
-            {
-                ServerApi.Network.GetChannel(ChannelName).SendPacket(
-                    new OpenThinPickerMessage { Current = WeaponGeometry.ThinTargetOf(stack) }, sp);
-            }
-            return true;
-        }
-
         /// <summary>客户端选完厚度：写进这块料自己的属性，顺手切平滑外观并重建网格。</summary>
         private static void OnThinMessage(IServerPlayer player, WeaponThinMessage msg)
         {
@@ -841,7 +819,6 @@ namespace Freeforge
                 .RegisterMessageType(typeof(WeaponSwingMessage))
                 .RegisterMessageType(typeof(OpenSwingPickerMessage))
                 .RegisterMessageType(typeof(WeaponThinMessage))
-                .RegisterMessageType(typeof(OpenThinPickerMessage))
                 .RegisterMessageType(typeof(WeaponSectionMessage))
                 .RegisterMessageType(typeof(OpenRefineUiMessage))
                 .RegisterMessageType(typeof(OpenHandleUiMessage))

@@ -92,15 +92,10 @@ namespace Freeforge
     {
     }
 
-    /// <summary>服务端让客户端弹"整体敲薄"厚度选择框，顺带告诉当前倍率。</summary>
-    [ProtoContract]
-    public class OpenThinPickerMessage : INetworkMessage
-    {
-        [ProtoMember(1)]
-        public float Current { get; set; }
-    }
-
-    /// <summary>玩家选的厚度倍率（1 = 恢复原厚）。</summary>
+    /// <summary>
+    /// 整体设定/恢复厚度。旧的"整体敲薄"选择框已下线（现在敲薄走砧上配方，逐下减薄见 ThinAnvil），
+    /// 这条消息只剩写入逻辑，留着给以后接命令或配方用，所以协议类型保留注册。
+    /// </summary>
     [ProtoContract]
     public class WeaponThinMessage : INetworkMessage
     {
@@ -177,7 +172,6 @@ namespace Freeforge
                 .RegisterMessageType(typeof(WeaponSwingMessage))
                 .RegisterMessageType(typeof(OpenSwingPickerMessage))
                 .RegisterMessageType(typeof(WeaponThinMessage))
-                .RegisterMessageType(typeof(OpenThinPickerMessage))
                 .RegisterMessageType(typeof(WeaponSectionMessage))
                 .RegisterMessageType(typeof(OpenRefineUiMessage))
                 .RegisterMessageType(typeof(OpenHandleUiMessage))
@@ -188,8 +182,7 @@ namespace Freeforge
                 .SetMessageHandler<OpenSwingPickerMessage>(msg => ForgeDemoClient.OpenSwingPicker(api))
                 .SetMessageHandler<OpenRefineUiMessage>(msg => ForgeDemoClient.OpenRefineUi(api))
                 .SetMessageHandler<OpenHandleUiMessage>(msg => ForgeDemoClient.OpenHandleUi(api))
-                .SetMessageHandler<ExportObjMessage>(msg => ForgeDemoClient.ExportObj(api))
-                .SetMessageHandler<OpenThinPickerMessage>(msg => ForgeDemoClient.OpenThinPicker(api, msg?.Current ?? 1f));
+                .SetMessageHandler<ExportObjMessage>(msg => ForgeDemoClient.ExportObj(api));
 
             // 聊天指令一律在服务端注册（CoreModSystem），客户端这里注册的根本不会被调用
 
@@ -269,9 +262,6 @@ namespace Freeforge
         private static GuiDialogSwingPick swingDialog;
         private static int swingOpenRetry;
 
-        private static GuiDialogThinPick thinDialog;
-        private static int thinOpenRetry;
-
         /// <summary>精修面板还开着时（比如弯折记录同步回来），刷新一下状态行上的待锻打数量。</summary>
         public static void RefreshRefineStat()
         {
@@ -279,8 +269,10 @@ namespace Freeforge
             {
                 if (refineDialog != null && refineDialog.IsOpened()) refineDialog.RefreshStat();
             }
-            catch
+            catch (Exception e)
             {
+                // 面板可能正在关闭，刷新失败不该影响同步流程；但要留痕，否则"待锻打数量不更新"查不出来
+                Diag.Log("refine-stat-refresh", "刷新精修状态行失败：" + e.Message);
             }
         }
 
@@ -454,42 +446,6 @@ namespace Freeforge
             {
                 capi.Logger.Warning("[freeforge] 动作选择框打开失败: " + e);
                 capi.ShowChatMessage("动作选择框打开失败：" + e.Message);
-            }
-        }
-        /// <summary>打开"整体敲薄"厚度选择框；手上得是胚料，同步慢的时候等一下重试。</summary>
-        public static void OpenThinPicker(ICoreClientAPI capi, float current)
-        {
-            thinOpenRetry = 6;
-            TryOpenThinPicker(capi, current);
-        }
-
-        private static void TryOpenThinPicker(ICoreClientAPI capi, float current)
-        {
-            ItemStack stack = capi.World?.Player?.InventoryManager?.ActiveHotbarSlot?.Itemstack;
-            if (stack?.Collectible == null || !ForgeDemo.IsBillet(stack))
-            {
-                if (thinOpenRetry-- > 0)
-                {
-                    capi.Event.RegisterCallback(dt => TryOpenThinPicker(capi, current), 150);
-                    return;
-                }
-                capi.ShowChatMessage(Loc.L("err-thin-billet"));
-                return;
-            }
-            if (thinDialog != null && thinDialog.IsOpened()) return;
-
-            try
-            {
-                thinDialog = new GuiDialogThinPick(capi, current, thin =>
-                {
-                    capi.Network.GetChannel(ForgeDemo.ChannelName)
-                        .SendPacket(new WeaponThinMessage { Thin = thin });
-                });
-                thinDialog.TryOpen();
-            }
-            catch (Exception e)
-            {
-                capi.Logger.Warning("[freeforge] 敲薄选择框打开失败: " + e);
             }
         }
     }

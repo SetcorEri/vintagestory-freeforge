@@ -262,7 +262,8 @@ namespace Freeforge
     {
         static void Prefix(BlockEntityToolrack __instance)
         {
-            try { PlacedWeaponRenderer.Track(__instance?.Pos); } catch { }
+            try { PlacedWeaponRenderer.Track(__instance?.Pos); }
+            catch (Exception e) { Diag.Log(__instance?.Api, "track-rack", "登记工具架位置失败，这块上的武器不会自绘：" + e.Message); }
         }
     }
 
@@ -272,7 +273,8 @@ namespace Freeforge
     {
         static void Prefix(BlockEntityDisplay __instance)
         {
-            try { PlacedWeaponRenderer.Track(__instance?.Pos); } catch { }
+            try { PlacedWeaponRenderer.Track(__instance?.Pos); }
+            catch (Exception e) { Diag.Log(__instance?.Api, "track-display", "登记展示方块位置失败，这块上的武器不会自绘：" + e.Message); }
         }
     }
 
@@ -282,7 +284,8 @@ namespace Freeforge
     {
         static void Prefix(BlockEntityGroundStorage __instance)
         {
-            try { PlacedWeaponRenderer.Track(__instance?.Pos); } catch { }
+            try { PlacedWeaponRenderer.Track(__instance?.Pos); }
+            catch (Exception e) { Diag.Log(__instance?.Api, "track-ground", "登记地面摆放位置失败，这块上的武器不会自绘：" + e.Message); }
         }
     }
 }

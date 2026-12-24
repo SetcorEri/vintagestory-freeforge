@@ -105,7 +105,11 @@ namespace Freeforge
                     sentinel = max + 1;
                 }
             }
-            catch { }
+            catch (Exception e)
+            {
+                // 取不到配方表就是拿不到哨兵 id，退回 0（原版行为），但必须留痕，否则"配方窗口不弹"查不出来
+                Diag.Log(beAnvil?.Api, "thin-sentinel", "算敲薄哨兵配方 id 失败，退回 0：" + e.Message);
+            }
             beAnvil.SelectedRecipeId = sentinel;
         }
     }

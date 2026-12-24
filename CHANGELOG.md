@@ -7,6 +7,20 @@
 
 ## [Unreleased]
 
+## [0.9.19] - 2026-12-24
+
+### Changed
+
+- 模组简介更新，补上敲薄、弯折、精修刃线与刀尖、裸柄与裹柄、摆放姿态微调
+
+### Fixed
+
+- 修复部分异常被静默忽略，出问题时没有任何日志线索
+
+### Removed
+
+- 移除已下线功能的残留入口与界面
+
 ## [0.9.18] - 2026-12-24
 
 ### Added
@@ -1301,6 +1315,7 @@
 - modid 由 `mixpack` 改为 `freeforge`；0.1 之前锻造出的刀前缀仍是 `mixpack:`，需新开档或自行替换存档前缀
 
 [Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.18...HEAD
+[0.9.19]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.18...v0.9.19
 [0.9.18]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.17...v0.9.18
 [0.9.17]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.16...v0.9.17
 [0.9.16]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.15...v0.9.16

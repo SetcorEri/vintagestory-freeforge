@@ -372,48 +372,6 @@ namespace Freeforge
         public static byte[,,] GetVoxelsForCommand(ItemStack stack)
             => stack == null ? null : ItemWorkItem.GetVoxels(stack);
 
-        private static int[] Bounds(byte[,,] v)
-        {
-            int dimX = v.GetLength(0), dimY = v.GetLength(1), dimZ = v.GetLength(2);
-            int minX = dimX, maxX = -1, minY = dimY, maxY = -1, minZ = dimZ, maxZ = -1;
-            for (int x = 0; x < dimX; x++)
-            for (int y = 0; y < dimY; y++)
-            for (int z = 0; z < dimZ; z++)
-            {
-                if (v[x, y, z] == 0) continue;
-                if (x < minX) minX = x; if (x > maxX) maxX = x;
-                if (y < minY) minY = y; if (y > maxY) maxY = y;
-                if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
-            }
-            return new[] { minX, maxX, minY, maxY, minZ, maxZ };
-        }
-
-        /// <summary>沿长度轴统计两端两层的实体体素数量，用来判断哪一端是刀柄。</summary>
-        private static int EndWeight(byte[,,] v, bool lengthZ, bool atMaxEnd, int minX, int maxX, int minZ, int maxZ)
-        {
-            int count = 0;
-            int dimY = v.GetLength(1);
-            if (lengthZ)
-            {
-                int from = atMaxEnd ? Math.Max(minZ, maxZ - 1) : minZ;
-                int to = atMaxEnd ? maxZ : Math.Min(maxZ, minZ + 1);
-                for (int z = from; z <= to; z++)
-                for (int x = minX; x <= maxX; x++)
-                for (int y = 0; y < dimY; y++)
-                    if (v[x, y, z] != 0) count++;
-            }
-            else
-            {
-                int from = atMaxEnd ? Math.Max(minX, maxX - 1) : minX;
-                int to = atMaxEnd ? maxX : Math.Min(maxX, minX + 1);
-                for (int x = from; x <= to; x++)
-                for (int z = minZ; z <= maxZ; z++)
-                for (int y = 0; y < dimY; y++)
-                    if (v[x, y, z] != 0) count++;
-            }
-            return count;
-        }
-
 
         #region 数值属性（淬火时写入，读取时兼容老存档）
 
@@ -675,7 +633,7 @@ namespace Freeforge
         /// <summary>明显不是挥砍的动画前缀，抓到了也不改，免得把飞行/走路/待机搞乱。</summary>
         private static readonly string[] skipAnims =
         {
-            "creative", "idle", "walk", "run", "sprint", "sneak", "swim", "climb", "sit", "sleep", "eat", "sleep"
+            "creative", "idle", "walk", "run", "sprint", "sneak", "swim", "climb", "sit", "sleep", "eat"
         };
 
         private static bool IsSwingAnim(string code, ItemStack stack)

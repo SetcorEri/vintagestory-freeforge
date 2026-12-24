@@ -2215,7 +2215,7 @@ namespace Freeforge
                 Diag.Log(capi, "vox-prof-" + (stack?.Collectible?.Code?.Path ?? "?") + "-" + p.Len + "x" + p.Wid,
                     "\n" + sb.ToString());
             }
-            catch { }
+            catch (Exception e) { Diag.Log(capi, "vox-prof-dump-fail", "体素剖面诊断打印失败（只影响诊断输出）：" + e.Message); }
 
             MeshData mesh = new MeshData(4 * faces, 6 * faces, false, true, true, true);
             mesh.XyzFaces = new byte[faces];

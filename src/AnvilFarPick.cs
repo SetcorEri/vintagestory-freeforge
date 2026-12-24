@@ -41,7 +41,8 @@ namespace Freeforge
                 if (t - lastErrorLogMs > 5000)
                 {
                     lastErrorLogMs = t;
-                    try { Api?.Logger?.Warning("[freeforge] 砧外拾取出错: " + e); } catch { }
+                    try { Api?.Logger?.Warning("[freeforge] 砧外拾取出错: " + e); }
+                    catch (Exception) { /* 连日志本身都失败时只能吞：已经在异常处理里，不能再抛回主循环 */ }
                 }
             }
         }
@@ -414,7 +415,8 @@ namespace Freeforge
                 if (t - lastErrorLogMs > 5000)
                 {
                     lastErrorLogMs = t;
-                    try { Api?.Logger?.Warning("[freeforge] 击打补正出错: " + e); } catch { }
+                    try { Api?.Logger?.Warning("[freeforge] 击打补正出错: " + e); }
+                    catch (Exception) { /* 同上：日志失败也不再往外抛 */ }
                 }
             }
         }

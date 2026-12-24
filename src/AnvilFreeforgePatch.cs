@@ -1,3 +1,4 @@
+using System;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
 using Vintagestory.API.Common;
@@ -131,7 +132,8 @@ namespace Freeforge
             var variant = stack?.Collectible?.Variant;
             if (variant != null)
             {
-                try { variant.TryGetValue("metal", out metal); } catch { }
+                try { variant.TryGetValue("metal", out metal); }
+                catch (Exception e) { Diag.Log("variant-metal", "读变体 metal 失败，退回按代码解析：" + e.Message); }
             }
             if (string.IsNullOrEmpty(metal) && stack?.Collectible?.Code != null)
             {
@@ -186,7 +188,8 @@ namespace Freeforge
 
         public static void ClearAnvil(BlockEntityAnvil be)
         {
-            try { ClearWorkSpaceMethod?.Invoke(be, null); } catch { }
+            try { ClearWorkSpaceMethod?.Invoke(be, null); }
+            catch (Exception e) { Diag.Log(be?.Api, "anvil-clearworkspace", "反射调 clearWorkSpace 失败：" + e.Message); }
             be.MarkDirty(false, null);
             be.Api?.World?.BlockAccessor?.MarkBlockDirty(be.Pos, (IPlayer)null);
         }

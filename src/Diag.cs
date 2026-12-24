@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Vintagestory.API.Client;
+using Vintagestory.API.Common;
 
 namespace Freeforge
 {
@@ -16,5 +17,17 @@ namespace Freeforge
             if (!seen.Add(key)) return;
             capi?.Logger?.Notification("[freeforge] 诊断·" + key + "：" + msg);
         }
+
+        /// <summary>服务端或拿不到客户端 api 的地方用这个：自动退到当前能拿到的那个 api。</summary>
+        public static void Log(ICoreAPI api, string key, string msg)
+        {
+            if (!seen.Add(key)) return;
+            (api ?? (ICoreAPI)ForgeDemo.Api ?? ItemForgedWeapon.ClientApi)?
+                .Logger?.Notification("[freeforge] 诊断·" + key + "：" + msg);
+        }
+
+        /// <summary>连 api 参数都没有的静态处（如物品模板里的 getter）用这个。</summary>
+        public static void Log(string key, string msg)
+            => Log((ICoreAPI)ForgeDemo.Api ?? ItemForgedWeapon.ClientApi, key, msg);
     }
 }

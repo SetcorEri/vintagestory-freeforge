@@ -4881,7 +4881,7 @@ else
                     tex = null;
                 }
             }
-            catch { }
+            catch (Exception e) { Diag.Log("refine-preview-dispose", "预览截图纹理释放失败（不影响关闭）：" + e.Message); }
 
             base.Dispose();
         }

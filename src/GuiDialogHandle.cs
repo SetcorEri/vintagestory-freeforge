@@ -240,7 +240,7 @@ namespace Freeforge
                 baseTex = WeaponGeometry.AtlasPosition(capi, stack);
                 if (baseTex != null) edgeTex = WeaponGeometry.EdgeAtlasPosition(capi, stack, baseTex);
             }
-            catch { }
+            catch (Exception e) { Diag.Log(capi, "handle-preview-atlas", "刀柄预览取图集坐标失败，贴图回退：" + e.Message); }
 
             if (mesh != null && mesh.xyz != null && mesh.VerticesCount >= 4)
             {
@@ -1397,7 +1397,7 @@ namespace Freeforge
                     tex = null;
                 }
             }
-            catch { }
+            catch (Exception e) { Diag.Log("handle-preview-dispose", "预览截图纹理释放失败（不影响关闭）：" + e.Message); }
 
             base.Dispose();
         }

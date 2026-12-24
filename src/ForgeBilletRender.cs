@@ -62,7 +62,9 @@ namespace Freeforge
             }
             catch (Exception e)
             {
-                try { __instance.GetType(); } catch { }
+                // 这里以前是一个"什么都不做"的 try：异常被吞掉，铁匠炉上的工件就静静退回方块外形，
+                // 查的时候完全没有线索。改成一次性留痕，退回原版渲染的行为不变。
+                Diag.Log("billet-render", "炉内工件网格替换失败，退回原版：" + e);
                 return true;
             }
         }

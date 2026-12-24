@@ -53,9 +53,8 @@ namespace Freeforge
                 bool chinese = locale.StartsWith("zh", System.StringComparison.OrdinalIgnoreCase);
 
                 info.Name = chinese ? "自由锻造" : "Free Forge";
-                info.Description = chinese
-                    ? "在武器砧上自由锻打，胚料形状就是你敲出来的形状；打磨开刃、组装手柄、命名、淬火成刀。成品保留体素外形，可挂工具架、摆地面、上书架。"
-                    : "Free-form forging on the weapon anvil: the billet keeps the exact shape you hammered. Then sharpen, add a handle, name it and quench it into a weapon that stays voxel-shaped and can hang on a tool rack, lie on the ground or sit on a shelf.";
+                // 说明文字不再在这里覆盖：以前硬编码一份，改 modinfo.json 永远不生效，
+                // 文案还停在"组装手柄"那个版本。现在只有名字按语言切，说明以 modinfo.json 为准。
             }
             catch (System.Exception e)
             {
@@ -409,7 +408,9 @@ namespace Freeforge
             ItemForgedWeapon.HandRotXAttr, ItemForgedWeapon.HandRotYAttr, ItemForgedWeapon.HandRotZAttr,
             ItemForgedWeapon.HandFlipXAttr, ItemForgedWeapon.HandFlipYAttr,
             ItemForgedWeapon.RackXAttr, ItemForgedWeapon.RackYAttr, ItemForgedWeapon.RackZAttr, ItemForgedWeapon.RackScaleAttr,
+            ItemForgedWeapon.RackRotXAttr, ItemForgedWeapon.RackRotYAttr, ItemForgedWeapon.RackRotZAttr,
             ItemForgedWeapon.ShelfXAttr, ItemForgedWeapon.ShelfYAttr, ItemForgedWeapon.ShelfZAttr,
+            ItemForgedWeapon.ShelfRotXAttr, ItemForgedWeapon.ShelfRotYAttr, ItemForgedWeapon.ShelfRotZAttr,
             ItemForgedWeapon.GroundXAttr, ItemForgedWeapon.GroundYAttr, ItemForgedWeapon.GroundZAttr,
             ItemForgedWeapon.GroundOriginAttr,
             ItemForgedWeapon.GroundRotXAttr, ItemForgedWeapon.GroundRotYAttr, ItemForgedWeapon.GroundRotZAttr,

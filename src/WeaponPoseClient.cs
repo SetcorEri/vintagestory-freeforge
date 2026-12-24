@@ -22,7 +22,8 @@ namespace Freeforge
         public override void OnMouseDownOnElement(ICoreClientAPI api, MouseEvent args)
         {
             base.OnMouseDownOnElement(api, args);
-            try { onPress?.Invoke(); } catch { }
+            try { onPress?.Invoke(); }
+            catch (Exception e) { Diag.Log(api, "pose-repeat-press", "姿态按钮按下回调出错：" + e.Message); }
         }
     }
 
@@ -133,7 +134,8 @@ namespace Freeforge
         {
             StopRepeat();
             FlushPose(); // 关界面前把攒着的数值发完，不然最后几下白调
-            try { capi.Event.MouseUp -= GlobalMouseUp; } catch { }
+            try { capi.Event.MouseUp -= GlobalMouseUp; }
+            catch (Exception e) { Diag.Log(capi, "pose-unsub-mouseup", "退订鼠标松开事件失败（连发可能残留）：" + e.Message); }
             if (tickId >= 0)
             {
                 capi.Event.UnregisterGameTickListener(tickId);
