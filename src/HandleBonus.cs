@@ -174,6 +174,18 @@ namespace Freeforge
             return b;
         }
 
+        /// <summary>
+        /// 裹柄用的布色：武器读装柄时记下的 ffHandleWrap；
+        /// 手里那把还没装上去的裹柄物品，布色写在物品代码里，从代码取。裸柄 / 木柄返回 null。
+        /// </summary>
+        public static string WrapColorOf(ItemStack stack)
+        {
+            if (stack == null) return null;
+            string color = stack.Attributes?.GetString(WrapAttr, null);
+            if (!string.IsNullOrEmpty(color)) return color;
+            return WeaponHandleItems.ClothOf(stack);
+        }
+
         /// <summary>装柄：记录刀柄来源并结算增益。调用方负责扣掉副手那把刀柄。</summary>
         public static void Attach(ItemStack weapon, ItemStack handle)
         {

@@ -291,7 +291,7 @@ else
                 {
                     overlay.Selected = (int)mode;
                     overlay.Disabled[0] = shapeLocked;
-                    overlay.Disabled[1] = shapeLocked;
+                    overlay.Disabled[1] = false;   // 精细已下线只留占位，不画"锁住"斜杠
                     overlay.Disabled[2] = false;
                     overlay.Disabled[3] = shapeLocked;
                     overlay.Disabled[4] = false;
@@ -299,7 +299,7 @@ else
 
                 // 页签本身永远可点（未选状态也要能点回来），只有修型打磨后锁住外形类
                 SetTabText(ref btnCut, ref lastCutText, lblCut, false, !shapeLocked);
-                SetTabText(ref btnErase, ref lastEraseText, lblErase, false, !shapeLocked);
+                SetTabText(ref btnErase, ref lastEraseText, lblErase, false, false);   // 占位按钮：常灰、不可点
                 SetTabText(ref btnEdge, ref lastEdgeText, lblEdge, false, true);
                 SetTabText(ref btnSection, ref lastSectionText, lblSection, false, !shapeLocked);
                 SetTabText(ref btnTip, ref lastTipText, lblTip, false, true);
@@ -342,6 +342,9 @@ else
         /// <summary>点页签：同一个再点一次就是取消选中（回到"没选"，模型上左键不做事）。</summary>
         private bool SetMode(RefineMode m)
         {
+            // 精细（擦除）功能已下线，按钮只作占位：吞掉点击，不切模式、不动画布状态
+            if (m == RefineMode.Erase) return true;
+
             // 已经开过刃就不能再改外形了，只能改刃线
             if (shapeLocked && m != RefineMode.Edge && m != RefineMode.Tip)
             {

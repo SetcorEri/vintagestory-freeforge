@@ -87,6 +87,40 @@ namespace Freeforge
         /// <summary>客户端 API，供 IContainedMeshSource 使用（由 ForgeDemoClient 赋值）。</summary>
         public static ICoreClientAPI ClientApi;
 
+        /// <summary>
+        /// 弯折自检：把"数据里到底弯没弯"和"待锻打队列剩几段"打一行日志。
+        /// 手上看着弯、但这里 lab=0 且 pending=0，说明网格是旧缓存，不是数据弯。
+        /// </summary>
+        private static void LogBendState(ICoreClientAPI capi, ItemStack stack)
+        {
+            try
+            {
+                System.Collections.Generic.List<WeaponSections.Sec> secs = WeaponSections.Load(stack);
+                int bent = 0;
+                float maxAbs = 0f;
+                for (int i = 0; i < secs.Count; i++)
+                {
+                    float a = Math.Abs(secs[i].Angle);
+                    if (a > 0.01f) bent++;
+                    if (a > maxAbs) maxAbs = a;
+                }
+                int pending = WeaponBends.PendingCount(stack);
+                int hits = stack.Attributes.GetInt(WeaponBends.HitsAttr, 0);
+                string wood = stack.Attributes.GetString(HandleBonusApi.WoodAttr, null);
+                string wrap = HandleBonusApi.WrapColorOf(stack);
+                string key = "weapon-bend-" + secs.Count + "-" + bent + "-" + pending + "-" + hits
+                             + "-" + (wood ?? "-") + "-" + (wrap ?? "-");
+                Diag.Log(capi, key,
+                    "生效分区 " + secs.Count + " 段（带角度 " + bent + "，最大 " + maxAbs.ToString("0.#")
+                    + "°），待锻打 " + pending + " 段（已敲 " + hits + "），柄木 "
+                    + (wood ?? "无记录") + "，裹布 " + (wrap ?? "无记录"));
+            }
+            catch (System.Exception e)
+            {
+                capi?.Logger?.Debug("[freeforge] 弯折自检失败：" + e.Message);
+            }
+        }
+
         public override void OnBeforeRender(ICoreClientAPI capi, ItemStack itemstack, EnumItemRenderTarget target, ref ItemRenderInfo renderinfo)
         {
             try
@@ -94,6 +128,7 @@ namespace Freeforge
                 if (target == EnumItemRenderTarget.HandTp)
                 {
                     Diag.Log(capi, "weapon-hand", "成品武器手持首帧");
+                    LogBendState(capi, itemstack);
                     // 被钳子夹着（副手钳子 + 这件烧红）：变换由原版渲染器用 onTongTransform 覆盖，
                     // 这边只能保证网格是"原版物品坐标"那一份，塞手持变换等于白改
                     if (WeaponPose.Cfg.TongPose && WeaponMeshBuilder.IsTonged(capi, itemstack))

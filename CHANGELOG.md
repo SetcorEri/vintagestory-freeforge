@@ -7,6 +7,21 @@
 
 ## [Unreleased]
 
+## [0.9.15] - 2026-12-24
+
+### Added
+
+- 新增 `/freeforge bend` 查看手上这把的分区与待锻打状态，`/freeforge bend clear` 退回直料
+
+### Changed
+
+- 精修面板下线「精细模式」功能，页签保留为占位
+
+### Fixed
+
+- 修复裹柄布条一律显示黑色，改为按所缠布料显示对应布纹
+- 修复未锻打的弯折记录会影响成品外观，现在必须锤够次数生效后才显示
+
 ## [0.9.14] - 2026-12-24
 
 ### Fixed
@@ -1250,7 +1265,8 @@
 
 - modid 由 `mixpack` 改为 `freeforge`；0.1 之前锻造出的刀前缀仍是 `mixpack:`，需新开档或自行替换存档前缀
 
-[Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.14...HEAD
+[Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.15...HEAD
+[0.9.15]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.14...v0.9.15
 [0.9.14]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.13...v0.9.14
 [0.9.13]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.12...v0.9.13
 [0.9.12]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.11...v0.9.12

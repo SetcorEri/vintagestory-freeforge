@@ -169,8 +169,10 @@ namespace Freeforge
         {
             if (stack?.Attributes == null || sections == null || sections.Count == 0) return;
             List<WeaponSections.Sec[]> queue = LoadQueue(stack);
-            if (queue.Count == 0) stack.Attributes.SetInt(HitsAttr, 0);
             queue.Add(SnapshotOf(sections));
+            // 新记录从零开始数锤：绝不能继承上一段弯折已经敲过的下数，
+            // 否则刚记完一放上砧第一锤就直接生效（表现就是"没锻打也弯了"）
+            stack.Attributes.SetInt(HitsAttr, 0);
             SaveQueue(stack, queue);
         }
 
@@ -179,12 +181,15 @@ namespace Freeforge
         {
             if (stack?.Attributes == null || snapshots == null || snapshots.Count == 0) return;
             List<WeaponSections.Sec[]> queue = LoadQueue(stack);
-            if (queue.Count == 0) stack.Attributes.SetInt(HitsAttr, 0);
+            int before = queue.Count;
             for (int i = 0; i < snapshots.Count; i++)
             {
                 if (snapshots[i] == null || snapshots[i].Length == 0) continue;
                 queue.Add(ToList(snapshots[i]).ToArray());
             }
+            if (queue.Count == before) return;
+            // 同上：新排进来的弯折要从零开始锤
+            stack.Attributes.SetInt(HitsAttr, 0);
             SaveQueue(stack, queue);
         }
 
@@ -250,6 +255,8 @@ namespace Freeforge
                 if (queue.Count > 0) ws.Attributes.SetInt(HitsAttr, 0);
                 WeaponMeshBuilder.BumpGeometryRevision(ws);
                 ForgeDemo.Tell(player, Loc.L("msg-bend-forged", queue.Count));
+                be.Api.Logger.Notification("[freeforge] 弯折已锻打生效（剩余 {0} 段）：{1}",
+                    queue.Count, ws.Collectible?.Code);
             }
             else
             {

@@ -220,6 +220,12 @@ namespace Freeforge
                     .RequiresPlayer()
                     .HandleWith(OnMask)
                 .EndSubCommand()
+                .BeginSubCommand("bend")
+                    .WithDescription("看手上这把的弯折状态：不带参数打印分区/角度/待锻打队列，bend clear 退回直料")
+                    .RequiresPlayer()
+                    .WithArgs(api.ChatCommands.Parsers.OptionalWord("action"))
+                    .HandleWith(OnBend)
+                .EndSubCommand()
                 .BeginSubCommand("geom")
                     .WithDescription(Loc.L("cmd-geom-desc"))
                     .WithAdditionalInformation(Loc.L("cmd-geom-info"))
@@ -513,6 +519,58 @@ namespace Freeforge
             slot.MarkDirty();
 
             return TextCommandResult.Success(ItemForgedWeapon.Describe(slot.Itemstack));
+        }
+
+        /// <summary>
+        /// 弯折状态查询 / 清理：
+        ///   /freeforge bend          打印手上这把"生效分区几段、几段带角度、最大角度、待锻打几段、已敲几下"
+        ///   /freeforge bend clear    清掉待锻打队列 + 已生效分区，这把外形退回直料
+        /// 用来分辨"手上看着弯"到底是数据真弯了，还是网格缓存/旧存档带进来的。
+        /// </summary>
+        private TextCommandResult OnBend(TextCommandCallingArgs args)
+        {
+            ItemSlot slot = HeldForgeItem(args, out TextCommandResult err);
+            if (err != null) return err;
+
+            ItemStack stack = slot.Itemstack;
+            if (stack?.Attributes == null) return TextCommandResult.Error(Loc.L("err-hold-geom"));
+
+            string action = (args[0] as string)?.Trim().ToLowerInvariant();
+            if (action == "clear")
+            {
+                WeaponBends.ClearPending(stack);
+                WeaponSections.Save(stack, null);
+                WeaponMeshBuilder.BumpGeometryRevision(stack);
+                slot.MarkDirty();
+                return TextCommandResult.Success("已清掉未锻打的弯折记录与已生效分区，这件退回直料外形");
+            }
+
+            var sb = new System.Text.StringBuilder();
+            List<WeaponSections.Sec> secs = WeaponSections.Load(stack);
+            int bent = 0;
+            float maxAbs = 0f;
+            for (int i = 0; i < secs.Count; i++)
+            {
+                float a = Math.Abs(secs[i].Angle);
+                if (a > 0.01f) bent++;
+                if (a > maxAbs) maxAbs = a;
+            }
+
+            int pending = WeaponBends.PendingCount(stack);
+            int hits = stack.Attributes.GetInt(WeaponBends.HitsAttr, 0);
+            sb.AppendLine(string.Format("生效分区 {0} 段，其中带角度 {1} 段，最大 {2:0.#}°；待锻打 {3} 段，已敲 {4}/{5} 下",
+                secs.Count, bent, maxAbs, pending, hits, WeaponBends.HitsPerBend));
+
+            int show = Math.Min(secs.Count, 8);
+            for (int i = 0; i < show; i++)
+            {
+                WeaponSections.Sec s = secs[i];
+                sb.AppendLine(string.Format("  #{0} x{1}~{2} z{3}~{4} 角度{5:0.#}° 位移({6:0.#},{7:0.#}) 父{8}",
+                    i, s.X0, s.X1, s.Z0, s.Z1, s.Angle, s.OffX, s.OffZ, s.Parent));
+            }
+            if (secs.Count > show) sb.AppendLine("  …共 " + secs.Count + " 段");
+
+            return TextCommandResult.Success(sb.ToString());
         }
 
         /// <summary>打印手上这把武器的三个数值，用来核对数值表跑通没有。</summary>

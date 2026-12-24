@@ -627,6 +627,26 @@ namespace Freeforge
             string name = billet.Attributes.GetString(KName, null);
             if (!string.IsNullOrEmpty(name)) weapon.Attributes.SetString("customName", name);
 
+            // 成品只认"已经锻打生效"的分区外形；还没上砧锤够次数的弯折记录一律丢掉，
+            // 否则玩家只是记了计划、没锻打，成刀也照样是弯的
+            int pending = WeaponBends.PendingCount(billet);
+            WeaponBends.ClearPending(weapon);
+            WeaponBends.ClearPending(billet);
+            if (pending > 0)
+            {
+                world?.Logger?.Notification("[freeforge] 成刀时丢弃了 {0} 段未锻打的弯折记录", pending);
+            }
+            // 胚料上已经锤生效的分区会原样带到成品：如果这把刀看着是弯的，
+            // 这行日志能说明弯是"这块胚料早就锻弯过"，还是别的原因
+            System.Collections.Generic.List<WeaponSections.Sec> kept = WeaponSections.Load(weapon);
+            int bentNow = 0;
+            for (int i = 0; i < kept.Count; i++) if (Math.Abs(kept[i].Angle) > 0.01f) bentNow++;
+            if (kept.Count > 0)
+            {
+                world?.Logger?.Notification("[freeforge] 成刀继承了胚料的 {0} 段分区（带角度 {1} 段）",
+                    kept.Count, bentNow);
+            }
+
             weapon.Attributes.SetString("weaponMetal", metal);
             weapon.Attributes.SetInt("quenched", 1);
 

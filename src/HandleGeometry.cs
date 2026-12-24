@@ -38,7 +38,8 @@ namespace Freeforge
 
         // 预览用的材质平均色（与 birch 去皮原木 / 黑色亚麻布贴图的均值一致）
         public const int BodyRgb = 0x967E5D;
-        public const int WrapRgb = 0x333333;
+        /// <summary>裹柄布条不额外染色：颜色由布纹贴图自带（以前这里是深灰，贴图再亮也会被压成黑）。</summary>
+        public const int WrapRgb = 0xFFFFFF;
 
         /// <summary>刀柄组装变换：刀柄口沿长度轴的位置 + 上下/前后偏移 + 三个转角（绕刀柄口旋转）+ 上下镜像。</summary>
         public struct HXform
@@ -337,8 +338,10 @@ namespace Freeforge
         {
             if (stack?.Attributes == null) return "d";
             var inv = System.Globalization.CultureInfo.InvariantCulture;
+            // 木种、裹布色、贴图取值版本都要进键：换了刀柄/换了布料必须重建网格，
+            // 否则会一直显示上一把刀柄的贴图（灰布显示成别的颜色就是这么来的）
             return string.Format(inv,
-                "{0:0.###},{1:0.###},{2:0.###},{3:0.###},{4:0.###},{5:0.###},{6},w{7},h{8}",
+                "{0:0.###},{1:0.###},{2:0.###},{3:0.###},{4:0.###},{5:0.###},{6},w{7},h{8},b{9},c{10},v{11}",
                 RawXOf(stack),
                 stack.Attributes.GetFloat(AttrY, 0f),
                 stack.Attributes.GetFloat(AttrZ, 0f),
@@ -347,8 +350,14 @@ namespace Freeforge
                 stack.Attributes.GetFloat(AttrRZ, 0f),
                 stack.Attributes.GetInt(AttrFlip, 0) != 0 ? 1 : 0,
                 HandleBonusApi.IsWrapped(stack) ? 1 : 0,
-                HandleBonusApi.HasHandleData(stack) ? 1 : 0);
+                HandleBonusApi.HasHandleData(stack) ? 1 : 0,
+                stack.Attributes.GetString(HandleBonusApi.WoodAttr, "-") ?? "-",
+                HandleBonusApi.WrapColorOf(stack) ?? "-",
+                TexLogicVersion);
         }
+
+        /// <summary>刀柄贴图取值逻辑的版本号，逻辑一改就要加，好让旧缓存网格强制重建。</summary>
+        public const int TexLogicVersion = 2;
 
         public static float XOf(ItemStack stack, WeaponGeometry.Packed p)
             => ClampX(p, RawXOf(stack));
@@ -448,12 +457,29 @@ namespace Freeforge
         private static TextureAtlasPosition BodyTexture(ICoreClientAPI capi, ItemStack stack, TextureAtlasPosition fallback)
         {
             string wood = stack?.Attributes?.GetString(HandleBonusApi.WoodAttr, null);
-            if (!string.IsNullOrEmpty(wood))
-            {
-                TextureAtlasPosition p = ProxyTexture(capi, "handlebody-" + wood.ToLowerInvariant(), null);
-                if (p != null) return p;
-            }
+            string key = string.IsNullOrEmpty(wood) ? "handlebody" : "handlebody-" + wood.ToLowerInvariant();
+            TextureAtlasPosition p = string.IsNullOrEmpty(wood) ? null : ProxyTexture(capi, key, null);
+            Diag.Log(capi, "body-tex-" + key + (p != null ? "-ok" : "-miss"),
+                "柄木=" + (string.IsNullOrEmpty(wood) ? "无记录" : wood) + " 取图=" + key
+                + (p != null ? " 命中" : " 未命中，退回固定柄体图"));
+            if (p != null) return p;
             return ProxyTexture(capi, "handlebody", fallback);
+        }
+
+        /// <summary>
+        /// 裹柄布条的贴图：缠的是什么布就取什么布的布纹（edgeproxy 里按颜色各登记一份），
+        /// 没登记过的布色才退回固定的 wrap 图。裸柄不会走到这里。
+        /// </summary>
+        private static TextureAtlasPosition WrapTexture(ICoreClientAPI capi, ItemStack stack, TextureAtlasPosition fallback)
+        {
+            string cloth = HandleBonusApi.WrapColorOf(stack);
+            string key = string.IsNullOrEmpty(cloth) ? "handlewrap" : "handlewrap-" + cloth.ToLowerInvariant();
+            TextureAtlasPosition p = string.IsNullOrEmpty(cloth) ? null : ProxyTexture(capi, key, null);
+            Diag.Log(capi, "wrap-tex-" + key + (p != null ? "-ok" : "-miss"),
+                "裹布色=" + (string.IsNullOrEmpty(cloth) ? "无记录" : cloth) + " 取图=" + key
+                + (p != null ? " 命中" : " 未命中，退回固定 wrap 图"));
+            if (p != null) return p;
+            return ProxyTexture(capi, "handlewrap", fallback);
         }
 
         private static TextureAtlasPosition ProxyTexture(ICoreClientAPI capi, string key, TextureAtlasPosition fallback)
@@ -493,10 +519,15 @@ namespace Freeforge
                 fallback = new TextureAtlasPosition { x1 = 0f, y1 = 0f, x2 = 1f, y2 = 1f, atlasTextureId = 0 };
             }
             TextureAtlasPosition bodyTex = BodyTexture(capi, stack, fallback);
-            TextureAtlasPosition wrapTex = ProxyTexture(capi, "handlewrap", bodyTex);
+            TextureAtlasPosition wrapTex = WrapTexture(capi, stack, bodyTex);
 
             // 老存档（还没记录刀柄来源）按裹柄显示，保持原来的样子；记了裸柄的就只画柄体
             bool showWrap = !HandleBonusApi.HasHandleData(stack) || HandleBonusApi.IsWrapped(stack);
+            string dbgWood = stack?.Attributes?.GetString(HandleBonusApi.WoodAttr, null);
+            string dbgCloth = HandleBonusApi.WrapColorOf(stack);
+            Diag.Log(capi, "handle-layer-" + (showWrap ? "wrap" : "bare") + "-" + (dbgWood ?? "-") + "-" + (dbgCloth ?? "-"),
+                "刀柄图层=" + (showWrap ? "柄体+裹布" : "只有柄体")
+                + "，柄木=" + (dbgWood ?? "无记录") + "，裹布=" + (dbgCloth ?? "无记录"));
 
             float flipU = 2f / capi.BlockTextureAtlas.Size.Width;
             float flipV = 2f / capi.BlockTextureAtlas.Size.Height;

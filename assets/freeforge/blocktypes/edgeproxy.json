@@ -50,7 +50,22 @@
 		"handlebody-veryaged": { base: "game:block/wood/debarked/veryaged" },
 		"handlebody-veryrotten": { base: "game:block/wood/debarked/veryrotten" },
 		"handlebody-walnut": { base: "game:block/wood/debarked/walnut" },
-		"handlebody-willow": { base: "game:block/wood/debarked/willow" }
+		"handlebody-willow": { base: "game:block/wood/debarked/willow" },
+
+		// 裹柄布纹：缠哪种布就用哪种布的布面，颜色直接来自原版布料贴图（不再统一涂成一片黑）
+		"handlewrap-black": { base: "game:block/cloth/linen/black" },
+		"handlewrap-blue": { base: "game:block/cloth/linen/blue" },
+		"handlewrap-brown": { base: "game:block/cloth/linen/brown" },
+		"handlewrap-gray": { base: "game:block/cloth/linen/gray" },
+		"handlewrap-green": { base: "game:block/cloth/linen/green" },
+		"handlewrap-mordant": { base: "game:block/cloth/linen/mordant" },
+		"handlewrap-orange": { base: "game:block/cloth/linen/orange" },
+		"handlewrap-pink": { base: "game:block/cloth/linen/pink" },
+		"handlewrap-plain": { base: "game:block/cloth/linen/plain" },
+		"handlewrap-purple": { base: "game:block/cloth/linen/purple" },
+		"handlewrap-red": { base: "game:block/cloth/linen/red" },
+		"handlewrap-white": { base: "game:block/cloth/linen/white" },
+		"handlewrap-yellow": { base: "game:block/cloth/linen/yellow" }
 	},
 	sidesolid: { all: false },
 	sideopaque: { all: false },
