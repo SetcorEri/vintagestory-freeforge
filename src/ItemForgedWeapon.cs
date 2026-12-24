@@ -550,7 +550,84 @@ namespace Freeforge
             public readonly Dictionary<string, float> BaseSpeed = new Dictionary<string, float>();
         }
 
-        private static readonly Dictionary<long, SwingState> swings = new Dictionary<long, SwingState>();
+        /// <summary>挥砍状态挂在实体上的一条记录。</summary>
+        private sealed class SwingEntry
+        {
+            /// <summary>对实体的弱引用：实体回收后条目能被扫掉，不会把整个实体吊在内存里。</summary>
+            public readonly WeakReference<EntityAgent> Owner;
+
+            public readonly SwingState State = new SwingState();
+
+            public SwingEntry(EntityAgent owner)
+            {
+                Owner = new WeakReference<EntityAgent>(owner);
+            }
+        }
+
+        /// <summary>
+        /// 按 EntityId 存，取用时比对实体对象本身，Id 被复用就重建（修 P1-1 的串状态）。
+        /// 条目里对实体只持弱引用，并定期扫掉实体已回收的条目（修只增不减的泄漏）。
+        /// </summary>
+        private static readonly Dictionary<long, SwingEntry> swings = new Dictionary<long, SwingEntry>();
+
+        /// <summary>清扫节流计数，避免每次挥砍都遍历字典。</summary>
+        private static int swingsSweepTick;
+
+        /// <summary>
+        /// 连段诊断开关：默认关闭（正式包里不刷日志）。
+        /// 以后再排查攻速/冻结问题，把它改成 40 左右，进游戏攻几刀，日志里就有每刀的记录。
+        /// </summary>
+        private static int diagLeft;
+
+        /// <summary>第几次起手，用来把日志和"第几刀"对上。</summary>
+        private static int swingSeq;
+
+        private static string Join(List<string> list)
+        {
+            if (list == null || list.Count == 0) return "-";
+            return string.Join(",", list);
+        }
+        /// <summary>取这个实体的挥砍状态；Id 被复用时（实体不是同一个对象）直接重建。</summary>
+        private static SwingState StateOf(EntityAgent byEntity)
+        {
+            long id = byEntity.EntityId;
+            if (swings.TryGetValue(id, out SwingEntry entry)
+                && entry.Owner.TryGetTarget(out EntityAgent owner)
+                && ReferenceEquals(owner, byEntity))
+            {
+                return entry.State;
+            }
+
+            if (++swingsSweepTick >= 256) SweepDeadSwings();
+
+            if (diagLeft > 0)
+            {
+                diagLeft--;
+                LogWarn("[freeforge] 诊断·状态重建 id={0} 旧条目={1}", id, entry == null ? "无" : "实体已换");
+            }
+
+            SwingEntry fresh = new SwingEntry(byEntity);
+            swings[id] = fresh;
+            return fresh.State;
+        }
+
+        /// <summary>扫掉实体已被回收的条目，解决原来字典只增不减的泄漏。</summary>
+        private static void SweepDeadSwings()
+        {
+            swingsSweepTick = 0;
+            if (swings.Count <= 32) return;
+
+            List<long> dead = null;
+            foreach (KeyValuePair<long, SwingEntry> kv in swings)
+            {
+                if (kv.Value.Owner.TryGetTarget(out _)) continue;
+                if (dead == null) dead = new List<long>();
+                dead.Add(kv.Key);
+            }
+
+            if (dead == null) return;
+            for (int i = 0; i < dead.Count; i++) swings.Remove(dead[i]);
+        }
 
         /// <summary>异常留痕：只在出错时走 Warning，不是常规日志。</summary>
         private static void LogWarn(string fmt, params object[] args)
@@ -563,8 +640,20 @@ namespace Freeforge
         /// <summary>原版动画行为里的命中冻结字段（CollectibleBehaviorAnimationAuthoritative.HitFreezeMs，public int）。</summary>
         private static System.Reflection.FieldInfo hitFreezeField;
 
-        /// <summary>冻结时间的原值，只记一次，之后都拿它当基准，避免越改越小。</summary>
-        private static int hitFreezeBase = -1;
+        /// <summary>
+        /// 每个 behavior 实例各自的冻结原值。实例是模板级单例（同 code 全服共用），
+        /// 之前用单个静态字段当基准，两种原值不同的武器会互相把对方的值当"原值"记下来。
+        /// 实例数量等于物品模板数，强引用字典不会涨。
+        /// </summary>
+        private static readonly Dictionary<CollectibleBehavior, int> hitFreezeBase =
+            new Dictionary<CollectibleBehavior, int>();
+
+        /// <summary>
+        /// 攻击动画的原版播放速度，按"元代码"记一份。
+        /// 只在第一次见到时拍快照，之后永远用这个原值乘倍率。
+        /// </summary>
+        private static readonly Dictionary<string, float> hitAnimBase =
+            new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>明显不是挥砍的动画前缀，抓到了也不改，免得把飞行/走路/待机搞乱。</summary>
         private static readonly string[] skipAnims =
@@ -597,11 +686,7 @@ namespace Freeforge
             {
                 // 状态按实体复用：BaseSpeed 里记的是"原版自带速度"，跨挥砍保留，
                 // 否则第二刀会把已经被改过的值当成原值，越乘越离谱。
-                if (!swings.TryGetValue(byEntity.EntityId, out SwingState state) || state == null)
-                {
-                    state = new SwingState();
-                    swings[byEntity.EntityId] = state;
-                }
+                SwingState state = StateOf(byEntity);
 
                 if (manager?.ActiveAnimationsByAnimCode != null)
                 {
@@ -613,6 +698,14 @@ namespace Freeforge
                 {
                     for (int i = 0; i < state.Owned.Count; i++) state.Before.Remove(state.Owned[i]);
                 }
+
+                swingSeq++;
+                if (diagLeft > 0)
+                {
+                    diagLeft--;
+                    LogWarn("[freeforge] 诊断·起手 #{0} 快照=[{1}] 已抓=[{2}]",
+                        swingSeq, Join(new List<string>(state.Before ?? new HashSet<string>())), Join(state.Owned));
+                }
             }
 
             base.OnHeldAttackStart(slot, byEntity, blockSel, entitySel, ref handling);
@@ -621,27 +714,60 @@ namespace Freeforge
             if (!StatsTotal(slot?.Itemstack, out _, out _, out float mul)) return;
 
             ScaleHitFreeze(mul);
+
+            // 起手这一步原版已经把攻击动画起起来了，立刻按倍率改一次，
+            // 第一刀就能用到正确速度（以前第一刀往往是靠待命姿势的加速凑出手感的）。
+            ScaleRunningHitAnim(byEntity, mul, swingSeq);
         }
 
         public override bool OnHeldAttackStep(float secondsUsed, ItemSlot slot, EntityAgent byEntity,
             BlockSelection blockSel, EntitySelection entitySel)
         {
             bool keep = base.OnHeldAttackStep(secondsUsed, slot, byEntity, blockSel, entitySel);
-            ApplySwingSpeed(slot?.Itemstack, byEntity);
+
+            ItemStack stack = slot?.Itemstack;
+            if (stack == null || !StatsTotal(stack, out _, out _, out float mul)) return keep;
+
+            // 旧方案从 ActiveAnimationsByAnimCode 里猜挥砍动画，实测抓到的是待命姿势，
+            // 既没加速到刀刃上，还会跟新方案抢同一个 AnimationSpeed，先停用。
+            // ApplySwingSpeed(stack, byEntity, mul);
+
+            // 连段第二、三刀不会走 OnHeldAttackStart，攻击动画每步按当前这把刀的倍率重算。
+            ScaleRunningHitAnim(byEntity, mul, swingSeq);
+
+            // 连段的第二、三刀不会再走 OnHeldAttackStart，冻结时长必须每步跟着当前这把刀重算。
+            // 之前是在收招时写回原值，结果第二刀起冻结回到原版 150ms，把连攻速硬拖慢。
+            ScaleHitFreeze(mul);
+
             return keep;
         }
 
         public override void OnHeldAttackStop(float secondsUsed, ItemSlot slot, EntityAgent byEntity,
             BlockSelection blockSel, EntitySelection entitySel)
         {
-            // 不清空 Owned：下一次起手要用它把"上一刀残留的挥砍动画"从快照里排除掉
+            // 不清空 Owned：下一次起手要用它把"上一刀残留的挥砍动画"从快照里排除掉。
+            // 也不把 HitFreezeMs 写回原值：原版只在连段第一刀调 OnHeldAttackStart，
+            // 收招写回会让第二、三刀的冻结回到原版 150ms，连攻速明显变慢。
             base.OnHeldAttackStop(secondsUsed, slot, byEntity, blockSel, entitySel);
+        }
+
+        /// <summary>找 behavior 上的命中冻结字段，按类型缓存，避免每次挥砍重复反射。</summary>
+        private static System.Reflection.FieldInfo HitFreezeFieldOf(CollectibleBehavior behavior)
+        {
+            Type t = behavior.GetType();
+            if (hitFreezeField != null && hitFreezeField.DeclaringType == t) return hitFreezeField;
+
+            hitFreezeField = t.GetField("HitFreezeMs",
+                System.Reflection.BindingFlags.Public
+                | System.Reflection.BindingFlags.NonPublic
+                | System.Reflection.BindingFlags.Instance);
+            return hitFreezeField;
         }
 
         /// <summary>
         /// 原版命中冻结（HitFreezeMs）是按真实时间算的，跟动画倍率无关。
         /// 快刀一刀本身只有 0.1~0.2 秒，150ms 的冻结会把间隔硬拉回去；
-        /// 这里按倍率缩放冻结时长，下限 30ms，保留打击感。
+        /// 这里按倍率缩放冻结时长，下限 30ms，保留打击感。攻击步每步重算，不做收招写回。
         /// </summary>
         private void ScaleHitFreeze(float mul)
         {
@@ -653,23 +779,29 @@ namespace Freeforge
                 {
                     if (behavior == null) continue;
 
-                    Type t = behavior.GetType();
-                    if (hitFreezeField == null || hitFreezeField.DeclaringType != t)
+                    System.Reflection.FieldInfo field = HitFreezeFieldOf(behavior);
+                    if (field == null || field.FieldType != typeof(int)) continue;
+
+                    int cur = (int)field.GetValue(behavior);
+
+                    // 原值按实例记：同 code 的武器共用这一个 behavior 实例，
+                    // 全局单值基准会让不同倍率的武器把对方的改后值当成"原值"，越改越小。
+                    if (!hitFreezeBase.TryGetValue(behavior, out int @base))
                     {
-                        hitFreezeField = t.GetField("HitFreezeMs",
-                            System.Reflection.BindingFlags.Public
-                            | System.Reflection.BindingFlags.NonPublic
-                            | System.Reflection.BindingFlags.Instance);
+                        @base = cur <= 0 ? 150 : cur;
+                        hitFreezeBase[behavior] = @base;
                     }
 
-                    if (hitFreezeField == null || hitFreezeField.FieldType != typeof(int)) continue;
-
-                    int cur = (int)hitFreezeField.GetValue(behavior);
-                    if (hitFreezeBase < 0) hitFreezeBase = cur <= 0 ? 150 : cur;
-
-                    int want = (int)Math.Round(hitFreezeBase / Math.Max(1f, mul));
+                    int want = (int)Math.Round(@base / Math.Max(1f, mul));
                     if (want < 30) want = 30;
-                    if (cur != want) hitFreezeField.SetValue(behavior, want);
+                    if (cur != want) field.SetValue(behavior, want);
+
+                    if (diagLeft > 0)
+                    {
+                        diagLeft--;
+                        LogWarn("[freeforge] 诊断·命中冻结 原值={0} 倍率={1:0.###} 写入={2} 写入前={3} 行为={4}",
+                            @base, mul, want, cur, behavior.GetType().Name);
+                    }
                     return;
                 }
             }
@@ -679,33 +811,104 @@ namespace Freeforge
             }
         }
 
-        private static void ApplySwingSpeed(ItemStack stack, EntityAgent byEntity)
+        /// <summary>
+        /// 真正管用的挥砍提速：原版玩家动画管理器里有专门记录"当前正在跑的攻击动画"的字段
+        /// （PlayerAnimationManager.lastRunningHeldHitAnimation），原版自己的
+        /// ApplyHeldHitAnimationSpeedMultiplier 也是顺着它去找 AnimationMetaData 的。
+        /// 之前我们从 ActiveAnimationsByAnimCode 里猜哪条是挥砍，实测抓到的只有
+        /// weaponready-fp（持械待命姿势），攻击动画一次都没被提速过——这才是"第二刀起变慢"的病灶。
+        /// 这里直接按元代码定位攻击动画的 AnimationMetaData，按原值×倍率写速度。
+        /// </summary>
+        private static void ScaleRunningHitAnim(EntityAgent byEntity, float mul, int seq)
+        {
+            try
+            {
+                PlayerAnimationManager pam = byEntity?.AnimManager as PlayerAnimationManager;
+                if (pam == null) return;
+
+                string hit = pam.lastRunningHeldHitAnimation;
+                if (string.IsNullOrEmpty(hit)) return;
+                if (pam.ActiveAnimationsByAnimCode == null) return;
+
+                IDictionary<string, AnimationMetaData> metaByCode = byEntity.Properties?.Client?.AnimationsByMetaCode;
+                if (metaByCode == null) return;
+
+                // 原版优先找 "xxx-fp"（第一人称变体），找不到再退回本体码
+                AnimationMetaData meta;
+                if (!metaByCode.TryGetValue(hit + "-fp", out meta)) metaByCode.TryGetValue(hit, out meta);
+                if (meta == null || string.IsNullOrEmpty(meta.Animation)) return;
+
+                AnimationMetaData running;
+                if (!pam.ActiveAnimationsByAnimCode.TryGetValue(meta.Animation, out running) || running == null) return;
+
+                float baseSpeed;
+                if (!hitAnimBase.TryGetValue(hit, out baseSpeed) || baseSpeed <= 0f)
+                {
+                    baseSpeed = running.AnimationSpeed;
+                    if (baseSpeed <= 0f) baseSpeed = 1f;
+                    hitAnimBase[hit] = baseSpeed;
+                }
+
+                float want = baseSpeed * mul;
+                bool changed = Math.Abs(running.AnimationSpeed - want) > 0.001f;
+                if (changed) running.AnimationSpeed = want;
+
+                if (diagLeft > 0)
+                {
+                    diagLeft--;
+                    LogWarn("[freeforge] 诊断·攻击动画 #{0} 码={1} 片段={2} 原值={3:0.###} 倍率={4:0.###} 写入={5:0.###} 回读={6:0.###} 改={7}",
+                        seq, hit, meta.Animation, baseSpeed, mul, want, running.AnimationSpeed, changed);
+                }
+            }
+            catch (Exception e)
+            {
+                LogWarn("[freeforge] 攻击动画提速失败：{0}", e.Message);
+            }
+        }
+
+        /// <summary>
+        /// 攻击步里给挥砍动画提速。倍率由调用方算好传入，避免每帧重复解析属性树。
+        /// </summary>
+        private static void ApplySwingSpeed(ItemStack stack, EntityAgent byEntity, float mul)
         {
             if (byEntity == null) return;
 
             IAnimationManager manager = byEntity.AnimManager;
             if (manager?.ActiveAnimationsByAnimCode == null) return;
-            if (!StatsTotal(stack, out _, out _, out float mul)) return;
 
-            if (!swings.TryGetValue(byEntity.EntityId, out SwingState state) || state == null)
-            {
-                state = new SwingState();
-                swings[byEntity.EntityId] = state;
-            }
+            SwingState state = StateOf(byEntity);
 
             // 起手那会儿拿不到 AnimManager 的情况下没有快照：这里补一张，
             // 只记不碰，避免把走路/待机动画也一并加速。
             if (state.Before == null)
             {
                 state.Before = new HashSet<string>(manager.ActiveAnimationsByAnimCode.Keys);
+                if (diagLeft > 0)
+                {
+                    diagLeft--;
+                    LogWarn("[freeforge] 诊断·补快照 #{0} 快照={1}", swingSeq, Join(new List<string>(state.Before)));
+                }
                 return;
             }
 
+            List<string> skipped = null;
+            List<string> caught = null;
+
             foreach (KeyValuePair<string, AnimationMetaData> kv in manager.ActiveAnimationsByAnimCode)
             {
-                if (state.Before != null && state.Before.Contains(kv.Key)) continue;
                 if (kv.Value == null) continue;
                 if (!IsSwingAnim(kv.Key, stack)) continue;
+
+                // 待命动画不是挥砍片段，别让它占掉诊断预算
+                bool ready = kv.Key.IndexOf("ready", StringComparison.OrdinalIgnoreCase) >= 0;
+
+                if (state.Before.Contains(kv.Key))
+                {
+                    if (!ready && skipped == null) skipped = new List<string>();
+                    if (!ready) skipped.Add(kv.Key + "@" + kv.Value.AnimationSpeed.ToString("0.###"));
+                    continue;
+                }
+                if (ready) continue;
 
                 // 第一次见到这条动画时记下原版自带的播放速度，之后永远拿它当乘法基准
                 if (!state.BaseSpeed.TryGetValue(kv.Key, out float baseSpeed) || baseSpeed <= 0f)
@@ -720,6 +923,18 @@ namespace Freeforge
                 // 只在值不对时才写：每帧无脑赋值会和动画系统抢同一个字段，快刀上会看出卡顿
                 float want = baseSpeed * mul;
                 if (Math.Abs(kv.Value.AnimationSpeed - want) > 0.001f) kv.Value.AnimationSpeed = want;
+
+                if (caught == null) caught = new List<string>();
+                caught.Add(kv.Key + " 基准=" + baseSpeed.ToString("0.###")
+                           + " 写入=" + want.ToString("0.###")
+                           + " 回读=" + kv.Value.AnimationSpeed.ToString("0.###"));
+            }
+
+            if (diagLeft > 0 && (caught != null || skipped != null))
+            {
+                diagLeft--;
+                LogWarn("[freeforge] 诊断·挥砍 #{0} 倍率={1:0.###} 抓到=[{2}] 被快照挡=[{3}] 快照={4}",
+                    swingSeq, mul, Join(caught), Join(skipped), state.Before.Count);
             }
         }
 

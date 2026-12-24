@@ -7,6 +7,14 @@
 
 ## [Unreleased]
 
+## [0.9.16] - 2026-12-24
+
+### Fixed
+
+- 修复高攻速武器连段第二、三刀明显变慢，现在三段连攻速度一致
+- 修复挥砍状态按实体 ID 累积、新生物继承上一任状态导致第一刀异常
+- 修复命中冻结改到共享的原版行为实例，调一把刀会连带改变同款武器手感
+
 ## [0.9.15] - 2026-12-24
 
 ### Added
@@ -1265,7 +1273,8 @@
 
 - modid 由 `mixpack` 改为 `freeforge`；0.1 之前锻造出的刀前缀仍是 `mixpack:`，需新开档或自行替换存档前缀
 
-[Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.15...HEAD
+[Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.16...HEAD
+[0.9.16]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.15...v0.9.16
 [0.9.15]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.14...v0.9.15
 [0.9.14]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.13...v0.9.14
 [0.9.13]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.12...v0.9.13
