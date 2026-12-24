@@ -7,6 +7,16 @@
 
 ## [Unreleased]
 
+## [0.9.21] - 2026-12-24
+
+### Added
+
+- 装柄预览支持中键拖动平移视野（与精修面板同一操作、同一实现），长胚料可以把要看的那一段拖到中间
+
+### Changed
+
+- 装柄预览的三轴箭头加长、旋转环收小并让箭头尖端优先命中，点轴不再被旁边的旋转环抢走
+
 ## [0.9.20] - 2026-12-24
 
 ### Fixed
@@ -1323,6 +1333,7 @@
 - modid 由 `mixpack` 改为 `freeforge`；0.1 之前锻造出的刀前缀仍是 `mixpack:`，需新开档或自行替换存档前缀
 
 [Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.18...HEAD
+[0.9.21]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.20...v0.9.21
 [0.9.20]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.19...v0.9.20
 [0.9.19]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.18...v0.9.19
 [0.9.18]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.17...v0.9.18

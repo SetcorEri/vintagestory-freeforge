@@ -168,11 +168,17 @@ namespace Freeforge
         // 相机
         private float yaw = DefaultYaw, pitch = DefaultPitch, zoom = 1f;
         private float cosY, sinY, cosP, sinP, pscale, mcx, mcy, mcz;
+        /// <summary>
+        /// 平移视角（缓冲像素），中键拖动改它。和精修面板用同一套写法：
+        /// Project 里加、ScreenRay 里减，两边口径一致，以后合并预览内核时是同一份实现。
+        /// </summary>
+        private float panX, panY;
 
         // 交互
         private int lastX, lastY, downX, downY;
         private bool orbiting, orbitMoved;
         private bool leftDown, leftOnHandle, leftMoved;
+        private bool panning;
         private HandleGeometry.HXform grabXf;
         private float grabPX, grabPY, grabPZ, grabNx, grabNy, grabNz;
 
@@ -588,8 +594,8 @@ namespace Freeforge
             float rrz = dx * sinY + dz * cosY;
             float rry = dy * cosP + rrz * sinP;
             float ddz = -dy * sinP + rrz * cosP;
-            sx = BW * 0.5f + rrx * pscale;
-            sy = BH * 0.5f - rry * pscale;
+            sx = BW * 0.5f + rrx * pscale + panX;
+            sy = BH * 0.5f - rry * pscale + panY;
             d = ddz;
         }
 
@@ -698,11 +704,12 @@ namespace Freeforge
         // ---------------- 建模软件式把手（多方向平移 + 双轴平面块 + 旋转环） ----------------
 
         private const float GizScale = BW / 754f;      // 屏幕像素 → 缓冲像素（预览显示宽 = 760 - 2*3）
-        private const float GizLenPx = 50f;            // 箭头长（屏幕像素）
-        private const float GizRingPx = 34f;           // 旋转环半径（屏幕像素）
-        private const float GizPickPx = 9f;           // 抓取热区半径（屏幕像素）
-        private const float GizConePx = 16f;           // 箭头锥头长（屏幕像素）
-        private const float GizConeRadPx = 6f;       // 箭头锥头半宽（屏幕像素）
+        // 箭头要够长：以前 50px，旋转环半径 34px，箭头几乎整根埋在环里，长短柄都很难点中
+        private const float GizLenPx = 78f;            // 箭头长（屏幕像素）
+        private const float GizRingPx = 42f;           // 旋转环半径（屏幕像素）
+        private const float GizPickPx = 10f;           // 抓取热区半径（屏幕像素）
+        private const float GizConePx = 20f;           // 箭头锥头长（屏幕像素）
+        private const float GizConeRadPx = 7f;       // 箭头锥头半宽（屏幕像素）
         private const int GizHoverCol = unchecked((int)0xFF55D9FF); // 悬停/拖动高亮青
         private const int GizDarkCol = unchecked((int)0xFF14181C);  // 深色描边
         private static readonly int[] GizAxisCol =
@@ -974,6 +981,15 @@ namespace Freeforge
             float rw = GizRingPx * GizScale / pscale;
             float pick = GizPickPx * GizScale;
 
+            // 0) 锥头优先：箭头尖端现在伸到旋转环外面，点它就该是拖这根轴，
+            //    不再让"穿过那里的旋转环"把命中抢走（这是之前点不中箭头的主因）
+            for (int axis = 0; axis < 3; axis++)
+            {
+                AxisVec(axis, out float cdx, out float cdy, out float cdz);
+                Project(px + cdx * lw, py + cdy * lw, pz + cdz * lw, out float tipX, out float tipY, out _);
+                if (DistF(bx, by, tipX, tipY) < (GizConeRadPx + 5f) * GizScale) return axis;
+            }
+
             // 1) 平面块：点在方块内直接命中
             float a0 = 0.22f * lw, b0 = 0.50f * lw;
             float[] offA = { a0, b0, b0, a0 };
@@ -1024,7 +1040,7 @@ namespace Freeforge
             {
                 AxisVec(axis, out float dx, out float dy, out float dz);
                 Project(px + dx * lw, py + dy * lw, pz + dz * lw, out float tx, out float ty, out _);
-                float d = DistToSeg(bx, by, cx, cy, tx, ty) * 0.9f;
+                float d = DistToSeg(bx, by, cx, cy, tx, ty) * 0.8f;
                 if (d < bestD) { bestD = d; best = axis; }
             }
             return best;
@@ -1124,9 +1140,23 @@ namespace Freeforge
         {
             if (!IsPositionInside(args.X, args.Y)) return;
 
+            if (args.Button == EnumMouseButton.Middle)
+            {
+                // 中键拖动 = 平移视图：胚料太长、要看刀柄那一头的时候靠它把目标拖到中间
+                panning = true;
+                orbiting = false;
+                leftDown = false;
+                dragGiz = -1;
+                lastX = args.X;
+                lastY = args.Y;
+                args.Handled = true;
+                return;
+            }
+
             if (args.Button == EnumMouseButton.Right)
             {
                 orbiting = true;
+                panning = false;
                 orbitMoved = false;
                 leftDown = false;
                 dragGiz = -1;
@@ -1192,6 +1222,25 @@ namespace Freeforge
 
         public override void OnMouseMove(ICoreClientAPI api, MouseEvent args)
         {
+            if (panning)
+            {
+                int ddx = args.X - lastX, ddy = args.Y - lastY;
+                lastX = args.X;
+                lastY = args.Y;
+                if (ddx == 0 && ddy == 0) return;
+
+                // 和精修面板逐字同一套：屏幕位移按显示尺寸换算成缓冲像素，直接加在投影偏移上
+                float w = (float)Bounds.OuterWidth - 6f, h = (float)Bounds.OuterHeight - 6f;
+                if (w < 8f) w = 8f;
+                if (h < 8f) h = 8f;
+                panX += ddx * BW / w;
+                panY += ddy * BH / h;
+
+                dirty = true;
+                args.Handled = true;
+                return;
+            }
+
             if (orbiting)
             {
                 int dx = args.X - lastX, dy = args.Y - lastY;
@@ -1264,6 +1313,14 @@ namespace Freeforge
 
         public override void OnMouseUp(ICoreClientAPI api, MouseEvent args)
         {
+            if (panning)
+            {
+                panning = false;
+                args.Handled = true;
+                base.OnMouseUp(api, args);
+                return;
+            }
+
             if (orbiting)
             {
                 orbiting = false;
@@ -1273,6 +1330,7 @@ namespace Freeforge
                     yaw = DefaultYaw;
                     pitch = DefaultPitch;
                     zoom = 1f;
+                    panX = panY = 0f;
                     dirty = true;
                 }
                 args.Handled = true;
@@ -1301,6 +1359,8 @@ namespace Freeforge
             if (d == 0f) return;
 
             zoom *= d > 0f ? 1.1f : 0.9f;
+            // 和精修面板同一档：整段本来就已经按取景算进 pscale，缩放只是微调，
+            // 长胚料看细节靠中键平移，不靠缩得更小
             if (zoom < 0.55f) zoom = 0.55f;
             if (zoom > 2.8f) zoom = 2.8f;
 
@@ -1365,8 +1425,8 @@ namespace Freeforge
         {
             ScreenToBuf(mx, my, out float bx, out float by);
             float ps = pscale < 1e-4f ? 1e-4f : pscale;
-            float vx = (bx - BW * 0.5f) / ps;
-            float vy = (BH * 0.5f - by) / ps;
+            float vx = (bx - BW * 0.5f - panX) / ps;
+            float vy = (BH * 0.5f - by + panY) / ps;
 
             const float Back = -4096f;
             float mox = vx;

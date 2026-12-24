@@ -310,7 +310,7 @@
   "msg-bend-hit": "Bend forging {0}/{1} (first queued bend, {2} queued total)",
   "msg-bend-forged": "A bend has taken effect; {0} queued bend(s) left",
   "ui-handle-title": "Assemble handle · Choose position",
-  "ui-handle-hint": "Drag the handles: arrows move along one axis · squares move on two axes · rings rotate around an axis · Left-drag the handle to move it · Click/drag the blade to set depth · Right-drag to orbit / Right-click to reset view · Wheel to zoom",
+  "ui-handle-hint": "Drag the handles: arrows move along one axis · squares move on two axes · rings rotate around an axis · Left-drag the handle to move it · Click/drag the blade to set depth · Right-drag to orbit / Right-click to reset view · Middle-drag to pan · Wheel to zoom",
   "ui-handle-stat": "Handle mouth X={0:0.##} ({1:0}% inserted) · Offset Y={2:0.##} Z={3:0.##} voxels · Rotation X={4:0}° Y={5:0}° Z={6:0}° · {7}",
   "ui-handle-btn-mirror": "Mirror flip",
         "ui-handle-mirror-yes": "Mirrored",
