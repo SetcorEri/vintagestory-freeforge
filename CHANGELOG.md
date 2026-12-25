@@ -5,6 +5,10 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 本项目遵循 [语义化版本][SemVer]。
 
+> 链接说明：`0.7.14` 及更早的版本当时没有打 tag，标题不带 compare 链接（GitHub 上显示为纯文本）；
+> `0.9.12`、`0.9.13`、`0.9.24`、`0.9.25` 只构建过本地包，同样没有 tag；
+> `[0.7.15]` 指向 releases/tag 而非 compare，因为 `v0.7.14` 这个 tag 不存在。
+
 ## [Unreleased]
 
 ## [0.11.1] - 2026-12-25
@@ -1490,6 +1494,6 @@
 [0.8.2]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.7.15...v0.8.0
+<!-- v0.7.14 及更早没有 tag，0.7.15 只能用 releases/tag，不能改成 compare -->
 [0.7.15]: https://github.com/SetcorEri/vintagestory-freeforge/releases/tag/v0.7.15
 [SemVer]: https://semver.org/lang/zh-CN/
-

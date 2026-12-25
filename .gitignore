@@ -2,17 +2,35 @@
 bin/
 obj/
 dist/
+*.nupkg
 
 # 本地实验与归档，不入库
 wip/
+tmp/
 model/
 备份/
 归档/
 
+# 本地临时文件与发布包副本
+*.zip
+*.7z
+*.patch
+*.orig
+*.rej
+*.bak
+*.log
+*.tmp
+/_*.png
+/_*.py
+/_*.txt
+FreeforgeExport/
+
 # 编辑器 / 系统
 .vs/
+.vscode/
+.idea/
 *.user
 *.suo
-*.tmp
+*.DotSettings.user
 Thumbs.db
 .DS_Store
