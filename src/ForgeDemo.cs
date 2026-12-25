@@ -966,7 +966,6 @@ namespace Freeforge
                 .RegisterMessageType(typeof(OpenSwingPickerMessage))
                 .RegisterMessageType(typeof(WeaponThinMessage))
                 .RegisterMessageType(typeof(WeaponSectionMessage))
-                .RegisterMessageType(typeof(OpenRefineUiMessage))
                 .RegisterMessageType(typeof(OpenHandleUiMessage))
                 .RegisterMessageType(typeof(WeaponHandleMessage))
                 .RegisterMessageType(typeof(ExportObjMessage))
@@ -1173,13 +1172,6 @@ namespace Freeforge
 
             if (stage == StageQuenched) Tell(player, Loc.L("demo-handle-done"));
             else ServerApi?.SendIngameError(player, "freeforge-forge", Loc.L("msg-handle-moved", x));
-        }
-
-        /// <summary>让客户端把精修面板打开（/refineui 与热键都走这里）。</summary>
-        public static void SendOpenRefineUi(IServerPlayer player)
-        {
-            if (player == null || ServerApi == null) return;
-            ServerApi.Network.GetChannel(ChannelName).SendPacket(new OpenRefineUiMessage(), player);
         }
 
         /// <summary>客户端选完动作组：只写手上这一把的属性。</summary>

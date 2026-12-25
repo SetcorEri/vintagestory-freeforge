@@ -7,6 +7,12 @@
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-25
+
+### Removed
+
+- 移除旧精修面板整套界面、打开热键与 /refineui 指令（刃线、弯折、刀尖线交互不再通过旧面板操作），底层刃线、刀尖与弯折算法及数据保持不变
+
 ## [0.10.0] - 2026-12-25
 
 ### Added
@@ -1415,7 +1421,8 @@
 
 - modid 由 `mixpack` 改为 `freeforge`；0.1 之前锻造出的刀前缀仍是 `mixpack:`，需新开档或自行替换存档前缀
 
-[Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.10.1...HEAD
+[0.10.1]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.27...v0.10.0
 [0.9.27]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.26...v0.9.27
 [0.9.26]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.25...v0.9.26

@@ -117,18 +117,6 @@ namespace Freeforge
             CuttingTable.InitServer(api);
             LoadedFeatures.Add("feature-cuttingtable");
 
-            // 聊天指令一律由服务端收（客户端注册的 /refineui 根本不会被调用），
-            // 所以这里接一下，再发消息让客户端把面板打开
-            api.ChatCommands.Create("refineui")
-                .WithDescription("打开精修面板（手持胚料时）")
-                .RequiresPrivilege(Privilege.chat)
-                .RequiresPlayer()
-                .HandleWith(args =>
-                {
-                    if (args.Caller.Player is IServerPlayer sp) ForgeDemo.SendOpenRefineUi(sp);
-                    return TextCommandResult.Success();
-                });
-
             api.ChatCommands.Create("handleui")
                 .WithDescription("打开刀柄组装位置 3D 预览（手持已淬火/已装柄胚料时）")
                 .RequiresPrivilege(Privilege.chat)
