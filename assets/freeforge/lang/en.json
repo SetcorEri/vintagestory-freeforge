@@ -270,7 +270,7 @@
   "err-refine-smooth": "Switch this billet to the smooth appearance first (/freeforge geom smooth)",
   "err-refine-empty-paint": "Nothing painted yet: hold the left button and drag over the cells you want ground off",
   
-  "err-refine-stage": "This blank has already been shaped on the grindstone (or is further along); the outline can no longer be changed.",
+  "err-refine-stage": "This blank has already been quenched (or is further along); the outline can no longer be changed.",
   "err-refine-hot": "The blank is still hot ({0:0} °C); let it cool below {1:0} °C first.",
   "err-refine-toolong": "This blank is too long ({0}x{1} cells) for the refine panel; forge it shorter first.","err-refine-line": "Left-click twice first to define the cut line",
   "ui-refine-title": "Refine - one cut",
@@ -362,6 +362,27 @@
   "err-stake-need-hammer": "Hold a hammer in your main hand to work a workpiece on the stake anvil.",
   "err-stake-cold": "The workpiece is too cold. Heat it to a workable temperature (need {0}°, currently {1}°).",
   "err-stake-not-billet": "The workpiece on the stake anvil has no usable voxel shape.",
-  "msg-stake-bent": "Bends {1}° every {0} hits; this bend is now {2}° down"
+  "msg-stake-bent": "Bends {1}° every {0} hits; this bend is now {2}° down",
+
+  "item-cuttingmat": "Cutting mat",
+  "item-carvingknife": "Carving knife",
+  "itemdesc-carvingknife": "Scribe trim lines on a workpiece at a cutting table.<br>Right-click several times: place polyline points; Left-click: click the side to keep; Z: undo one step.<br>Then hold right-click on a grindstone with the workpiece to grind away the removed volume over time.",
+  "block-cuttingtable-*": "Cutting table",
+  "blockdesc-cuttingtable-*": "A wooden table with a cutting mat. Put a billet on it, scribe with the carving knife and grind it off on a grindstone to shape it before quenching.",
+  "hotkey-cutundo": "Cutting table: undo one step",
+  "err-cuttable-layflat": "The workpiece is standing on edge; lay it flat with the hammer (right-click) first.",
+  "err-cuttable-miss": "Aim at solid material of the workpiece.",
+  "err-cuttable-too-many": "A polyline can have at most {0} points; left-click to choose the keep side or press Z to undo.",
+  "err-cuttable-need-line": "Place at least two endpoints (one line) before choosing the keep side.",
+  "err-cuttable-keep-side": "Left-click on one side of the polyline (not exactly on the line); the side you click is kept.",
+  "err-cuttable-busy-line": "You cannot rotate the workpiece while drawing; left-click to commit the line or press Z to undo.",
+  "err-cuttable-take-work-first": "Take the workpiece off the cutting table first (empty-hand right-click or Shift+right-click).",
+  "err-refine-line": "That line has zero length, cancelled.",
+  "err-refine-face-used": "Those cells are already scribed from the other face; each voxel may only be scribed on one face.",
+  "msg-cuttable-cut-ok": "Line done: {0} segment(s), about {2} voxels removed, hold the grindstone for about {1}s.",
+  "msg-cuttable-nothing-undo": "Nothing left to undo.",
+  "msg-cuttable-undone": "Undid the last step.",
+  "msg-trim-grind-start": "Hold right-click to grind: {0} segment(s) left, about {1}s. Release to pause.",
+  "msg-trim-grind-step": "Segment ground: {0} left, about {1}s."
 }
 

@@ -7,6 +7,31 @@
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-25
+
+### Added
+
+- 新物品「切割垫」与「刻刀」：切割垫右键木桌（含大理石桌、陈旧木桌）变成切割台，空手右键取回切割垫
+- 切割台沉浸式修型：工件放上台面显示网格辅助线，可拖动、旋转工件；刻刀按柳叶刀方式多点折线划线并选择保留侧
+- 划过的刀口在工件表面以橙线标出，砂轮按磨除体积计时磨掉多余材料，淬火前可反复修型
+- 刻刀与切割垫已加入创造模式物品栏
+
+### Changed
+
+- 修型改为直接在切割台上操作，精修面板「修型」页签下线
+
+### Removed
+
+- 移除修型打磨 30% 的磨除上限，仅淬火后锁定外形
+
+### Fixed
+
+- 划线可点在工件外的台面上，切出的外形不再残留边角
+- 多点折线切割的成品外形与划线一致
+- 打磨后的工件表面明暗一致
+- 打磨速度过快的数值错误
+- 复制胚料后，未划线的胚料弯折时不再显示成另一件胚料的划线切型
+
 ## [0.9.27] - 2026-12-25
 
 ### Added
@@ -1390,7 +1415,8 @@
 
 - modid 由 `mixpack` 改为 `freeforge`；0.1 之前锻造出的刀前缀仍是 `mixpack:`，需新开档或自行替换存档前缀
 
-[Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.27...HEAD
+[Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.27...v0.10.0
 [0.9.27]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.26...v0.9.27
 [0.9.26]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.25...v0.9.26
 [0.9.25]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.24...v0.9.25

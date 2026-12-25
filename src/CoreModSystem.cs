@@ -28,6 +28,12 @@ namespace Freeforge
             api.RegisterBlockClass("BlockForgeStake", typeof(BlockForgeStake));
             api.RegisterBlockEntityClass("BlockEntityForgeStake", typeof(BlockEntityForgeStake));
 
+            // 切割台（木桌 + 切割垫）与刻刀：淬火前沉浸式修型
+            api.RegisterBlockClass("BlockCuttingTable", typeof(BlockCuttingTable));
+            api.RegisterBlockEntityClass("BlockEntityCuttingTable", typeof(BlockEntityCuttingTable));
+            api.RegisterItemClass("ItemCuttingMat", typeof(ItemCuttingMat));
+            api.RegisterItemClass("ItemCarvingKnife", typeof(ItemCarvingKnife));
+
             // 数值表不在这里读：Start() 阶段不允许碰 assets（会报 "must not get assets before AssetsLoaded stage"），
             // 改由下面的 AssetsLoaded() 处理。
 
@@ -79,6 +85,21 @@ namespace Freeforge
             StakeHammerPatch.Capi = api;
             api.Event.RegisterRenderer(new StakeRenderer(api), EnumRenderStage.Opaque, "freeforge-stake");
             api.Event.RegisterGameTickListener(StakeClientDrag.Tick, 20);
+
+            // 切割台：网络同步、远距离拾取、工件/网格/划线预览渲染、锤子左键拖动移件、Z 撤销
+            CuttingTable.InitClient(api);
+            CuttingTablePick.Api = api;
+            api.Event.RegisterRenderer(new CuttingTableRenderer(api), EnumRenderStage.Opaque, "freeforge-cuttingtable");
+            api.Event.RegisterGameTickListener(CuttingClientDrag.Tick, 20);
+            try
+            {
+                api.Input.RegisterHotKey("freeforge-cutundo", Loc.L("hotkey-cutundo"), GlKeys.Z, HotkeyType.GUIOrOtherControls);
+                api.Input.SetHotKeyHandler("freeforge-cutundo", _ => { CuttingTableHotkeys.Undo(api); return true; });
+            }
+            catch (System.Exception e)
+            {
+                api.Logger.Warning("[freeforge] 切割台撤销快捷键注册失败: " + e.Message);
+            }
         }
 
         public override void StartServerSide(ICoreServerAPI api)
@@ -92,6 +113,9 @@ namespace Freeforge
 
             StakeAnvil.InitServer(api);
             LoadedFeatures.Add("feature-stake");
+
+            CuttingTable.InitServer(api);
+            LoadedFeatures.Add("feature-cuttingtable");
 
             // 聊天指令一律由服务端收（客户端注册的 /refineui 根本不会被调用），
             // 所以这里接一下，再发消息让客户端把面板打开

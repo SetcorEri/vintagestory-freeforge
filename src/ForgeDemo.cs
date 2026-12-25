@@ -151,7 +151,7 @@ namespace Freeforge
             if (block != null && blockSel != null) blockSel.Block = block;
 
             // 1. 打磨开刃：对着原版砂轮方块右键
-            if (IsGrindingWheel(block)) return OnGrind(api, slot, stack, entity.Player);
+            if (IsGrindingWheel(block)) return OnGrind(api, slot, stack, entity.Player, blockSel?.Position);
 
             // 2. 整体敲薄：烧热的胚料直接右键武器砧，走砧上的「敲薄胚料」配方（见 ThinAnvil）。
             //    普通右键把胚料放上砧，之后用锤子敲击推进厚度，不再弹厚度选择框。
@@ -336,7 +336,10 @@ namespace Freeforge
         private static ItemStack lastGrindStack;
         private static long lastGrindTick;
 
-        private static bool OnGrind(ICoreAPI api, ItemSlot slot, ItemStack stack, IPlayer player)
+        /// <summary>正在砂轮上按住右键打磨修型刀口的玩家（uid → 砂轮坐标）。进度由 TrimGrindTick 按时间推进。</summary>
+        private static readonly Dictionary<string, BlockPos> trimGrindActive = new Dictionary<string, BlockPos>();
+
+        private static bool OnGrind(ICoreAPI api, ItemSlot slot, ItemStack stack, IPlayer player, BlockPos wheelPos)
         {
             // 方块侧和物品侧可能各触发一次，同一瞬间只记一次
             long now = api.World.ElapsedMilliseconds;
@@ -352,9 +355,10 @@ namespace Freeforge
                 return true;
             }
             bool postQuench = stage >= StageQuenched && stage < StageDone;
-            if (!postQuench && stage >= StageSharp)
+            // 淬火前：修型磨完后再划新线也照样能磨（只要求还有待磨刀口），淬火后才锁外形
+            if (!postQuench && stage >= StageSharp && !WeaponRefine.HasPendingTrim(stack))
             {
-                if (api.Side == EnumAppSide.Server) Tell(player, Loc.L("demo-trim-already"));
+                if (api.Side == EnumAppSide.Server && stage < StageQuenched) Tell(player, Loc.L("demo-trim-already"));
                 return true;
             }
             if (postQuench && stack.Attributes.GetInt(WeaponRefine.EdgeGrindDoneAttr, 0) > 0)
@@ -372,6 +376,25 @@ namespace Freeforge
 
             if (api.Side != EnumAppSide.Server) return true;
 
+            if (!postQuench)
+            {
+                // 切割台划线的修型：不再数固定 10 下，改成按住右键按"磨掉的体积"计时，进度见 TrimGrindTick
+                if (!WeaponRefine.HasPendingTrim(stack))
+                {
+                    Tell(player, Loc.L("demo-trim-already"));
+                    return true;
+                }
+                lastGrindStack = stack;
+                lastGrindTick = now;
+                if (player is IServerPlayer spStart)
+                {
+                    lock (trimGrindActive) trimGrindActive[spStart.PlayerUID] = wheelPos == null ? null : wheelPos.Copy();
+                    WeaponRefine.PendingTrimSummary(stack, out int pendingCuts, out float remainSec, out _);
+                    Tell(player, Loc.L("msg-trim-grind-start", pendingCuts, remainSec.ToString("0.##")));
+                }
+                return true;
+            }
+
             lastGrindStack = stack;
             lastGrindTick = now;
 
@@ -381,23 +404,11 @@ namespace Freeforge
             if (hits >= GrindHits)
             {
                 stack.Attributes.SetInt(KGrind, 0);
-                if (!postQuench)
-                {
-                    // 淬火前的砂轮打磨：把待处理的修型刀口正式变成可见的裁剪模型
-                    stack.Attributes.SetInt(WeaponRefine.TrimGrindDoneAttr, 1);
-                    SetStage(stack, StageSharp);
-                    WeaponMeshBuilder.BumpGeometryRevision(stack, slot);
-                    if (player is IServerPlayer spTrim) SendRefineSync(spTrim, stack);
-                    Tell(player, Loc.L("demo-trim-done"));
-                }
-                else
-                {
-                    // 淬火后的砂轮打磨：开刃斜面到这里才显示
-                    stack.Attributes.SetInt(WeaponRefine.EdgeGrindDoneAttr, 1);
-                    WeaponMeshBuilder.BumpGeometryRevision(stack, slot);
-                    if (player is IServerPlayer spEdge) SendRefineSync(spEdge, stack);
-                    Tell(player, Loc.L("demo-sharp-done"));
-                }
+                // 淬火后的砂轮打磨：开刃斜面到这里才显示
+                stack.Attributes.SetInt(WeaponRefine.EdgeGrindDoneAttr, 1);
+                WeaponMeshBuilder.BumpGeometryRevision(stack, slot);
+                if (player is IServerPlayer spEdge) SendRefineSync(spEdge, stack);
+                Tell(player, Loc.L("demo-sharp-done"));
             }
             else
             {
@@ -406,6 +417,101 @@ namespace Freeforge
 
             slot.MarkDirty();
             return true;
+        }
+
+        /// <summary>
+        /// 修型打磨每 50ms 推进一步：只要玩家还对着同一台砂轮、手里还拿着有待磨刀口的胚料，就按 dt 累加时间；
+        /// 磨完一段就把几何重建 + 同步，全磨完就进入 StageSharp（修型完成，形状锁定）。
+        /// </summary>
+        private static void TrimGrindTick(float dt)
+        {
+            ICoreServerAPI api = ServerApi;
+            if (api == null) return;
+            int count;
+            lock (trimGrindActive) count = trimGrindActive.Count;
+            if (count == 0) return;
+
+            List<KeyValuePair<string, BlockPos>> snapshot;
+            lock (trimGrindActive) snapshot = new List<KeyValuePair<string, BlockPos>>(trimGrindActive);
+
+            foreach (var kv in snapshot)
+            {
+                string uid = kv.Key;
+                BlockPos wheelPos = kv.Value;
+                IServerPlayer sp = api.World.PlayerByUid(uid) as IServerPlayer;
+                if (sp?.InventoryManager == null) { lock (trimGrindActive) trimGrindActive.Remove(uid); continue; }
+
+                ItemSlot slot = sp.InventoryManager.ActiveHotbarSlot;
+                ItemStack stack = slot?.Itemstack;
+                bool valid = stack != null && IsBillet(stack) && GetStage(stack) < StageQuenched
+                             && WeaponRefine.HasPendingTrim(stack);
+
+                if (valid)
+                {
+                    BlockSelection sel = sp.CurrentBlockSelection;
+                    valid = wheelPos != null && sel?.Position != null && sel.Position.Equals(wheelPos)
+                            && IsGrindingWheel(api.World.BlockAccessor.GetBlock(wheelPos));
+                }
+                if (valid)
+                {
+                    float temp = stack.Collectible.GetTemperature(api.World, stack);
+                    if (temp > CoolEnough) valid = false;
+                }
+
+                if (!valid)
+                {
+                    StopTrimGrind(sp);
+                    continue;
+                }
+
+                bool completed = WeaponRefine.GrindTrimStep(stack, dt, out _, out bool allDone);
+                if (!completed) continue;
+
+                WeaponMeshBuilder.BumpGeometryRevision(stack, slot);
+                slot.MarkDirty();
+                SendRefineSync(sp, stack, true);
+
+                if (allDone)
+                {
+                    SetStage(stack, StageSharp);
+                    stack.Attributes.SetInt(KGrind, 0);
+                    slot.MarkDirty();
+                    SendRefineSync(sp, stack, true);
+                    Tell(sp, Loc.L("demo-trim-done"));
+                    lock (trimGrindActive) trimGrindActive.Remove(uid);
+                }
+                else
+                {
+                    WeaponRefine.PendingTrimSummary(stack, out int pendingCuts, out float remainSec, out _);
+                    Tell(sp, Loc.L("msg-trim-grind-step", pendingCuts, remainSec.ToString("0.##")));
+                }
+            }
+        }
+
+        /// <summary>结束修型打磨（松手 / 移开 / 换物品）：清掉状态并同步最后进度。</summary>
+        public static void StopTrimGrind(IServerPlayer sp)
+        {
+            if (sp?.InventoryManager == null) return;
+            string uid = sp.PlayerUID;
+            bool had;
+            lock (trimGrindActive) had = trimGrindActive.Remove(uid);
+            if (!had) return;
+            ItemSlot slot = sp.InventoryManager.ActiveHotbarSlot;
+            if (slot?.Itemstack != null)
+            {
+                slot.MarkDirty();
+                SendRefineSync(sp, slot.Itemstack, true);
+            }
+        }
+
+        /// <summary>客户端按住砂轮时，让交互别因为原版砂轮"不是磨刀石就返回 false"而提前结束。</summary>
+        public static bool IsHoldingTrimGrind(ItemSlot slot, Block block)
+        {
+            ItemStack stack = slot?.Itemstack;
+            if (stack == null || !IsBillet(stack)) return false;
+            if (!IsGrindingWheel(block)) return false;
+            if (GetStage(stack) != StageShaped) return false;
+            return WeaponRefine.HasPendingTrim(stack);
         }
 
         private static bool OnRightClickAir(ICoreAPI api, ItemSlot slot, ItemStack stack, IPlayer player)
@@ -587,6 +693,7 @@ namespace Freeforge
                                            WeaponRefine.EdgeAttr, WeaponRefine.EdgeSideAttr, WeaponRefine.EdgeSidesAttr, WeaponGeometry.RenderModeAttr,
                                            WeaponRefine.EdgeTipAttr,
                                            WeaponRefine.TrimGrindDoneAttr, WeaponRefine.EdgeGrindDoneAttr,
+                                           WeaponRefine.CutGrindAttr,
                                            WeaponGeometry.ThinAttr,
                                            WeaponSections.Attr, WeaponSections.AttrVer,
                                            HandleGeometry.Attr, HandleGeometry.AttrY, HandleGeometry.AttrZ,
@@ -873,6 +980,8 @@ namespace Freeforge
 
             // 不管用的是水方块、水桶还是水缸，只要凉到 20 度就把胚料换成武器
             api.Event.RegisterGameTickListener(QuenchCheckTick, 100);
+            // 修型打磨：按住砂轮右键时按时间逐段磨掉划线切掉的体积（每 50ms 一步）
+            api.Event.RegisterGameTickListener(TrimGrindTick, 50);
         }
 
         /// <summary>
@@ -1196,6 +1305,50 @@ namespace Freeforge
         static bool Prefix(Vintagestory.GameContent.Mechanics.BlockGrindingWheelAssembly __instance, IWorldAccessor world, IPlayer byPlayer, BlockSelection blockSel, ref bool __result)
         {
             return ForgeDemoBlockHooks.TryIntercept(__instance, world, byPlayer, blockSel, ref __result);
+        }
+    }
+
+    /// <summary>
+    /// 修型打磨（淬火前）：原版砂轮的 Step 会判断"手里不是磨刀石"就返回 false 结束交互，
+    /// 这里在按住期间把返回值顶成 true，松开后由 Stop/Cancel 收尾。
+    /// </summary>
+    [HarmonyPatch(typeof(Block), "OnBlockInteractStep")]
+    public class PatchTrimGrindStepBase
+    {
+        static bool Prefix(Block __instance, IWorldAccessor world, IPlayer byPlayer, ref bool __result)
+        {
+            if (!ForgeDemo.IsHoldingTrimGrind(byPlayer?.InventoryManager?.ActiveHotbarSlot, __instance)) return true;
+            __result = true;
+            return false;
+        }
+    }
+
+    [HarmonyPatch(typeof(Vintagestory.GameContent.Mechanics.BlockGrindingWheelAssembly), "OnBlockInteractStep")]
+    public class PatchTrimGrindStepAssembly
+    {
+        static bool Prefix(Vintagestory.GameContent.Mechanics.BlockGrindingWheelAssembly __instance, IWorldAccessor world, IPlayer byPlayer, ref bool __result)
+        {
+            if (!ForgeDemo.IsHoldingTrimGrind(byPlayer?.InventoryManager?.ActiveHotbarSlot, __instance)) return true;
+            __result = true;
+            return false;
+        }
+    }
+
+    [HarmonyPatch(typeof(Block), "OnBlockInteractStop")]
+    public class PatchTrimGrindStop
+    {
+        static void Postfix(IWorldAccessor world, IPlayer byPlayer)
+        {
+            if (world?.Side == EnumAppSide.Server) ForgeDemo.StopTrimGrind(byPlayer as IServerPlayer);
+        }
+    }
+
+    [HarmonyPatch(typeof(Block), "OnBlockInteractCancel")]
+    public class PatchTrimGrindCancel
+    {
+        static void Postfix(IWorldAccessor world, IPlayer byPlayer)
+        {
+            if (world?.Side == EnumAppSide.Server) ForgeDemo.StopTrimGrind(byPlayer as IServerPlayer);
         }
     }
 }

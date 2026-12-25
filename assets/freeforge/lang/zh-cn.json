@@ -273,7 +273,7 @@
   "err-refine-empty-paint": "还没有涂任何格子：按住左键拖动，把要磨掉的格子涂红",
   "err-refine-line": "先用左键点两下，定出一条直线",
   
-  "err-refine-stage": "这块胚料已经完成修型打磨（或更后面了），外形不能再改。",
+  "err-refine-stage": "这块胚料已经淬火（或更后面了），外形不能再改。",
   "err-refine-hot": "胚料还烫（{0:0} 度），等它凉到 {1:0} 度以下再修型。",
   "err-refine-toolong": "这块胚料太长了（{0}×{1} 格），超出精修面板的范围；把长度锤短一些再修。","ui-refine-title": "精修 · 修型",
   "ui-refine-title-mode": "精修 · {0}",
@@ -364,6 +364,27 @@
   "err-stake-need-hammer": "主手要拿锤子才能操作钢桩砧上的工件。",
   "err-stake-cold": "工件太冷了，需要加热到可锻温度（需要 {0}°，当前 {1}°）。",
   "err-stake-not-billet": "钢桩砧上这件工件没有可用的体素形状。",
-  "msg-stake-bent": "每 {0} 下弯 {1}°，当前这一折已往下弯 {2}°"
+  "msg-stake-bent": "每 {0} 下弯 {1}°，当前这一折已往下弯 {2}°",
+
+  "item-cuttingmat": "切割垫",
+  "item-carvingknife": "刻刀",
+  "itemdesc-carvingknife": "在切割台上给工件划线修型。<br>右键几下：点出折线轮廓；左键：点要保留的那一侧确认；Z：撤销一步。<br>划完后手持工件对着砂轮按住右键，按磨掉的体积计时磨完。",
+  "block-cuttingtable-*": "切割台",
+  "blockdesc-cuttingtable-*": "垫了切割垫的木桌。把胚料放上去，用刻刀划线、再用砂轮磨掉，即可在淬火前修型。",
+  "hotkey-cutundo": "切割台：撤销一步",
+  "err-cuttable-layflat": "工件侧立着，没法在上面划线。用锤子右键把它转回平放。",
+  "err-cuttable-miss": "要点在工件的实心料上。",
+  "err-cuttable-too-many": "这条折线最多 {0} 个点，先左键选保留侧提交或按 Z 撤销。",
+  "err-cuttable-need-line": "至少点出两个端点（一条线）才能选择保留侧。",
+  "err-cuttable-keep-side": "左键要点在折线的某一侧（不要正好点在线上），点哪一侧就保留哪一侧。",
+  "err-cuttable-busy-line": "划线途中不能转动工件，先左键提交这条线或按 Z 撤销。",
+  "err-cuttable-take-work-first": "先把切割台上的工件取走（空手右键或 Shift+右键）。",
+  "err-refine-line": "这条线没有长度，已取消。",
+  "err-refine-face-used": "这些格子已经在另一面划过线了，同一格体素只能在一面画线。",
+  "msg-cuttable-cut-ok": "划线完成：{0} 段、要磨掉约 {2} 格体积，预计按住砂轮磨 {1} 秒。",
+  "msg-cuttable-nothing-undo": "没有可以撤销的动作了。",
+  "msg-cuttable-undone": "已撤销上一步。",
+  "msg-trim-grind-start": "按住右键开始打磨：还有 {0} 段，约 {1} 秒。松手会暂停进度。",
+  "msg-trim-grind-step": "磨完一段：还剩 {0} 段，约 {1} 秒。"
 }
 

@@ -1,0 +1,32 @@
+{
+	code: "cuttingmat",
+	class: "ItemCuttingMat",
+	shape: { base: "item/cuttingmat" },
+	textures: {
+		mat: { base: "freeforge:block/cuttingmat" },
+		edge: { base: "game:block/cloth/armor-padding/leather" }
+	},
+	creativeinventory: { "general": ["*"], "items": ["*"] },
+	maxstacksize: 16,
+	storageFlags: 257,
+	materialDensity: 600,
+	guiTransform: {
+		rotation: { x: 30, y: -35, z: 0 },
+		origin: { x: 0.5, y: 0.4, z: 0.5 },
+		scale: 2.2
+	},
+	tpHandTransform: {
+		translation: { x: -0.7, y: -0.6, z: -0.9 },
+		rotation: { x: 80, y: 0, z: 0 },
+		scale: 0.4
+	},
+	groundTransform: {
+		rotation: { x: 0, y: 0, z: 0 },
+		origin: { x: 0.5, y: 0.0, z: 0.5 },
+		scale: 3.5
+	},
+	heldSounds: {
+		"invpickup": { path: "held/ui-inventory/woodheavy/ui-woodheavy*", pitch: { avg: 1.0, var: 0.25 }, volume: { avg: 0.75, var: 0.0 } },
+		"invplace": { path: "held/ui-inventory/woodheavy/ui-woodheavy*", pitch: { avg: 1.0, var: 0.25 }, volume: { avg: 0.75, var: 0.0 } }
+	}
+}

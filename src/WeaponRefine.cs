@@ -107,6 +107,164 @@ namespace Freeforge
             stack.Attributes[CutHistAttr] = new FloatArrayAttribute(list.ToArray());
         }
 
+        // ---------------- 逐刀打磨进度（划线 → 砂轮按住右键按体积计时磨掉） ----------------
+        //
+        // ffCutGrind 与 ffCutHist 的刀口一一对应，每刀 4 个数：[done(0/1), 进度秒, 总秒, 面别]
+        //   总秒 = 这一刀磨掉的体积（子格数）× refine.grindSecondsPerSubcell
+        //   面别：+1 俯视上面划线、-1 翻面划线、0 老数据未知。同一格体素不允许两面都划（防渲染 bug）
+        // 老存档没有这个属性：整件是否生效看 ffTrimGrindDone（老逻辑），第一次需要逐刀记录时补齐。
+
+        public const string CutGrindAttr = "ffCutGrind";
+        public const int FaceAny = 0;
+        public const int FaceTop = 1;
+        public const int FaceBottom = -1;
+
+        public static float[] LoadCutGrind(ItemStack stack)
+            => (stack?.Attributes?[CutGrindAttr] as FloatArrayAttribute)?.value;
+
+        public static void SaveCutGrind(ItemStack stack, float[] g)
+        {
+            if (stack?.Attributes == null) return;
+            if (g == null || g.Length == 0) stack.Attributes.RemoveAttribute(CutGrindAttr);
+            else stack.Attributes[CutGrindAttr] = new FloatArrayAttribute(g);
+        }
+
+        private static float GrindSecPerSub()
+        {
+            float s = WeaponBalance.Cfg?.refine?.grindSecondsPerSubcell ?? 0.03f;
+            return s > 0f ? s : 0.03f;
+        }
+
+        /// <summary>把"逐刀打磨记录"补齐到 cutCount 刀。老存档（没有 ffCutGrind）按 ffTrimGrindDone 决定已磨/未磨。</summary>
+        public static float[] EnsureCutGrind(ItemStack stack, int cutCount)
+        {
+            float[] g = LoadCutGrind(stack);
+            int need = Math.Max(0, cutCount) * 4;
+            var arr = new List<float>(Math.Max(need, g?.Length ?? 0) + 4);
+            if (g != null)
+            {
+                arr.AddRange(g);
+            }
+            else
+            {
+                bool visible = TrimVisible(stack);
+                for (int i = 0; i < cutCount; i++)
+                {
+                    arr.Add(visible ? 1f : 0f);
+                    arr.Add(0f);
+                    arr.Add(visible ? 0f : 1.5f);
+                    arr.Add(FaceAny);
+                }
+            }
+            while (arr.Count < need)
+            {
+                // 缺记录的按已磨完处理，不让老刀口永远卡在待打磨
+                arr.Add(1f); arr.Add(0f); arr.Add(0f); arr.Add(FaceAny);
+            }
+            return arr.ToArray();
+        }
+
+        /// <summary>在 cutIndex 位置写入一刀的新打磨记录（未磨，进度 0）。</summary>
+        public static void SetGrindEntry(ItemStack stack, int cutIndex, float totalSec, int face)
+        {
+            if (stack?.Attributes == null || cutIndex < 0) return;
+            if (totalSec < 0.05f) totalSec = 0.05f;
+            float[] g = EnsureCutGrind(stack, cutIndex);
+            var arr = new List<float>(g);
+            while (arr.Count < cutIndex * 4) { arr.Add(1f); arr.Add(0f); arr.Add(0f); arr.Add(FaceAny); }
+            if (arr.Count == cutIndex * 4)
+            {
+                arr.Add(0f);
+                arr.Add(0f);
+                arr.Add(totalSec);
+                arr.Add(face);
+            }
+            else
+            {
+                arr[cutIndex * 4] = 0f;
+                arr[cutIndex * 4 + 1] = 0f;
+                arr[cutIndex * 4 + 2] = totalSec;
+                arr[cutIndex * 4 + 3] = face;
+            }
+            SaveCutGrind(stack, arr.ToArray());
+        }
+
+        /// <summary>这件工件上还有没有"划过线但没在砂轮上磨掉"的刀口。</summary>
+        public static bool HasPendingTrim(ItemStack stack)
+        {
+            if (stack?.Attributes == null) return false;
+            int n = LoadCuts(stack).Count;
+            if (n <= 0) return false;
+            float[] g = LoadCutGrind(stack);
+            if (g == null) return !TrimVisible(stack);
+            for (int i = 0; i < n; i++)
+                if (4 * i + 3 < g.Length && g[4 * i] < 0.5f) return true;
+            return false;
+        }
+
+        /// <summary>待打磨的刀数与剩余秒数（给提示文本用）。</summary>
+        public static void PendingTrimSummary(ItemStack stack, out int pendingCuts, out float remainSec, out int totalCuts)
+        {
+            pendingCuts = 0; remainSec = 0f; totalCuts = 0;
+            if (stack?.Attributes == null) return;
+            List<CutRec> cuts = LoadCuts(stack);
+            totalCuts = cuts.Count;
+            if (totalCuts <= 0) return;
+            float[] g = LoadCutGrind(stack);
+            if (g == null)
+            {
+                if (!TrimVisible(stack)) { pendingCuts = totalCuts; remainSec = totalCuts * 1.5f; }
+                return;
+            }
+            for (int i = 0; i < totalCuts && 4 * i + 3 < g.Length; i++)
+            {
+                if (g[4 * i] >= 0.5f) continue;
+                pendingCuts++;
+                remainSec += Math.Max(0f, g[4 * i + 2] - g[4 * i + 1]);
+            }
+        }
+
+        /// <summary>
+        /// 砂轮按住右键打磨：把 seconds 秒的打磨时间按顺序灌进待磨的刀口，
+        /// 磨完一刀才轮到下一刀。返回是否刚好磨完了一刀 / 是否全部磨完。
+        /// </summary>
+        public static bool GrindTrimStep(ItemStack stack, float seconds, out bool anyCompleted, out bool allDone)
+        {
+            anyCompleted = false; allDone = false;
+            if (stack?.Attributes == null || seconds <= 0f) { allDone = !HasPendingTrim(stack); return false; }
+            int n = LoadCuts(stack).Count;
+            if (n <= 0) { allDone = true; return false; }
+
+            float[] g = EnsureCutGrind(stack, n);
+            float rem = seconds;
+            for (int i = 0; i < n && rem > 0f; i++)
+            {
+                if (g[4 * i] >= 0.5f) continue;
+                float total = Math.Max(0.05f, g[4 * i + 2]);
+                float prog = g[4 * i + 1] + rem;
+                if (prog >= total)
+                {
+                    rem = prog - total;
+                    g[4 * i] = 1f;
+                    g[4 * i + 1] = total;
+                    anyCompleted = true;
+                }
+                else
+                {
+                    g[4 * i + 1] = prog;
+                    rem = 0f;
+                }
+            }
+            SaveCutGrind(stack, g);
+
+            allDone = true;
+            for (int i = 0; i < n; i++)
+                if (g[4 * i] < 0.5f) { allDone = false; break; }
+
+            stack.Attributes.SetInt(TrimGrindDoneAttr, allDone ? 1 : 0);
+            return anyCompleted;
+        }
+
         public static List<CutRec> LoadCuts(ItemStack stack)
         {
             var res = new List<CutRec>();
@@ -1976,6 +2134,7 @@ namespace Freeforge
             stack.Attributes.RemoveAttribute(StrokeAttr);
             stack.Attributes[CutPtsAttr] = new FloatArrayAttribute(curve);
             AppendCutHistory(stack, curve, side, extend, xs, zs, true);
+            SetGrindEntry(stack, LoadCuts(stack).Count - 1, Math.Max(o.RemovedSub, 1) * GrindSecPerSub(), FaceAny);
             stack.Attributes.SetInt(TrimGrindDoneAttr, 0);
             stack.Attributes.SetInt(BaseSubAttr, baseline);
 
@@ -1998,6 +2157,190 @@ namespace Freeforge
             o.RemovedSub = keptBefore - o.AfterSub;
             o.AllowanceSub = Math.Max(0, allowed - (baseline - o.AfterSub));
             o.PercentRemain = PercentRemain(o.AllowanceSub, baseline);
+            return o;
+        }
+
+        /// <summary>
+        /// 切割台上用刻刀划的「柳叶刀式」折线切型：pts = 依次点击的点（打包子格坐标 x/z 交替），
+        /// 每相邻两点连一条线段，每条线段单独存成一条 Bounded 刀口（渲染面/掩码/额度共用同一套判定）。
+        /// side: 保留侧（+1 = 折线方向左侧，-1 = 右侧）；face: 在哪一面划的（FaceTop / FaceBottom）。
+        /// 同一格体素不允许两面都划：新刀要磨掉的格子若已有另一面的刀口 → 拒绝。
+        /// 研磨时间按每段磨掉的子格数换算，划线完成后还要在砂轮上按住右键逐段磨掉才生效。
+        /// </summary>
+        public static Outcome ApplyPolyCut(ItemStack stack, float[] pts, int side, int face)
+        {
+            var o = new Outcome();
+            if (!WeaponMeshBuilder.IsBillet(stack)) return Fail(o, "err-refine-billet");
+            // 修型完成（已磨完）仍可继续划线修型，只有淬火之后才锁外形
+            if (ForgeDemo.GetStage(stack) >= ForgeDemo.StageQuenched) return Fail(o, "err-refine-stage");
+            byte[,,] voxels = WeaponMeshBuilder.VoxelsOf(stack);
+            if (voxels == null) return Fail(o, "err-refine-novoxels");
+
+            // 必须和切割台姿态/拾取/砧上渲染同一套打包参数（orient=false、size=1），
+            // 否则子格坐标在"哪头是刀头"不同的胚料上会和划线点镜像错位。
+            WeaponGeometry.Packed p = WeaponGeometry.Pack(voxels,
+                stack.Attributes.GetInt(ItemForgedWeapon.FlipAttr, 0), 1f, false);
+            if (!p.Valid) return Fail(o, "err-refine-novoxels");
+
+            int w = p.Len * Sub, h = p.Wid * Sub;
+            o.GridW = w;
+            o.GridH = h;
+            o.BeforeVoxels = p.VoxelCount;
+            if (side == 0) side = 1;
+
+            // 去掉连续重复点
+            var clean = new List<float>();
+            if (pts != null)
+            {
+                for (int i = 0; i + 1 < pts.Length; i += 2)
+                {
+                    float x = pts[i], z = pts[i + 1];
+                    if (clean.Count >= 2 && Math.Abs(clean[clean.Count - 2] - x) < 0.01f && Math.Abs(clean[clean.Count - 1] - z) < 0.01f) continue;
+                    clean.Add(x);
+                    clean.Add(z);
+                }
+            }
+            int segs = clean.Count / 2 - 1;
+            if (segs < 1) return Fail(o, "err-refine-line");
+
+            WeaponGeometry.Mask2D packedMask = WeaponGeometry.Mask2D.FromPacked(p);
+            bool[] baseCells = new bool[w * h];
+            for (int z = 0; z < h; z++)
+            for (int x = 0; x < w; x++)
+                baseCells[z * w + x] = packedMask.Get(x, z);
+
+            bool[] occ = new bool[w * h];
+            Array.Copy(baseCells, occ, occ.Length);
+            WeaponGeometry.Mask2D old = LoadMask(stack, voxels, p);
+            if (old != null)
+            {
+                for (int z = 0; z < h; z++)
+                for (int x = 0; x < w; x++)
+                    if (!old.Get(x, z)) occ[z * w + x] = false;
+            }
+
+            int keptBefore = 0;
+            for (int ci = 0; ci < occ.Length; ci++) if (occ[ci]) keptBefore++;
+            o.BeforeSub = keptBefore;
+            o.AllowanceSub = Allowance(stack, keptBefore);
+            if (keptBefore <= 0) return Fail(o, "err-refine-novoxels");
+
+            // 整条折线只存一条 CutRec（多段折线共享同一条"最近段 + 首尾跨度"判定）：
+            // 不能拆成每段一条独立 Bounded 刀口——那样每段的边界线垂直于自己那一段，
+            // 拐角处会错位多切/少切，外形就和画的线对不上了。
+            float[] curve = clean.ToArray();
+            float cminX = float.MaxValue, cmaxX = float.MinValue;
+            for (int i = 0; i + 1 < curve.Length; i += 2)
+            {
+                float cx = curve[i];
+                if (cx < cminX) cminX = cx;
+                if (cx > cmaxX) cmaxX = cx;
+            }
+            var polyRec = new CutRec { Side = side, Extend = true, Bounded = true, MinX = cminX, MaxX = cmaxX, Pts = curve };
+
+            bool[] newRemoved = new bool[w * h];
+            int removedTotal = 0;
+            for (int z = 0; z < h; z++)
+            for (int x = 0; x < w; x++)
+            {
+                int ci = z * w + x;
+                if (!occ[ci]) continue;
+                if (CutSignedDist(polyRec, x + 0.5f, z + 0.5f) <= 0f)
+                {
+                    occ[ci] = false;
+                    newRemoved[ci] = true;
+                    removedTotal++;
+                }
+            }
+
+            if (removedTotal <= 0) return Fail(o, "err-refine-empty-paint");
+            int keepCount = keptBefore - removedTotal;
+            if (keepCount <= 0) return Fail(o, "err-refine-empty");
+
+            // 每格体素只允许一面画线：重放老刀口，按面别标出已被哪一面磨掉的格子
+            List<CutRec> hist = LoadCuts(stack);
+            if (hist.Count > 0 && face != FaceAny)
+            {
+                float[] g0 = LoadCutGrind(stack);
+                bool[] occ0 = new bool[w * h];
+                Array.Copy(baseCells, occ0, occ0.Length);
+                var faceOf = new sbyte[w * h];
+                for (int k = 0; k < hist.Count && 4 * k + 3 < (g0?.Length ?? 0); k++)
+                {
+                    int fk = (int)Math.Round(g0[4 * k + 3]);
+                    CutRec rec = hist[k];
+                    if (rec?.Pts == null || rec.Pts.Length < 4) continue;
+                    for (int z = 0; z < h; z++)
+                    for (int x = 0; x < w; x++)
+                    {
+                        int ci = z * w + x;
+                        if (!occ0[ci]) continue;
+                        if (CutSignedDist(rec, x + 0.5f, z + 0.5f) <= 0f)
+                        {
+                            occ0[ci] = false;
+                            if (fk != FaceAny) faceOf[ci] = (sbyte)fk;
+                        }
+                    }
+                }
+                for (int ci = 0; ci < newRemoved.Length; ci++)
+                {
+                    if (newRemoved[ci] && faceOf[ci] != 0 && faceOf[ci] != face)
+                        return Fail(o, "err-refine-face-used");
+                }
+            }
+
+            // 额度：切割台划线不设 30% 上限（玩家要求取消），这里只把剩余可磨量换算出来给提示文本用
+            int baseline = stack.Attributes.GetInt(BaseSubAttr, 0);
+            if (baseline <= 0) baseline = keptBefore;
+            float frac = WeaponBalance.Cfg?.refine?.maxRemovedFraction ?? 0.30f;
+            int allowed = (int)Math.Floor(baseline * frac);
+
+            o.AfterVoxels = o.BeforeVoxels;
+            o.AfterSub = keepCount;
+            o.RemovedSub = removedTotal;
+            o.AllowanceSub = Math.Max(0, allowed - (baseline - keepCount));
+            o.PercentRemain = PercentRemain(o.AllowanceSub, baseline);
+
+            // 掩码 = 当前实心 - 新折线各段磨掉的格子，再去掉悬空碎块
+            bool[] keepB = occ;
+            CullIslands(keepB, w, h);
+            var keepMask = new WeaponGeometry.Mask2D { W = w, H = h, Bits = new long[(w * h + 63) >> 6] };
+            for (int z = 0; z < h; z++)
+            for (int x = 0; x < w; x++)
+                if (keepB[z * w + x]) keepMask.Set(x, z, true);
+
+            WeaponGeometry.Mask2D baseMask = LoadCutBaseMask(stack, voxels, p);
+            if (baseMask != null) SaveMaskNamed(stack, voxels, p, baseMask, CutBaseAttr);
+            SaveMask(stack, voxels, p, keepMask);
+
+            stack.Attributes.RemoveAttribute(StrokeAttr);
+            stack.Attributes[CutPtsAttr] = new FloatArrayAttribute(clean.ToArray());
+            int idx = hist.Count;
+            float secPerSub = GrindSecPerSub();
+            int[] xsAll = new int[clean.Count / 2];
+            int[] zsAll = new int[clean.Count / 2];
+            for (int i = 0; i < xsAll.Length; i++)
+            {
+                xsAll[i] = (int)Math.Round(clean[i * 2]);
+                zsAll[i] = (int)Math.Round(clean[i * 2 + 1]);
+            }
+            AppendCutHistory(stack, curve, side, true, xsAll, zsAll, true);
+            SetGrindEntry(stack, idx, removedTotal * secPerSub, face);
+            stack.Attributes.SetInt(TrimGrindDoneAttr, 0);
+            stack.Attributes.SetInt(BaseSubAttr, baseline);
+
+            if (!string.Equals(WeaponMeshBuilder.ModeOf(stack), WeaponGeometry.ModeSmooth,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                stack.Attributes.SetString(WeaponGeometry.RenderModeAttr, WeaponGeometry.ModeSmooth);
+            }
+
+            WeaponMeshBuilder.BumpGeometryRevision(stack);
+
+            if (ForgeDemo.GetStage(stack) < ForgeDemo.StageShaped)
+                ForgeDemo.SetStage(stack, ForgeDemo.StageShaped);
+
+            o.Ok = true;
             return o;
         }
 

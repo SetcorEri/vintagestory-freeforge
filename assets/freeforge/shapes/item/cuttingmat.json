@@ -1,0 +1,31 @@
+{
+	editor: {
+		allAngles: false,
+		entityTextureMode: false
+	},
+	textureWidth: 16,
+	textureHeight: 16,
+	textureSizes: {
+		mat: [16, 16],
+		edge: [16, 16]
+	},
+	textures: {
+		mat: "freeforge:block/cuttingmat",
+		edge: "game:block/cloth/armor-padding/leather"
+	},
+	elements: [
+		{
+			name: "Mat",
+			from: [ 0.5, 0.8, 0.5 ],
+			to: [ 15.5, 1.4, 15.5 ],
+			faces: {
+				north: { texture: "#edge", uv: [ 0.0, 0.0, 16.0, 1.0 ] },
+				east: { texture: "#edge", uv: [ 0.0, 0.0, 16.0, 1.0 ] },
+				south: { texture: "#edge", uv: [ 0.0, 0.0, 16.0, 1.0 ] },
+				west: { texture: "#edge", uv: [ 0.0, 0.0, 16.0, 1.0 ] },
+				up: { texture: "#mat", uv: [ 0.0, 0.0, 16.0, 16.0 ] },
+				down: { texture: "#edge", uv: [ 0.0, 0.0, 16.0, 16.0 ] }
+			}
+		}
+	]
+}

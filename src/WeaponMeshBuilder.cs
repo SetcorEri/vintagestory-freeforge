@@ -150,10 +150,78 @@ namespace Freeforge
             int mirror = stack.Attributes.GetInt(WeaponGeometry.MirrorAttr, -1);
             // 刀柄（是否有 + 位置/偏移/旋转）也要进键：换位置后网格必须重建
             string handleSig = HandleGeometry.HasHandle(stack) ? HandleGeometry.RawSigOf(stack) : "n";
-            return string.Format("ffmesh-{0}-{1}-{2}-f{3}-s{4:0.###}-{5}-r{6}-{7}-{8}-m{9}-t{11:0.###}-a{10}-c{12}-h{13}",
+            return string.Format("ffmesh-{0}-{1}-{2}-f{3}-s{4:0.###}-{5}-r{6}-{7}-{8}-m{9}-t{11:0.###}-a{10}-c{12}-h{13}-k{14}-b{15}",
                 code, metal, Hash(voxels), flip, size, ModeOf(stack), RevOf(stack), StrokeSig(stack), EdgeSig(stack), mirror,
                 anchorToHand ? 1 : 0, WeaponGeometry.ThinTargetOf(stack),
-                WeaponBalance.Cfg?.refine?.cubeRender == false ? 0 : 1, handleSig);
+                WeaponBalance.Cfg?.refine?.cubeRender == false ? 0 : 1, handleSig, CutSig(stack), SecSig(stack));
+        }
+
+        /// <summary>
+        /// 切割台划线/刀口磨除/掩码签名：刀口和掩码只存在物品属性里、不改体素，
+        /// 光靠体素哈希 + 几何修订号会撞键——复制出来的同款胚料（修订号相同）会拿到另一件带刀口的缓存网格，
+        /// 表现为"没划过线的胚料也显示被切过 / 弯折后还是那块切过的形状"。每次划完刀按属性内容换键。
+        /// </summary>
+        private static string CutSig(ItemStack stack)
+        {
+            ITreeAttribute a = stack?.Attributes;
+            if (a == null) return "cut0";
+            long h = 1469598103934665603L;
+            bool any = false;
+
+            void MixF(string key)
+            {
+                float[] fa = (a[key] as FloatArrayAttribute)?.value;
+                if (fa == null || fa.Length == 0) return;
+                any = true;
+                for (int i = 0; i < fa.Length; i++)
+                {
+                    h ^= (uint)BitConverter.SingleToInt32Bits(fa[i]);
+                    h *= 1099511628211L;
+                }
+            }
+            void MixMask(string key)
+            {
+                ITreeAttribute t = a.GetTreeAttribute(key);
+                if (t == null) return;
+                any = true;
+                h ^= t.GetInt("v", 0); h *= 1099511628211L;
+                h ^= t.GetInt("dx", 0) * 31 + t.GetInt("dz", 0); h *= 1099511628211L;
+                h ^= (t.GetBool("lz", false) ? 1 : 0) | (t.GetBool("grip", false) ? 2 : 0); h *= 1099511628211L;
+                long[] la = (t["b"] as LongArrayAttribute)?.value;
+                if (la != null)
+                    for (int i = 0; i < la.Length; i++) { h ^= la[i]; h *= 1099511628211L; }
+            }
+
+            MixF(WeaponRefine.CutHistAttr);
+            MixF(WeaponRefine.CutGrindAttr);
+            MixF(WeaponRefine.CutPtsAttr);
+            MixMask(WeaponRefine.MaskAttr);
+            MixMask(WeaponRefine.CutBaseAttr);
+            string[] ints = { WeaponRefine.TrimGrindDoneAttr, WeaponRefine.BaseSubAttr };
+            for (int i = 0; i < ints.Length; i++)
+            {
+                if (!a.HasAttribute(ints[i])) continue;
+                any = true;
+                h ^= (uint)a.GetInt(ints[i], 0); h *= 1099511628211L;
+            }
+            return any ? h.ToString("x16") : "cut0";
+        }
+
+        /// <summary>弯折/精修分区（ffSections）签名：分区同样只存属性不改体素，必须进缓存键。</summary>
+        private static string SecSig(ItemStack stack)
+        {
+            ITreeAttribute a = stack?.Attributes;
+            if (a == null) return "sec0";
+            float[] raw = (a[WeaponSections.Attr] as FloatArrayAttribute)?.value;
+            if (raw == null || raw.Length == 0) return "sec0";
+            long h = 1469598103934665603L;
+            h ^= a.GetInt(WeaponSections.AttrVer, 0); h *= 1099511628211L;
+            for (int i = 0; i < raw.Length; i++)
+            {
+                h ^= (uint)BitConverter.SingleToInt32Bits(raw[i]);
+                h *= 1099511628211L;
+            }
+            return h.ToString("x16");
         }
 
         /// <summary>
@@ -403,8 +471,10 @@ namespace Freeforge
         {
             var planes = new List<PlaneCut.Plane>();
             if (stack?.Attributes == null) return planes;
+            // 逐刀打磨记录：每一刀只有磨完了才生效（旧档没有这份记录时退回 ffTrimGrindDone 的整件判定）
+            float[] grind = WeaponRefine.LoadCutGrind(stack);
             // 修型提交后先只是记录，淬火前在砂轮上打磨过才会渲染裁剪后的模型
-            if (!WeaponRefine.TrimVisible(stack)) return planes;
+            if (grind == null && !WeaponRefine.TrimVisible(stack)) return planes;
 
             List<WeaponRefine.CutRec> cuts = WeaponRefine.LoadCuts(stack);
             if (cuts == null || cuts.Count == 0) return planes;
@@ -413,27 +483,35 @@ namespace Freeforge
             {
                 WeaponRefine.CutRec c = cuts[i];
                 if (c?.Pts == null || c.Pts.Length < 4) continue;
+                if (grind != null && 4 * i + 3 < grind.Length && grind[4 * i] < 0.5f) continue;
 
-                // 首尾两点定方向（多段曲线也只要这条线的走向，切面是竖直的）
+                // 刀口可能是一条多段折线（柳叶刀式划线）：逐段各出一个竖直刀面，
+                // 每段的裁剪范围都按"整条折线的首尾两点"来限（不按各自线段投影限），
+                // 这样拐角处相邻两段刀面能接上（外凸弧=各段延长线包络），不会在拐点多切/少切一块。
                 int last = c.Pts.Length - 2;
-                float x0 = c.Pts[0] / 64f, z0 = c.Pts[1] / 64f;
-                float x1 = c.Pts[last] / 64f, z1 = c.Pts[last + 1] / 64f;
-                float dx = x1 - x0, dz = z1 - z0;
-                float len = (float)Math.Sqrt(dx * dx + dz * dz);
-                if (len < 1e-6f || float.IsNaN(len) || float.IsInfinity(len)) continue;
-
-                // 跟 WeaponRefine 同一套侧别：cross = dx*(z-z0) - dz*(x-x0)，side>0 保留 cross>=0
-                float nx = -dz / len, nz = dx / len;
-                float d = -(nx * x0 + nz * z0);
-                if (c.Side < 0)
+                float gx0 = c.Pts[0] / 64f, gz0 = c.Pts[1] / 64f;
+                float gx1 = c.Pts[last] / 64f, gz1 = c.Pts[last + 1] / 64f;
+                for (int si = 0; si + 3 < c.Pts.Length; si += 2)
                 {
-                    nx = -nx; nz = -nz; d = -d;
+                    float x0 = c.Pts[si] / 64f, z0 = c.Pts[si + 1] / 64f;
+                    float x1 = c.Pts[si + 2] / 64f, z1 = c.Pts[si + 3] / 64f;
+                    float dx = x1 - x0, dz = z1 - z0;
+                    float len = (float)Math.Sqrt(dx * dx + dz * dz);
+                    if (len < 1e-6f || float.IsNaN(len) || float.IsInfinity(len)) continue;
+
+                    // 跟 WeaponRefine 同一套侧别：cross = dx*(z-z0) - dz*(x-x0)，side>0 保留 cross>=0
+                    float nx = -dz / len, nz = dx / len;
+                    float d = -(nx * x0 + nz * z0);
+                    if (c.Side < 0)
+                    {
+                        nx = -nx; nz = -nz; d = -d;
+                    }
+                    var pl = new PlaneCut.Plane { Nx = nx, Ny = 0f, Nz = nz, D = d };
+                    // 修型的一刀只切首尾两点之间（0.9.24 起存的刀口带 Bounded 标记）；
+                    // 老刀口（Extend=true 但没标记）继续按无限平面切到料边，免得已经收过形的武器被改样
+                    if (c.Bounded) pl = pl.BoundedTo(gx0, gz0, gx1, gz1);
+                    planes.Add(pl);
                 }
-                var pl = new PlaneCut.Plane { Nx = nx, Ny = 0f, Nz = nz, D = d };
-                // 修型的一刀只切两点之间（0.9.24 起存的刀口带 Bounded 标记）；
-                // 老刀口（Extend=true 但没标记）继续按无限平面切到料边，免得已经收过形的武器被改样
-                if (c.Bounded) pl = pl.BoundedTo(x0, z0, x1, z1);
-                planes.Add(pl);
             }
             return planes;
         }

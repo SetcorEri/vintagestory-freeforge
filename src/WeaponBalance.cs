@@ -135,6 +135,12 @@ namespace Freeforge
         public int minStrokeMs = 300;
 
         /// <summary>
+        /// 切割台划线后用砂轮磨掉：每磨掉 1 个 1/64 子格的体积需要按住右键多少秒。
+        /// 0.03 = 磨掉一整格体素（16 子格）约 0.48 秒，磨掉 100 子格约 3 秒。
+        /// </summary>
+        public float grindSecondsPerSubcell = 0.03f;
+
+        /// <summary>
         /// 切边收薄宽度（单位 1/64 格）。靠近被磨掉的格子多宽范围内，
         /// 厚度从满厚线性收到 edgeMinHalfSub：把 1/16 的等高楼梯变成连续斜面。
         /// 0 = 关闭（回到纯体素厚度的方块棱）。

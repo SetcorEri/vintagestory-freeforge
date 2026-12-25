@@ -2027,6 +2027,9 @@ namespace Freeforge
                         {
                             float tmp = cs[3 + t]; cs[3 + t] = cs[9 + t]; cs[9 + t] = tmp;
                         }
+                        // 绕序翻成朝外后，法线也得跟着翻：否则存进去的是朝内的法线/面别，
+                        // 普通体素面按反的面光照明，和裁切出来的切面（法线朝外）明暗对不上。
+                        nx = ox; ny = oy; nz = oz;
                     }
                     quads.Add(new FFEmitQuad
                     {

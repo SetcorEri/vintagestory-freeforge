@@ -44,17 +44,18 @@ namespace Freeforge
         private readonly long hash;
         private readonly bool shapeLocked;
 
-        private RefineMode mode = RefineMode.Cut;
-        private static RefineMode lastMode = RefineMode.Cut;   // 面板重开后回到的模式
+        // 修型（划线切割）已改为世界里的切割台沉浸式流程，面板不再提供修型页签
+        private RefineMode mode = RefineMode.None;
+        private static RefineMode lastMode = RefineMode.None;   // 面板重开后回到的模式
         private GuiElementRefineCanvas canvas;
         private GuiElementRefinePreview preview;
         private GuiElementRefineOverlay overlay;
         private GuiComposer compo;
         private GuiElementDynamicText statText, hintText, viewText;
 
-        private GuiElementTextButton btnCut, btnErase, btnEdge, btnSection, btnTip, btnClear, btnSubmit, btnUndo;
+        private GuiElementTextButton btnErase, btnEdge, btnSection, btnTip, btnClear, btnSubmit, btnUndo;
         private string lblCut, lblErase, lblEdge, lblSection, lblTip;
-        private string lastCutText, lastEraseText, lastEdgeText, lastSectionText, lastTipText;
+        private string lastEraseText, lastEdgeText, lastSectionText, lastTipText;
 
         public GuiDialogRefine(ICoreClientAPI capi, ItemStack stack) : base(capi)
         {
@@ -194,16 +195,14 @@ else
                 .AddInteractiveElement(statText, "statText")
                 .AddInteractiveElement(hintText, "hintText")
                 .AddInteractiveElement(viewText, "viewText")
-                .AddSmallButton(lblCut, () => SetMode(RefineMode.Cut),
-                    ElementBounds.Fixed(0, TabsY, TabW, TabH), EnumButtonStyle.Normal, "btnCut")
-                .AddSmallButton(lblErase, () => SetMode(RefineMode.Erase),
-                    ElementBounds.Fixed(TabW + TabGap, TabsY, TabW, TabH), EnumButtonStyle.Normal, "btnErase")
                 .AddSmallButton(lblEdge, () => SetMode(RefineMode.Edge),
-                    ElementBounds.Fixed((TabW + TabGap) * 2, TabsY, TabW, TabH), EnumButtonStyle.Normal, "btnEdge")
+                    ElementBounds.Fixed(0, TabsY, TabW, TabH), EnumButtonStyle.Normal, "btnEdge")
                 .AddSmallButton(lblSection, () => SetMode(RefineMode.Section),
-                    ElementBounds.Fixed((TabW + TabGap) * 3, TabsY, TabW, TabH), EnumButtonStyle.Normal, "btnSection")
+                    ElementBounds.Fixed(TabW + TabGap, TabsY, TabW, TabH), EnumButtonStyle.Normal, "btnSection")
                 .AddSmallButton(lblTip, () => SetMode(RefineMode.Tip),
-                    ElementBounds.Fixed((TabW + TabGap) * 4, TabsY, TabW, TabH), EnumButtonStyle.Normal, "btnTip")
+                    ElementBounds.Fixed((TabW + TabGap) * 2, TabsY, TabW, TabH), EnumButtonStyle.Normal, "btnTip")
+                .AddSmallButton(lblErase, () => SetMode(RefineMode.Erase),
+                    ElementBounds.Fixed((TabW + TabGap) * 3, TabsY, TabW, TabH), EnumButtonStyle.Normal, "btnErase")
                 .AddSmallButton(Loc.L("ui-refine-undo"), OnUndoButton,
                     ElementBounds.Fixed(UndoX, TabsY, ActW, TabH), EnumButtonStyle.Normal, "btnUndo")
                 .AddSmallButton(Loc.L("ui-refine-clear"), OnClearCurrent,
@@ -217,7 +216,6 @@ else
             // 取控件引用：个别版本的元素键不同也不至于把面板带崩
             try
             {
-                btnCut = compo.GetElement("btnCut") as GuiElementTextButton;
                 btnErase = compo.GetElement("btnErase") as GuiElementTextButton;
                 btnEdge = compo.GetElement("btnEdge") as GuiElementTextButton;
                 btnSection = compo.GetElement("btnSection") as GuiElementTextButton;
@@ -226,7 +224,7 @@ else
                 btnUndo = compo.GetElement("btnUndo") as GuiElementTextButton;
                 btnSubmit = compo.GetElement("btnSubmit") as GuiElementTextButton;
 
-                overlay.Tabs = new[] { btnCut, btnErase, btnEdge, btnSection, btnTip };
+                overlay.Tabs = new[] { btnEdge, btnSection, btnTip, btnErase };
             }
             catch (Exception e)
             {
@@ -270,9 +268,19 @@ else
             catch (Exception e) { capi.Logger.Warning("[freeforge] 面板状态行刷新失败: " + e.Message); }
         }
 
+        /// <summary>页签选中下标（Tabs = { 刃线, 弯折, 刀尖线, 精细占位 }）。</summary>
+        private static int TabIndex(RefineMode m)
+        {
+            if (m == RefineMode.Edge) return 0;
+            if (m == RefineMode.Section) return 1;
+            if (m == RefineMode.Tip) return 2;
+            if (m == RefineMode.Erase) return 3;
+            return -1;
+        }
+
         /// <summary>模式名（标题和状态行都用它）。</summary>
         private string ModeName()
-            => mode == RefineMode.None ? Loc.L("ui-refine-mode-none")
+            => mode == RefineMode.None || mode == RefineMode.Cut ? Loc.L("ui-refine-mode-none")
              : mode == RefineMode.Edge ? lblEdge
              : mode == RefineMode.Erase ? lblErase
              : mode == RefineMode.Section ? lblSection
@@ -289,16 +297,14 @@ else
             {
                 if (overlay != null)
                 {
-                    overlay.Selected = (int)mode;
-                    overlay.Disabled[0] = shapeLocked;
-                    overlay.Disabled[1] = false;   // 精细已下线只留占位，不画"锁住"斜杠
-                    overlay.Disabled[2] = false;
-                    overlay.Disabled[3] = shapeLocked;
-                    overlay.Disabled[4] = false;
+                    overlay.Selected = TabIndex(mode);
+                    overlay.Disabled[0] = false;   // 刃线
+                    overlay.Disabled[1] = shapeLocked; // 弯折
+                    overlay.Disabled[2] = false;   // 刀尖线
+                    overlay.Disabled[3] = false;   // 精细占位（常灰，不画斜杠）
                 }
 
                 // 页签本身永远可点（未选状态也要能点回来），只有修型打磨后锁住外形类
-                SetTabText(ref btnCut, ref lastCutText, lblCut, false, !shapeLocked);
                 SetTabText(ref btnErase, ref lastEraseText, lblErase, false, false);   // 占位按钮：常灰、不可点
                 SetTabText(ref btnEdge, ref lastEdgeText, lblEdge, false, true);
                 SetTabText(ref btnSection, ref lastSectionText, lblSection, false, !shapeLocked);
@@ -342,8 +348,8 @@ else
         /// <summary>点页签：同一个再点一次就是取消选中（回到"没选"，模型上左键不做事）。</summary>
         private bool SetMode(RefineMode m)
         {
-            // 精细（擦除）功能已下线，按钮只作占位：吞掉点击，不切模式、不动画布状态
-            if (m == RefineMode.Erase) return true;
+            // 修型页签已下线（改为切割台沉浸式修型）；精细（擦除）也早已下线只留占位
+            if (m == RefineMode.Erase || m == RefineMode.Cut) return true;
 
             // 已经开过刃就不能再改外形了，只能改刃线
             if (shapeLocked && m != RefineMode.Edge && m != RefineMode.Tip)

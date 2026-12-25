@@ -65,6 +65,7 @@
 		"_note": "maxRemovedFraction = 一张胚料最多磨掉自身体积的比例（按第一次精修时的体积为基线），默认 0.30：磨太多就变成铁块磨成刀了。minStrokeMs = 一笔最少按住多少毫秒才算数，服务端校验。edgeBevelSub = 刃口圆弧的宽度（1/64 格），0 关掉；edgeMinHalfSub = 收薄下限半厚（1/64 格），1 = 刃口总厚 0.5 体素。这两个只影响带精修掩码的外观。",
 		"maxRemovedFraction": 0.30,
 		"minStrokeMs": 300,
+		"grindSecondsPerSubcell": 0.03,
 		"edgeBevelSub": 6.0,
 		"edgeMinHalfSub": 0.5,
 		"smoothBandSub": 16.0,
