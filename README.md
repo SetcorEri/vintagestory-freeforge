@@ -4,7 +4,7 @@
 《复古物语》Vintage Story 1.23 的自由锻打武器 mod：不再照着固定配方出剑，而是在武器砧上一锤一锤敲出任意形状的体素胚料，再走完精修外形 → 打磨 → 淬火 → 二次打磨开刃 → 装手柄 → 取名，得到一把外观完全属于你自己的武器。
 
 - modid：`freeforge`
-- 当前版本：`0.9.10`
+- 当前版本：`0.9.26`
 - 目标游戏版本：**1.23.0-pre.2**（运行时 .NET 10）
 - 客户端与服务端都需要安装（`Universal` / `requiredOnClient` / `requiredOnServer`）
 
@@ -110,7 +110,7 @@
 
 ## 安装
 
-把 `freeforge-0.9.10.zip` 放进游戏数据目录的 `Mods`（例如 `%APPDATA%/VintagestoryData/Mods`，或自建的 `E:\复古物语\1.23\Mods`），重启游戏。仓库只放源码，发布包在 Releases 之外另行分发。
+把 `freeforge-0.9.26.zip` 放进游戏数据目录的 `Mods`（例如 `%APPDATA%/VintagestoryData/Mods`，或自建的 `E:\复古物语\1.23\Mods`），重启游戏。仓库只放源码，发布包在 Releases 之外另行分发。
 
 ## 从源码构建
 
@@ -129,6 +129,8 @@ pwsh -File build.ps1 -GameDir "D:\Vintagestory" -DataDir "D:\VintagestoryData" -
 ```
 src/                     C# 源码，一个功能一个 ModSystem
 assets/freeforge/        itemtypes、lang、config、recipes
+docs/                    开发文档（交接说明、功能清单、开发方向报告、待测试清单、踩坑记录等）
+docs/history/            历史资料（旧版清理清单、旧待测试清单、发版清单，只读留档）
 global.json              .NET SDK 版本钉
 build.ps1                编译 + 打包 + 安装
 ModConfig/freeforge-weaponbalance.json   本机数值覆盖（游戏数据目录下，可不存在）
@@ -146,7 +148,7 @@ ModConfig/freeforge-weaponbalance.json   本机数值覆盖（游戏数据目录
 
 ## 交接
 
-后续接手请看 `交接说明.md`（模块地图、数据流、坑清单、阅读顺序）、`功能清单.md`（0.9.8 功能现状）与 `开发方向报告.md`（待办与计划）；`代码清理清单-0.7.15.md`、`发版清单.md` 为历史资料。
+后续接手请看 `docs/交接说明.md`（模块地图、数据流、坑清单、阅读顺序）、`docs/功能清单.md` 与 `docs/开发方向报告.md`（待办与计划）；`docs/history/` 下的旧清理清单、发版清单为历史资料。
 
 ## 许可
 
