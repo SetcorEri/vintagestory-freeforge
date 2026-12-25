@@ -257,7 +257,7 @@
   "msg-geom-mode": "This weapon now uses the {0} mesh (pick it up again to see the change)",
   "msg-geom": "length {0} / width {1} / thick {2} vox, {3} solid\n1/64 mask {4} cells ({5}x{6})\nmode {8} | rev {9} | geometry hash {7}",
   "cmd-refine-desc": "Refine: grind away the material on the far side of a drawn outline (billets only)",
-  "cmd-refine-info": "No argument: prints grid size, volume, baseline volume and how much can still be removed.\nWith argument: keep;x,z;x,z;x,z... where coords are 1/64 grid (x along length, z along width). First pair is the kept side (cursor cell), then at least three outline vertices, auto-closed. Total removal is capped at 30% of the baseline volume.",
+  "cmd-refine-info": "No argument: prints grid size, volume, baseline volume and how much can still be removed.\nWith argument: keep;x,z;x,z;x,z... where coords are 1/64 grid (x along length, z along width). First pair is the kept side (cursor cell), then at least three outline vertices, auto-closed. Total removal is not capped.",
   "msg-refine-info": "length {0} / width {1} vox, panel grid {2}x{3}\nsolid {4} vox / {5} subcells, baseline {6} subcells, removable {7} subcells",
   "msg-refine": "removed {0} subcells (~{1} vox), {2} -> {3} subcells, removable left {4} subcells",
   "err-refine-billet": "Refining only works on billets; finished weapons wait for the sharpness system",
