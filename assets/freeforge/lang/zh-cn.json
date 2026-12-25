@@ -334,6 +334,8 @@
   "item-cuttingmat": "切割垫",
   "item-carvingknife": "刻刀",
   "itemdesc-carvingknife": "在切割台上给工件划线修型。<br>右键几下：点出折线轮廓；左键：点要保留的那一侧确认；Z：撤销一步。<br>划完后手持工件对着砂轮按住右键，按磨掉的体积计时磨完。",
+  "item-edgeremover": "擦线器",
+  "itemdesc-edgeremover": "在切割台上对着工件右键：完全清除已画好的全部刃线（含磨到一半、已磨完的）。这一步按 Z 可以撤回。",
   "block-cuttingtable-*": "切割台",
   "blockdesc-cuttingtable-*": "垫了切割垫的木桌。把胚料放上去，用刻刀划线、再用砂轮磨掉，即可在淬火前修型。",
   "hotkey-cutundo": "切割台：撤销一步",
@@ -347,8 +349,11 @@
   "err-refine-line": "这条线没有长度，已取消。",
   "err-refine-face-used": "这些格子已经在另一面划过线了，同一格体素只能在一面画线。",
   "msg-cuttable-cut-ok": "划线完成：{0} 段、要磨掉约 {2} 格体积，预计按住砂轮磨 {1} 秒。",
+  "msg-cuttable-edge-ok": "刃线画好了：{0} 段。去砂轮按住右键，磨出刃面。",
   "msg-cuttable-nothing-undo": "没有可以撤销的动作了。",
   "msg-cuttable-undone": "已撤销上一步。",
+  "msg-cuttable-edge-cleared": "已清除这件工件上画好的全部刃线。",
+  "msg-cuttable-no-edge": "这件工件上没有画好的刃线可清。",
   "msg-trim-grind-start": "按住右键开始打磨：还有 {0} 段，约 {1} 秒。松手会暂停进度。",
   "msg-trim-grind-step": "磨完一段：还剩 {0} 段，约 {1} 秒。"
 }

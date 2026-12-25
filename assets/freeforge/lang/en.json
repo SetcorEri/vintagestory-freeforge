@@ -332,6 +332,8 @@
   "item-cuttingmat": "Cutting mat",
   "item-carvingknife": "Carving knife",
   "itemdesc-carvingknife": "Scribe trim lines on a workpiece at a cutting table.<br>Right-click several times: place polyline points; Left-click: click the side to keep; Z: undo one step.<br>Then hold right-click on a grindstone with the workpiece to grind away the removed volume over time.",
+  "item-edgeremover": "Edge line eraser",
+  "itemdesc-edgeremover": "Right-click a workpiece on a cutting table to completely clear all drawn edge lines (half-ground or finished ones included). Z undoes this step.",
   "block-cuttingtable-*": "Cutting table",
   "blockdesc-cuttingtable-*": "A wooden table with a cutting mat. Put a billet on it, scribe with the carving knife and grind it off on a grindstone to shape it before quenching.",
   "hotkey-cutundo": "Cutting table: undo one step",
@@ -345,8 +347,11 @@
   "err-refine-line": "That line has zero length, cancelled.",
   "err-refine-face-used": "Those cells are already scribed from the other face; each voxel may only be scribed on one face.",
   "msg-cuttable-cut-ok": "Line done: {0} segment(s), about {2} voxels removed, hold the grindstone for about {1}s.",
+  "msg-cuttable-edge-ok": "Edge line set: {0} segment(s). Hold the grindstone to grind the bevel.",
   "msg-cuttable-nothing-undo": "Nothing left to undo.",
   "msg-cuttable-undone": "Undid the last step.",
+  "msg-cuttable-edge-cleared": "All drawn edge lines cleared.",
+  "msg-cuttable-no-edge": "This workpiece has no edge lines to clear.",
   "msg-trim-grind-start": "Hold right-click to grind: {0} segment(s) left, about {1}s. Release to pause.",
   "msg-trim-grind-step": "Segment ground: {0} left, about {1}s."
 }

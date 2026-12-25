@@ -56,6 +56,12 @@ namespace Freeforge
             public float[] TipSegs;            // 刀尖刃口真实外轮廓（多条裁切拼出来的折线弧）：每 6 个数 x0,z0,x1,z1 + 外法线 nx,nz
             public float[][] TipFans;          // 每段衔接处（主体刃边缘线→第一段、相邻两段之间）的圆弧小平面：
                                                // 每组 [圆心x, 圆心z, 门限半径, 然后每 6 个数一条弦 x0,z0,x1,z1,外法线nx,nz]
+            // 多条折线衔接（同一条折线拆出来的各段共用统一宽度 w）：
+            public bool HasThin;                           // 刃口线（最薄处）起点由外部按拐角斜接算好
+            public float ThinX0, ThinZ0, ThinX1, ThinZ1;   // 本段刃口线两端点（子格）
+            public bool HasMiterLo, HasMiterHi;            // 起点/终点拐角的斜接分界（半平面约束）
+            public float MLx, MLz, MLgx, MLgz;             // (p - ML)·g >= 0 才属于本段
+            public float MHx, MHz, MHgx, MHgz;             // (p - MH)·g <= 0 才属于本段
         }
 
         public static Line MakeSegment(float x0, float z0, float x1, float z1, int side)
@@ -497,25 +503,115 @@ namespace Freeforge
             if (edges.Count == 0) return plans;
             float[] tipPts = WeaponRefine.LoadEdgeTip(stack, raw, p);
 
-            // 先算出每条刃线的宽度，再决定刀尖过渡线挂哪条：
-            // 挂到离它最近的那条有效刃线上，不能写死第 0 条
-            // （第 0 条可能贴着轮廓、宽度为 0 被丢掉，刀尖那段就整段没了）
-            var rawSides = new List<int>(edges.Count);
-            for (int i = 0; i < edges.Count; i++) rawSides.Add(WeaponRefine.EdgeSideAt(stack, i));
-            // 上一版存过的多点折线在这里展开成多条两段刃线（老档里的刀才不会画成尖刺）
-            ExpandPairs(edges, rawSides, out List<float[]> pairs, out List<int> pairSides);
-            if (pairs.Count == 0) return plans;
+            // 每条刃线记录（一次画出来的多点折线）按相邻两点拆段，但同一条折线内各段：
+            // 1) 共用一个刃面宽度（取各段沿法线到轮廓的最小距离里的最小值）→ 坡度统一、刃口线连成一条等距折线；
+            // 2) 拐角斜接：刃口折线的拐点落在两段法线的角平分线上（到两边法线距离都等于 w），
+            //    相邻两段坡面共用这个斜接点、在角平分面处相接 → 拐角干净过渡，不会一格一格错开成阶梯。
+            var lines = new List<Line>();
+            var widths = new List<float>();
+            var segThin = new List<float[]>();
+            var segMiter = new List<float[]>();
 
-            var lines = new List<Line>(pairs.Count);
-            var widths = new List<float>(pairs.Count);
-            for (int i = 0; i < pairs.Count; i++)
+            for (int s = 0; s < edges.Count; s++)
             {
-                int side = pairSides[i];
-                Line ln = side != 0 ? MakeLine(pairs[i], side) : default;
-                float width = ln.Valid ? ComputeWidth(ln, solid) : 0f;
-                lines.Add(ln);
-                widths.Add(width);
+                float[] e = edges[s];
+                if (e == null || e.Length < 4) continue;
+                int side = WeaponRefine.EdgeSideAt(stack, s);
+                if (side == 0) continue;
+
+                var pts = new List<float>();
+                for (int k = 0; k + 1 < e.Length; k += 2)
+                {
+                    float x = e[k], z = e[k + 1];
+                    if (pts.Count >= 2 && Math.Abs(pts[pts.Count - 2] - x) < 0.01f
+                        && Math.Abs(pts[pts.Count - 1] - z) < 0.01f) continue;
+                    pts.Add(x);
+                    pts.Add(z);
+                }
+                int np = pts.Count / 2;
+                if (np < 2) continue;
+
+                var segLines = new List<Line>();
+                var segList = new List<float[]>();
+                for (int i = 0; i + 1 < np; i++)
+                {
+                    Line ln = MakeSegment(pts[i * 2], pts[i * 2 + 1], pts[i * 2 + 2], pts[i * 2 + 3], side);
+                    if (!ln.Valid) continue;
+                    segLines.Add(ln);
+                    segList.Add(new[] { pts[i * 2], pts[i * 2 + 1], pts[i * 2 + 2], pts[i * 2 + 3] });
+                }
+                int k2 = segLines.Count;
+                if (k2 == 0) continue;
+
+                float w = float.MaxValue;
+                for (int i = 0; i < k2; i++)
+                {
+                    float wi = ComputeWidth(segLines[i], solid);
+                    if (wi > 0.05f && wi < w) w = wi;
+                }
+                if (w == float.MaxValue || w <= 0.05f) continue;
+
+                // 刃口（最薄处）折点：两端沿本段法线偏移 w；中间拐点按两段法线的角平分线斜接
+                var thin = new float[(k2 + 1) * 2];
+                for (int j = 0; j <= k2; j++)
+                {
+                    float px, pz, ox, oz;
+                    if (j == 0)
+                    {
+                        px = segList[0][0]; pz = segList[0][1];
+                        ox = segLines[0].Nx * w; oz = segLines[0].Nz * w;
+                    }
+                    else if (j == k2)
+                    {
+                        px = segList[k2 - 1][2]; pz = segList[k2 - 1][3];
+                        ox = segLines[k2 - 1].Nx * w; oz = segLines[k2 - 1].Nz * w;
+                    }
+                    else
+                    {
+                        px = segList[j][0]; pz = segList[j][1];
+                        float n1x = segLines[j - 1].Nx, n1z = segLines[j - 1].Nz;
+                        float n2x = segLines[j].Nx, n2z = segLines[j].Nz;
+                        float den = 1f + n1x * n2x + n1z * n2z;
+                        if (den < 0.25f) { ox = n1x * w; oz = n1z * w; }
+                        else { ox = (n1x + n2x) * w / den; oz = (n1z + n2z) * w / den; }
+                    }
+                    thin[j * 2] = px + ox;
+                    thin[j * 2 + 1] = pz + oz;
+                }
+
+                for (int i = 0; i < k2; i++)
+                {
+                    lines.Add(segLines[i]);
+                    widths.Add(w);
+                    segThin.Add(new[] { thin[i * 2], thin[i * 2 + 1], thin[(i + 1) * 2], thin[(i + 1) * 2 + 1] });
+                    bool hasLo = false, hasHi = false;
+                    float loX = 0f, loZ = 0f, loGx = 0f, loGz = 0f, hiX = 0f, hiZ = 0f, hiGx = 0f, hiGz = 0f;
+                    if (i > 0)
+                    {
+                        float gx = segLines[i - 1].Dx + segLines[i].Dx, gz = segLines[i - 1].Dz + segLines[i].Dz;
+                        float gl = (float)Math.Sqrt(gx * gx + gz * gz);
+                        if (gl > 0.1f)
+                        {
+                            hasLo = true; loX = segLines[i].X0; loZ = segLines[i].Z0; loGx = gx / gl; loGz = gz / gl;
+                        }
+                    }
+                    if (i + 1 < k2)
+                    {
+                        float gx = segLines[i].Dx + segLines[i + 1].Dx, gz = segLines[i].Dz + segLines[i + 1].Dz;
+                        float gl = (float)Math.Sqrt(gx * gx + gz * gz);
+                        if (gl > 0.1f)
+                        {
+                            hasHi = true;
+                            hiX = segLines[i].X0 + segLines[i].Dx * segLines[i].Len;
+                            hiZ = segLines[i].Z0 + segLines[i].Dz * segLines[i].Len;
+                            hiGx = gx / gl; hiGz = gz / gl;
+                        }
+                    }
+                    segMiter.Add(new[] { hasLo ? 1f : 0f, loX, loZ, loGx, loGz, hasHi ? 1f : 0f, hiX, hiZ, hiGx, hiGz });
+                }
             }
+            if (lines.Count == 0) return plans;
+
             int tipAt = -1;
             if (tipPts != null && tipPts.Length >= 4)
             {
@@ -535,7 +631,20 @@ namespace Freeforge
                 if (!lines[i].Valid || widths[i] <= 0.05f) continue;
                 EdgePlan plan = BuildPlan(lines[i], widths[i], i == tipAt ? tipPts : null,
                     solid, minX, minZ, maxX, maxZ, cutPlanes);
-                if (plan.Valid) plans.Add(plan);
+                if (!plan.Valid) continue;
+                if (!plan.HasTip)
+                {
+                    float[] th = segThin[i];
+                    float[] mt = segMiter[i];
+                    plan.HasThin = true;
+                    plan.ThinX0 = th[0]; plan.ThinZ0 = th[1]; plan.ThinX1 = th[2]; plan.ThinZ1 = th[3];
+                    plan.HasMiterLo = mt[0] > 0.5f; plan.MLx = mt[1]; plan.MLz = mt[2]; plan.MLgx = mt[3]; plan.MLgz = mt[4];
+                    plan.HasMiterHi = mt[5] > 0.5f; plan.MHx = mt[6]; plan.MHz = mt[7]; plan.MHgx = mt[8]; plan.MHgz = mt[9];
+                    // 有斜接约束的一端坡面纵向放开（由角平分面截止）；折线两端仍按本段长度收口
+                    if (plan.HasMiterLo) plan.MainTMin = float.NegativeInfinity;
+                    if (plan.HasMiterHi) plan.MainTMax = float.PositiveInfinity;
+                }
+                plans.Add(plan);
             }
             return plans;
         }
@@ -592,6 +701,74 @@ namespace Freeforge
             return true;
         }
 
+        /// <summary>
+        /// 主体段坡面平面：与 AddCellPlanes 同样的“刃线(最厚) → 刃口线(最薄)”解析平面，
+        /// 但刃口线起点可用折线斜接算好的点（plan.HasThin），并受拐角角平分面约束（plan.HasMiterLo/Hi），
+        /// 让同一条折线的相邻两段在拐角处共用一个斜接点、坡面在角平分面相接，没有台阶。
+        /// </summary>
+        private static bool AddMainPlanes(in EdgePlan plan, float x0, float y0, float z0, float x1, float y1, float z1,
+            float scale, float yTop, float yBot, List<PlaneCut.Plane> planes)
+        {
+            Line ln = plan.MainLn;
+            if (!ln.Valid || scale <= 1e-9f || planes == null) return false;
+            float sx0 = x0 / scale, sx1 = x1 / scale, sz0 = z0 / scale, sz1 = z1 / scale;
+
+            float t0 = (sx0 - ln.X0) * ln.Dx + (sz0 - ln.Z0) * ln.Dz;
+            float t1 = (sx1 - ln.X0) * ln.Dx + (sz1 - ln.Z0) * ln.Dz;
+            float t2 = (sx0 - ln.X0) * ln.Dx + (sz1 - ln.Z0) * ln.Dz;
+            float t3 = (sx1 - ln.X0) * ln.Dx + (sz0 - ln.Z0) * ln.Dz;
+            float tMin = Math.Min(Math.Min(t0, t1), Math.Min(t2, t3));
+            float tMax = Math.Max(Math.Max(t0, t1), Math.Max(t2, t3));
+            if (tMax < plan.MainTMin - 0.01f || tMin > plan.MainTMax + 0.01f) return false;
+
+            if (plan.HasMiterLo)
+            {
+                float a0 = (sx0 - plan.MLx) * plan.MLgx + (sz0 - plan.MLz) * plan.MLgz;
+                float a1 = (sx1 - plan.MLx) * plan.MLgx + (sz0 - plan.MLz) * plan.MLgz;
+                float a2 = (sx0 - plan.MLx) * plan.MLgx + (sz1 - plan.MLz) * plan.MLgz;
+                float a3 = (sx1 - plan.MLx) * plan.MLgx + (sz1 - plan.MLz) * plan.MLgz;
+                float amax = Math.Max(Math.Max(a0, a1), Math.Max(a2, a3));
+                if (amax < -0.02f) return false;
+            }
+            if (plan.HasMiterHi)
+            {
+                float a0 = (sx0 - plan.MHx) * plan.MHgx + (sz0 - plan.MHz) * plan.MHgz;
+                float a1 = (sx1 - plan.MHx) * plan.MHgx + (sz0 - plan.MHz) * plan.MHgz;
+                float a2 = (sx0 - plan.MHx) * plan.MHgx + (sz1 - plan.MHz) * plan.MHgz;
+                float a3 = (sx1 - plan.MHx) * plan.MHgx + (sz1 - plan.MHz) * plan.MHgz;
+                float amin = Math.Min(Math.Min(a0, a1), Math.Min(a2, a3));
+                if (amin > 0.02f) return false;
+            }
+
+            float d0 = (sx0 - ln.X0) * ln.Nx + (sz0 - ln.Z0) * ln.Nz;
+            float d1 = (sx1 - ln.X0) * ln.Nx + (sz1 - ln.Z0) * ln.Nz;
+            float d2 = (sx0 - ln.X0) * ln.Nx + (sz1 - ln.Z0) * ln.Nz;
+            float d3 = (sx1 - ln.X0) * ln.Nx + (sz0 - ln.Z0) * ln.Nz;
+            float dMax = Math.Max(Math.Max(d0, d1), Math.Max(d2, d3));
+            if (dMax <= 0f) return false;
+            if (plan.Width <= 0.05f) return false;
+
+            float yTopS = yTop / scale;
+            float yBotS = yBot / scale;
+            float half = (yTopS - yBotS) * 0.5f;
+            if (half <= 1e-5f) return false;
+            float yMid = (yTopS + yBotS) * 0.5f;
+
+            Line thin = OffsetLine(ln, plan.Width);
+            if (plan.HasThin)
+            {
+                thin.X0 = plan.ThinX0;
+                thin.Z0 = plan.ThinZ0;
+            }
+            if (!TryPlaneFromTwoLines(ln, yTopS, thin, yMid, out PlaneCut.Plane top)) return false;
+            if (!TryPlaneFromTwoLines(ln, yBotS, thin, yMid, out PlaneCut.Plane bot)) return false;
+            top.D *= scale;
+            bot.D *= scale;
+            planes.Add(top);
+            planes.Add(bot);
+            return true;
+        }
+
         public static bool AddPlanPlanes(in EdgePlan plan,
             float x0, float y0, float z0, float x1, float y1, float z1,
             float scale, float yTop, float yBot, List<PlaneCut.Plane> planes)
@@ -600,8 +777,7 @@ namespace Freeforge
             bool any = false;
             // 主体段是沿主体刃线的等宽直坡面；刀尖段按真实外轮廓（多刀裁切拼出的折线弧）逐段生成同样的坡面，
             // 段与段之间用圆弧弦过渡。平面都是解析的，不按体素采样切面，所以不会有阶梯和凸起。
-            if (AddCellPlanes(plan.MainLn, x0, y0, z0, x1, y1, z1,
-                    scale, yTop, yBot, plan.Width, plan.MainTMin, plan.MainTMax, planes))
+            if (AddMainPlanes(plan, x0, y0, z0, x1, y1, z1, scale, yTop, yBot, planes))
                 any = true;
             if (plan.HasTip)
             {

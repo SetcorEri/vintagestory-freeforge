@@ -52,6 +52,12 @@ namespace Freeforge
                         CuttingTable.ClientAddPoint(capi, be, blockSel.Position);
                     handled = true;
                 }
+                else if (CuttingTable.IsEdgeRemover(held))
+                {
+                    if (world.Side == EnumAppSide.Server)
+                        CuttingTable.ServerClearEdges(byPlayer as IServerPlayer, be);
+                    handled = true;
+                }
                 else if (StakeAnvil.IsHammer(held) && !shift)
                 {
                     if (world.Side == EnumAppSide.Server)

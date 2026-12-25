@@ -243,6 +243,13 @@ namespace Freeforge
 
             // 已提交、还没磨掉的刀口：在工件表面留一条线，标明哪里划过线（磨完的刀口从列表里消失）
             List<float[]> pending = CollectPendingCuts(stack);
+            // 已提交、还没在砂轮上磨出坡面的刃线：同样留一条线（磨完的刃线消失、换坡面）
+            List<float[]> edgeLines = CollectPendingEdges(stack);
+
+            // 这两类线存的是原始（未弯折）模型坐标，画到桌上要先按弯折分区摆到玩家看到的位置
+            // （长直段会按分区重新采样成折线，不然跨分区的段会被画成横切刀身的弦）
+            pending = CuttingTable.BendPreviewLines(stack, pending);
+            edgeLines = CuttingTable.BendPreviewLines(stack, edgeLines);
 
             float cursorX = 0f, cursorZ = 0f;
             bool hasCursor = false;
@@ -254,19 +261,19 @@ namespace Freeforge
                     cursorX = sx; cursorZ = sz; hasCursor = true;
                 }
             }
-            if (!hasPts && !hasCursor && pending.Count == 0) return;
+            if (!hasPts && !hasCursor && pending.Count == 0 && edgeLines.Count == 0) return;
 
             // 线落在工件朝上那一面的本地坐标上（Up=0 是模型最高面，Up=1 是翻过来的最低面）
             float faceY = tb.Up == 0 ? pf.ModelYTop + 0.004f : pf.ModelYBottom - 0.004f;
             if (tb.Up != 0 && tb.Up != 1) faceY = pf.ModelYTop + 0.004f;
 
-            string sig = LineSig(tb, pos, pts, hasCursor, cursorX, cursorZ, faceY, pending);
+            string sig = LineSig(tb, pos, pts, hasCursor, cursorX, cursorZ, faceY, pending, edgeLines);
             if (sig != lineSig || lineRef == null)
             {
                 lineRef?.Dispose();
                 lineRef = null;
                 lineSig = sig;
-                lineRef = BuildLineMesh(pts, hasCursor, cursorX, cursorZ, faceY, pending);
+                lineRef = BuildLineMesh(pts, hasCursor, cursorX, cursorZ, faceY, pending, edgeLines);
             }
             if (lineRef == null) return;
             DrawLines(lineRef, world, 2.2f * capi.Settings.Float["wireframethickness"]);
@@ -292,8 +299,24 @@ namespace Freeforge
             return res;
         }
 
+        /// <summary>取这把工件上"画好刃线但还没在砂轮上磨出坡面"的刃线折线（打包子格坐标，判定口径与 EdgeVisible 一致）。</summary>
+        private static List<float[]> CollectPendingEdges(ItemStack stack)
+        {
+            var res = new List<float[]>();
+            if (stack?.Attributes == null) return res;
+            // EdgeVisible：开刃提交后先只是记录，淬火后在砂轮上打磨过才会显示坡面；
+            // 没画刃线（默认已生效）或已磨完 → 不画待磨线
+            if (WeaponRefine.EdgeVisible(stack)) return res;
+            byte[,,] voxels = WeaponMeshBuilder.VoxelsOf(stack);
+            if (voxels == null) return res;
+            WeaponGeometry.Packed p = WeaponGeometry.Pack(voxels,
+                stack.Attributes.GetInt(ItemForgedWeapon.FlipAttr, 0), 1f, false);
+            if (!p.Valid) return res;
+            return WeaponRefine.LoadEdges(stack, voxels, p);
+        }
+
         private static string LineSig(BlockEntityCuttingTable tb, BlockPos pos, float[] pts, bool hasCursor, float cx, float cz, float y,
-            List<float[]> pending)
+            List<float[]> pending, List<float[]> edgeLines)
         {
             var sb = new StringBuilder();
             sb.Append(pos.X).Append(',').Append(pos.Y).Append(',').Append(pos.Z).Append('|');
@@ -311,14 +334,27 @@ namespace Freeforge
                     sb.Append(';');
                 }
             }
+            sb.Append('|');
+            if (edgeLines != null)
+            {
+                for (int k = 0; k < edgeLines.Count; k++)
+                {
+                    float[] ep = edgeLines[k];
+                    sb.Append(k).Append(':');
+                    for (int i = 0; i < ep.Length; i++) sb.Append((int)(ep[i] * 4f)).Append(',');
+                    sb.Append(';');
+                }
+            }
             return sb.ToString();
         }
 
-        private MeshRef BuildLineMesh(float[] pts, bool hasCursor, float cx, float cz, float faceY, List<float[]> pending = null)
+        private MeshRef BuildLineMesh(float[] pts, bool hasCursor, float cx, float cz, float faceY, List<float[]> pending = null,
+            List<float[]> edgeLines = null)
         {
             var segs = new List<float>(); // 每条线 4 个 float：x0,z0,x1,z1
             var segCols = new List<int>();
             int colPending = ColorUtil.ToRgba(255, 255, 150, 60);
+            int colEdge = ColorUtil.ToRgba(120, 200, 255, 80);
             int colChain = ColorUtil.ToRgba(255, 255, 220, 80);
             int colCursor = ColorUtil.ToRgba(230, 120, 235, 255);
 
@@ -333,6 +369,21 @@ namespace Freeforge
                         segs.Add(pp[i]); segs.Add(pp[i + 1]);
                         segs.Add(pp[i + 2]); segs.Add(pp[i + 3]);
                         segCols.Add(colPending);
+                    }
+                }
+            }
+
+            if (edgeLines != null)
+            {
+                for (int k = 0; k < edgeLines.Count; k++)
+                {
+                    float[] ep = edgeLines[k];
+                    if (ep == null || ep.Length < 4) continue;
+                    for (int i = 0; i + 3 < ep.Length; i += 2)
+                    {
+                        segs.Add(ep[i]); segs.Add(ep[i + 1]);
+                        segs.Add(ep[i + 2]); segs.Add(ep[i + 3]);
+                        segCols.Add(colEdge);
                     }
                 }
             }

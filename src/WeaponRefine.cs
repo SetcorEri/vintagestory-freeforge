@@ -304,6 +304,9 @@ namespace Freeforge
         public const string EdgeSideAttr = "ffEdgeSide";
         public const string EdgeSidesAttr = "ffEdgeSides";
         public const string EdgeTipAttr = "ffEdgeTip";
+        /// <summary>刃侧口径版本：>=2 表示刃侧已换算到手持（orient=true）口径。没标记的老折线刃口按切割台口径补换算一次。</summary>
+        public const string EdgeSideVerAttr = "ffEdgeSideVer";
+        public const int EdgeSideVer = 2;
 
         /// <summary>修型（划线切掉的部分）是否已经在淬火前的砂轮上打磨生效。</summary>
         public const string TrimGrindDoneAttr = "ffTrimGrindDone";
@@ -352,11 +355,58 @@ namespace Freeforge
             return res;
         }
 
+        /// <summary>老折线刃口（每段都是两点）在修复前是按切割台口径存的刃侧；多点的是老单线/涂抹刃口，本来就是手持口径。</summary>
+        private static bool AllPairs(ItemStack stack)
+        {
+            float[] raw = (stack?.Attributes?[EdgeAttr] as FloatArrayAttribute)?.value;
+            if (raw == null || raw.Length == 0) return false;
+            int i = 0;
+            while (i < raw.Length)
+            {
+                int n = (int)Math.Round(raw[i]);
+                i++;
+                if (n != 2 || i + 4 > raw.Length) return false;
+                i += 4;
+            }
+            return true;
+        }
+
+        /// <summary>切割台（orient=false）打包和手持（orient=true）打包之间刃侧会不会翻面的系数，通常是 +1。</summary>
+        public static int SideFrameFactor(ItemStack stack, byte[,,] voxels)
+        {
+            if (voxels == null || stack?.Attributes == null) return 1;
+            int[] bb = WeaponGeometry.Bounds(voxels);
+            if (bb[1] < 0) return 1;
+            int flip = stack.Attributes.GetInt(ItemForgedWeapon.FlipAttr, 0);
+            WeaponGeometry.Packed pc = WeaponGeometry.Pack(voxels, flip, 1f, false);
+            if (!pc.Valid) return 1;
+            int detCut = (pc.LengthZ == pc.GripAtMaxEnd) ? 1 : -1;
+
+            bool lenZTrue = (bb[5] - bb[4]) >= (bb[1] - bb[0]);
+            int wMinW = WeaponGeometry.EndWeight(voxels, lenZTrue, false, bb[0], bb[1], bb[4], bb[5]);
+            int wMaxW = WeaponGeometry.EndWeight(voxels, lenZTrue, true, bb[0], bb[1], bb[4], bb[5]);
+            bool gripTrue = wMaxW < wMinW;
+            if (wMinW == wMaxW) gripTrue = false;
+            if (flip != 0) gripTrue = !gripTrue;
+            int detTrue = (lenZTrue == gripTrue) ? 1 : -1;
+            return detCut * detTrue;
+        }
+
+        /// <summary>老存档里按切割台口径存的刃侧要乘的系数；已换算过（带标记）或不是折线刃口时返回 +1。</summary>
+        public static int StackSideFrame(ItemStack stack, byte[,,] voxels)
+        {
+            if (stack?.Attributes == null) return 1;
+            if (stack.Attributes.GetInt(EdgeSideVerAttr, 0) >= EdgeSideVer) return 1;
+            if (!AllPairs(stack)) return 1;
+            return SideFrameFactor(stack, voxels);
+        }
+
         /// <summary>第 index 条刃线自己的开刃侧；老存档没有逐条记录就退回全局刃侧。</summary>
         public static int EdgeSideAt(ItemStack stack, int index)
         {
             List<int> sides = LoadEdgeSidesRaw(stack);
-            if (index >= 0 && index < sides.Count) return sides[index];
+            int f = StackSideFrame(stack, WeaponMeshBuilder.VoxelsOf(stack));
+            if (index >= 0 && index < sides.Count) return sides[index] * f;
             return LoadEdgeSide(stack);
         }
 
@@ -561,8 +611,9 @@ namespace Freeforge
 
             // 多条刃线：追加到已有刃线后面，每条刃线分别记录自己的开刃侧（双刃两侧各一条）
             List<float[]> edgeList = LoadEdgesRaw(stack);
-            List<int> edgeSides = LoadEdgeSidesRaw(stack);
-            int oldGlobal = LoadEdgeSide(stack);
+            int oldFrame = StackSideFrame(stack, voxels);
+            List<int> edgeSides = ConvertSides(LoadEdgeSidesRaw(stack), oldFrame);
+            int oldGlobal = RawEdgeSide(stack) * oldFrame;
             while (edgeSides.Count < edgeList.Count)
                 edgeSides.Add(oldGlobal != 0 ? oldGlobal : 1);
             edgeList.Add(orig);
@@ -570,6 +621,7 @@ namespace Freeforge
             SaveEdges(stack, edgeList);
             SaveEdgeSides(stack, edgeSides);
             stack.Attributes.SetInt(EdgeSideAttr, side > 0 ? 1 : -1);
+            stack.Attributes.SetInt(EdgeSideVerAttr, EdgeSideVer);
             stack.Attributes.SetInt(EdgeGrindDoneAttr, 0);
 
             // 方块外观下看不到楔形，第一次画刃线顺手切到平滑；玩家可用 /freeforge geom voxel 切回
@@ -581,6 +633,160 @@ namespace Freeforge
 
             WeaponMeshBuilder.BumpGeometryRevision(stack);
 
+            o.Ok = true;
+            o.BeforeSub = solid.Count;
+            o.AfterSub = solid.Count;
+            o.RemovedSub = 0;
+            return o;
+        }
+
+        /// <summary>
+        /// 淬火后在切割台上用刻刀画的柳叶刀折线开刃。
+        /// 整条多点折线作为一条刃线记录追加（不吸附、不改玩家画的线），渲染端 EdgeBevel 按相邻两点拆段：
+        /// 同一条折线共用统一刃面宽度、拐角用斜接衔接（坡面在角平分面相交），不会出现阶梯；
+        /// 每段都带同一个开刃侧，建场/渲染仍走 EdgeBevel（统一等宽直坡面 + 圆弧过渡），刃面与刃尖衔接逻辑一律不动。
+        /// pts 是打包子格坐标（1/64，和切割台 BuildPose / PickOnTop 同一套 orient=false、size=1 打包）。
+        /// </summary>
+        public static Outcome ApplyEdgePoly(ItemStack stack, float[] pts, int side)
+        {
+            var o = new Outcome();
+            if (!WeaponMeshBuilder.IsBillet(stack)) return Fail(o, "err-refine-billet");
+            // 淬火后才画刃线（淬火前是修型线）；装柄/命名成武器之后不再改刃线
+            int stage = ForgeDemo.GetStage(stack);
+            if (stage < ForgeDemo.StageQuenched || stage >= ForgeDemo.StageDone)
+                return Fail(o, "err-refine-stage");
+
+            byte[,,] voxels = WeaponMeshBuilder.VoxelsOf(stack);
+            if (voxels == null) return Fail(o, "err-refine-novoxels");
+            WeaponGeometry.Packed p = WeaponGeometry.Pack(voxels,
+                stack.Attributes.GetInt(ItemForgedWeapon.FlipAttr, 0), 1f, false);
+            if (!p.Valid) return Fail(o, "err-refine-novoxels");
+
+            int w = p.Len * Sub, h = p.Wid * Sub;
+            o.GridW = w;
+            o.GridH = h;
+            if (side == 0) return Fail(o, "err-refine-line");
+
+            // 去连续重复点
+            var clean = new List<float>();
+            if (pts != null)
+            {
+                for (int i = 0; i + 1 < pts.Length; i += 2)
+                {
+                    float x = pts[i], z = pts[i + 1];
+                    if (clean.Count >= 2 && Math.Abs(clean[clean.Count - 2] - x) < 0.01f
+                        && Math.Abs(clean[clean.Count - 1] - z) < 0.01f) continue;
+                    clean.Add(x);
+                    clean.Add(z);
+                }
+            }
+            int segs = clean.Count / 2 - 1;
+            if (segs < 1) return Fail(o, "err-refine-line");
+
+            float[] curve = clean.ToArray();
+
+            // 当前轮廓 = 体素 ∧ 掩码 ∧ 已有刀口（修型切掉的不算轮廓）
+            WeaponGeometry.Mask2D solid = WeaponGeometry.Mask2D.FromPacked(p);
+            WeaponGeometry.Mask2D old = LoadMask(stack, voxels, p);
+            if (old != null)
+            {
+                for (int z = 0; z < h; z++)
+                for (int x = 0; x < w; x++)
+                    if (!old.Get(x, z)) solid.Set(x, z, false);
+            }
+            List<CutRec> cuts = LoadCuts(stack);
+
+            var occ = new bool[w * h];
+            for (int z = 0; z < h; z++)
+            for (int x = 0; x < w; x++)
+            {
+                if (!solid.Get(x, z)) continue;
+                bool keep = true;
+                for (int k = 0; k < cuts.Count; k++)
+                {
+                    if (CutSignedDist(cuts[k], x + 0.5f, z + 0.5f) <= 0f) { keep = false; break; }
+                }
+                occ[z * w + x] = keep;
+            }
+
+            // 刃线要贴着轮廓（feather 之内），不能画在料中间
+            float feather = WeaponBalance.Cfg?.refine?.edgeFeatherSub ?? 12f;
+            if (feather < 1f) feather = 1f;
+            float near = float.MaxValue;
+            bool hit = false;
+            for (int z = 0; z < h && !hit; z++)
+            for (int x = 0; x < w && !hit; x++)
+            {
+                int ci = z * w + x;
+                if (!occ[ci]) continue;
+                bool border =
+                    (x == 0 || !occ[ci - 1]) || (x == w - 1 || !occ[ci + 1]) ||
+                    (z == 0 || !occ[ci - w]) || (z == h - 1 || !occ[ci + w]);
+                if (!border) continue;
+                float d = DistToCurve(curve, x + 0.5f, z + 0.5f);
+                if (d < near) near = d;
+                if (near <= feather) hit = true;
+            }
+            if (!hit) return Fail(o, "err-edge-far");
+
+            // 整条折线转原始体素坐标存成一条多点记录（不吸附）：渲染端按相邻两点拆段，同一条折线统一宽度、拐角斜接
+            int[] bnd = WeaponGeometry.Bounds(voxels);
+
+            // 切割台（orient=false）和手持（orient=true）的打包可能镜像/轴互换，开刃侧 side 会跟着翻面。
+            // 这里把 side 统一换算到"手持 orient=true 坐标"的侧，和旧 ApplyEdge 存的口径一致，
+            // 否则手持坡面会开在反面。切割台这边不显示坡面（只画待磨线），不受影响。
+            int sideOri = side * SideFrameFactor(stack, voxels);
+
+            // 老折线刃口可能是修复前按切割台口径存的，追加前先把旧的也换算到手持口径
+            int oldFrame = StackSideFrame(stack, voxels);
+            List<float[]> edgeList = LoadEdgesRaw(stack);
+            List<int> edgeSides = ConvertSides(LoadEdgeSidesRaw(stack), oldFrame);
+            int oldGlobal = RawEdgeSide(stack) * oldFrame;
+            while (edgeSides.Count < edgeList.Count) edgeSides.Add(oldGlobal != 0 ? oldGlobal : 1);
+
+            // 去掉挨得太近的点（1.5 子格以内算同一个折点，末点强制保留），避免生成近乎零长度的段
+            var keepPts = new List<float>();
+            for (int i = 0; i + 1 < clean.Count; i += 2)
+            {
+                float x = clean[i], z = clean[i + 1];
+                if (keepPts.Count >= 2)
+                {
+                    float ddx = x - keepPts[keepPts.Count - 2], ddz = z - keepPts[keepPts.Count - 1];
+                    if (ddx * ddx + ddz * ddz < 2.25f)
+                    {
+                        if (i + 3 < clean.Count) continue;
+                        keepPts[keepPts.Count - 2] = x;
+                        keepPts[keepPts.Count - 1] = z;
+                        continue;
+                    }
+                }
+                keepPts.Add(x);
+                keepPts.Add(z);
+            }
+            int pn = keepPts.Count / 2;
+            if (pn < 2) return Fail(o, "err-refine-line");
+            var orig = new float[pn * 2];
+            for (int i = 0; i < pn; i++)
+            {
+                PackedToOrig(p, keepPts[i * 2], keepPts[i * 2 + 1], bnd[0], bnd[1], bnd[4], bnd[5],
+                    out orig[i * 2], out orig[i * 2 + 1]);
+            }
+            edgeList.Add(orig);
+            edgeSides.Add(sideOri > 0 ? 1 : -1);
+
+            SaveEdges(stack, edgeList);
+            SaveEdgeSides(stack, edgeSides);
+            stack.Attributes.SetInt(EdgeSideAttr, sideOri > 0 ? 1 : -1);
+            stack.Attributes.SetInt(EdgeSideVerAttr, EdgeSideVer);
+            stack.Attributes.SetInt(EdgeGrindDoneAttr, 0);
+
+            if (!string.Equals(WeaponMeshBuilder.ModeOf(stack), WeaponGeometry.ModeSmooth,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                stack.Attributes.SetString(WeaponGeometry.RenderModeAttr, WeaponGeometry.ModeSmooth);
+            }
+
+            WeaponMeshBuilder.BumpGeometryRevision(stack);
             o.Ok = true;
             o.BeforeSub = solid.Count;
             o.AfterSub = solid.Count;
@@ -688,8 +894,9 @@ namespace Freeforge
             // 按行把连着的格子串成折线（一格太密，串起来数据小、长度也对）
             int[] bnd = WeaponGeometry.Bounds(voxels);
             List<float[]> edges = LoadEdgesRaw(stack);
-            List<int> brushSides = LoadEdgeSidesRaw(stack);
-            int brushGlobal = LoadEdgeSide(stack);
+            int oldFrame = StackSideFrame(stack, voxels);
+            List<int> brushSides = ConvertSides(LoadEdgeSidesRaw(stack), oldFrame);
+            int brushGlobal = RawEdgeSide(stack) * oldFrame;
             while (brushSides.Count < edges.Count)
                 brushSides.Add(brushGlobal != 0 ? brushGlobal : 1);
             for (int z = 0; z < h; z++)
@@ -716,6 +923,7 @@ namespace Freeforge
 
             SaveEdges(stack, edges);
             SaveEdgeSides(stack, brushSides);
+            stack.Attributes.SetInt(EdgeSideVerAttr, EdgeSideVer);
             stack.Attributes.SetInt(EdgeGrindDoneAttr, 0);
             o.RemovedSub = 0;
             o.BeforeSub = solid.Count;
@@ -739,6 +947,7 @@ namespace Freeforge
             stack.Attributes.RemoveAttribute(EdgeAttr);
             stack.Attributes.RemoveAttribute(EdgeSideAttr);
             stack.Attributes.RemoveAttribute(EdgeSidesAttr);
+            stack.Attributes.RemoveAttribute(EdgeSideVerAttr);
             stack.Attributes.RemoveAttribute(EdgeTipAttr);
             stack.Attributes.RemoveAttribute(EdgeGrindDoneAttr);
             WeaponMeshBuilder.BumpGeometryRevision(stack);
@@ -826,7 +1035,24 @@ namespace Freeforge
         {
             if (stack?.Attributes == null) return 0;
             int s = stack.Attributes.GetInt(EdgeSideAttr, 0);
+            s = s > 0 ? 1 : (s < 0 ? -1 : 0);
+            if (s == 0) return 0;
+            return s * StackSideFrame(stack, WeaponMeshBuilder.VoxelsOf(stack));
+        }
+
+        /// <summary>读原始存着的全局刃侧（不换算），写刃线时用来和旧的逐条 side 对齐口径。</summary>
+        private static int RawEdgeSide(ItemStack stack)
+        {
+            if (stack?.Attributes == null) return 0;
+            int s = stack.Attributes.GetInt(EdgeSideAttr, 0);
             return s > 0 ? 1 : (s < 0 ? -1 : 0);
+        }
+
+        private static List<int> ConvertSides(List<int> sides, int factor)
+        {
+            if (sides == null || factor > 0) return sides;
+            for (int i = 0; i < sides.Count; i++) sides[i] = -sides[i];
+            return sides;
         }
 
         // ---------------- 孤立料：只留和主体相连的最大一块 ----------------

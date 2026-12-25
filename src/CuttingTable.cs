@@ -77,6 +77,9 @@ namespace Freeforge
         public static bool IsKnife(ItemStack stack)
             => stack?.Collectible is ItemCarvingKnife;
 
+        public static bool IsEdgeRemover(ItemStack stack)
+            => stack?.Collectible is ItemEdgeRemover;
+
         public static float SnapSlide(float slide)
         {
             float snapped = (float)Math.Round(slide * 16f) / 16f;
@@ -176,6 +179,110 @@ namespace Freeforge
             sx = GameMath.Clamp(px * 64f, -padSub, pf.Len * 4f + padSub);
             sz = GameMath.Clamp(pz * 64f, -padSub, pf.Wid * 4f + padSub);
             return true;
+        }
+
+        /// <summary>读取这把工件当前的分区变换链；没弯折过返回 null。</summary>
+        private static SecXform[] SectionSpaces(ItemStack stack, out List<WeaponSections.Sec> secs)
+        {
+            secs = null;
+            try { secs = WeaponSections.Load(stack); }
+            catch { secs = null; }
+            if (secs == null || secs.Count == 0) return null;
+            SecXform[] sp = SecTree.Spaces(secs);
+            return sp != null && sp.Length > 0 ? sp : null;
+        }
+
+        /// <summary>
+        /// 把玩家在切割台上看到的点（模型 + 弯折分区后的位置）反解回原始模型子格坐标。
+        /// 刃线/修型线都是按原始直料建坡面、切面的，不收回来线相对刀身会整体错位。
+        /// </summary>
+        public static void PickToModel(ItemStack stack, ref float sx, ref float sz)
+        {
+            if (stack?.Attributes == null) return;
+            SecXform[] sp = SectionSpaces(stack, out List<WeaponSections.Sec> secs);
+            if (sp == null) return;
+
+            // 在弯折后的刀身里：从最深一层往回找，反解出来的点确实归这一层渲染就采纳
+            // （必须先试分区再判恒等：弯下去的那段弯折后坐标本身就在原始分区框外，先判恒等会漏掉）
+            for (int i = secs.Count - 1; i >= 0; i--)
+            {
+                SecXform spc = sp[i];
+                spc.Inv(sx, sz, out float mx, out float mz);
+                if (SecTree.DeepestIndex(secs, sp, mx, mz) == i)
+                {
+                    sx = mx; sz = mz;
+                    return;
+                }
+            }
+
+            // 没被任何分区框住（直的那一段 / 料外）：弯折不改变它，弯折位置就是模型坐标
+            if (SecTree.DeepestIndex(secs, sp, sx, sz) < 0) return;
+
+            // 点在弯折后刀身让出来的空桌面上（没有原像）：收到最近的一处刀身点，别让线头乱飞
+            float bx = sx, bz = sz, bd = float.MaxValue;
+            for (int i = 0; i < secs.Count; i++)
+            {
+                WeaponSections.Sec s = secs[i];
+                if (s == null) continue;
+                sp[i].Inv(sx, sz, out float mx, out float mz);
+                float cx = GameMath.Clamp(mx, s.X0, s.X1);
+                float cz = GameMath.Clamp(mz, s.Z0, s.Z1);
+                sp[i].Apply(cx, cz, out float rx, out float rz);
+                float d = (rx - sx) * (rx - sx) + (rz - sz) * (rz - sz);
+                if (d < bd) { bd = d; bx = cx; bz = cz; }
+            }
+            sx = bx; sz = bz;
+        }
+
+        /// <summary>原始模型子格坐标 → 玩家看到的弯折位置（桌上预览线用）。</summary>
+        public static void ModelToBent(ItemStack stack, ref float sx, ref float sz)
+        {
+            if (stack?.Attributes == null) return;
+            SecXform[] sp = SectionSpaces(stack, out List<WeaponSections.Sec> secs);
+            if (sp == null) return;
+            ModelToBent(secs, sp, ref sx, ref sz);
+        }
+
+        private static void ModelToBent(List<WeaponSections.Sec> secs, SecXform[] sp, ref float sx, ref float sz)
+        {
+            int di = SecTree.DeepestIndex(secs, sp, sx, sz);
+            if (di < 0) return;
+            sp[di].Apply(sx, sz, out float bx, out float bz);
+            sx = bx; sz = bz;
+        }
+
+        /// <summary>
+        /// 把一串原始模型坐标的预览折线（每条为 x0,z0,x1,z1... 段）摆到弯折后的位置。
+        /// 每段要按 1.5 子格重新采样后逐点变换：只变换端点的话，跨了分区的长直段会被连成一条
+        /// 横切刀身的弦，弯折后的刀身上看着就不贴边（数据本身没错，是预览画法）。
+        /// </summary>
+        public static List<float[]> BendPreviewLines(ItemStack stack, List<float[]> lines)
+        {
+            var res = new List<float[]>();
+            if (lines == null || lines.Count == 0) return res;
+            SecXform[] sp = SectionSpaces(stack, out List<WeaponSections.Sec> secs);
+            foreach (float[] l in lines)
+            {
+                if (l == null || l.Length < 4) continue;
+                var outPts = new List<float>();
+                for (int i = 0; i + 3 < l.Length; i += 2)
+                {
+                    float x0 = l[i], z0 = l[i + 1], x1 = l[i + 2], z1 = l[i + 3];
+                    float dx = x1 - x0, dz = z1 - z0;
+                    float len = (float)Math.Sqrt(dx * dx + dz * dz);
+                    int steps = (int)Math.Ceiling(len / 1.5f);
+                    if (steps < 1) steps = 1;
+                    for (int k = (i == 0 ? 0 : 1); k <= steps; k++)
+                    {
+                        float t = (float)k / steps;
+                        float px = x0 + dx * t, pz = z0 + dz * t;
+                        if (sp != null && secs != null) ModelToBent(secs, sp, ref px, ref pz);
+                        outPts.Add(px); outPts.Add(pz);
+                    }
+                }
+                if (outPts.Count >= 4) res.Add(outPts.ToArray());
+            }
+            return res;
         }
 
         /// <summary>玩家眼位（世界坐标）到这条工件上的子格点。pos 是切割台方块坐标。</summary>
@@ -286,8 +393,8 @@ namespace Freeforge
             if (stack == null || !WeaponMeshBuilder.IsBillet(stack)) return;
 
             int stage = ForgeDemo.GetStage(stack);
-            // 修型完成（已磨完）也还能继续改，只有淬火之后才锁外形
-            if (stage >= ForgeDemo.StageQuenched)
+            // 淬火前是修型线、淬火后是刃线；装柄/命名成武器之后不再改
+            if (stage >= ForgeDemo.StageDone)
             {
                 ForgeDemo.Tell(player, Loc.L("err-refine-stage"));
                 return;
@@ -337,8 +444,8 @@ namespace Freeforge
                 return;
             }
             int stage = ForgeDemo.GetStage(stack);
-            // 修型完成（已磨完）也还能继续改，只有淬火之后才锁外形
-            if (stage >= ForgeDemo.StageQuenched)
+            // 装柄/命名成武器之后不再改外形/刃线
+            if (stage >= ForgeDemo.StageDone)
             {
                 ForgeDemo.Tell(player, Loc.L("err-refine-stage"));
                 return;
@@ -353,7 +460,19 @@ namespace Freeforge
             sx = GameMath.Clamp(sx, -cpad, pf.Len * 4f + cpad);
             sz = GameMath.Clamp(sz, -cpad, pf.Wid * 4f + cpad);
 
-            int side = WeaponRefine.PolySide(be.Pts, sx, sz);
+            // 玩家点的是"弯折后看到的刀身"，刃线/修型线要在原始直料坐标里建坡面、切面：
+            // 先把整条线和点击点反解回模型子格坐标再算保留侧、再提交
+            float[] mpts = new float[be.Pts.Length];
+            for (int i = 0; i + 1 < mpts.Length; i += 2)
+            {
+                float mx = be.Pts[i], mz = be.Pts[i + 1];
+                PickToModel(stack, ref mx, ref mz);
+                mpts[i] = GameMath.Clamp(mx, -cpad, pf.Len * 4f + cpad);
+                mpts[i + 1] = GameMath.Clamp(mz, -cpad, pf.Wid * 4f + cpad);
+            }
+            PickToModel(stack, ref sx, ref sz);
+
+            int side = WeaponRefine.PolySide(mpts, sx, sz);
             if (side == 0)
             {
                 ForgeDemo.Tell(player, Loc.L("err-cuttable-keep-side"));
@@ -362,28 +481,80 @@ namespace Freeforge
             int face = be.Up == 0 ? WeaponRefine.FaceTop : WeaponRefine.FaceBottom;
 
             PushUndo(be);
-            WeaponRefine.Outcome o = WeaponRefine.ApplyPolyCut(stack, be.Pts, side, face);
-            if (!o.Ok)
+            int segCount = be.Pts.Length / 2 - 1;
+
+            // 淬火前：修型（切掉保留侧对侧的料）；淬火后：开刃（刃面开在点击的这一侧）
+            if (stage < ForgeDemo.StageQuenched)
             {
-                PopUndo(be);
-                string err = o.ErrorKey == "err-refine-limit"
-                    ? Loc.L("err-refine-limit", o.PercentRemain)
-                    : (o.ErrorKey == "err-refine-empty-paint" || o.ErrorKey == "err-refine-line"
-                        ? Loc.L(o.ErrorKey)
-                        : Loc.L(o.ErrorKey, o.GridW, o.GridH));
-                ServerApi?.SendIngameError(player, o.ErrorKey ?? "err-cuttable-commit", err);
+                WeaponRefine.Outcome o = WeaponRefine.ApplyPolyCut(stack, mpts, side, face);
+                if (!o.Ok)
+                {
+                    PopUndo(be);
+                    string err = o.ErrorKey == "err-refine-limit"
+                        ? Loc.L("err-refine-limit", o.PercentRemain)
+                        : (o.ErrorKey == "err-refine-empty-paint" || o.ErrorKey == "err-refine-line"
+                            ? Loc.L(o.ErrorKey)
+                            : Loc.L(o.ErrorKey, o.GridW, o.GridH));
+                    ServerApi?.SendIngameError(player, o.ErrorKey ?? "err-cuttable-commit", err);
+                    return;
+                }
+
+                be.Pts = null;
+                be.MarkDirty(false, null);
+                ForgeDemo.SendRefineSync(player, stack, true);
+                Broadcast(be);
+
+                WeaponRefine.PendingTrimSummary(stack, out _, out float remainSec, out _);
+                ForgeDemo.Tell(player, Loc.L("msg-cuttable-cut-ok", segCount, remainSec.ToString("0.##"),
+                    ((float)o.RemovedSub / WeaponGeometry.SubDiv).ToString("0.##")));
+            }
+            else
+            {
+                WeaponRefine.Outcome o = WeaponRefine.ApplyEdgePoly(stack, mpts, side);
+                if (!o.Ok)
+                {
+                    PopUndo(be);
+                    ServerApi?.SendIngameError(player, o.ErrorKey ?? "err-cuttable-commit",
+                        Loc.L(o.ErrorKey, o.GridW, o.GridH));
+                    return;
+                }
+
+                be.Pts = null;
+                be.MarkDirty(false, null);
+                ForgeDemo.SendRefineSync(player, stack, true);
+                Broadcast(be);
+
+                ForgeDemo.Tell(player, Loc.L("msg-cuttable-edge-ok", segCount));
+            }
+        }
+
+        /// <summary>擦线器：右键切割台上的工件，完全清掉已画好的刃线（含磨到一半/磨完的）和正在点的那条折线。</summary>
+        public static void ServerClearEdges(IServerPlayer player, BlockEntityCuttingTable be)
+        {
+            ItemStack stack = be?.WorkItemStack;
+            if (stack?.Attributes == null) return;
+            // 装柄/命名成武器之后不再改刃线
+            if (ForgeDemo.GetStage(stack) >= ForgeDemo.StageDone)
+            {
+                ForgeDemo.Tell(player, Loc.L("err-refine-stage"));
                 return;
             }
 
-            int segCount = be.Pts.Length / 2 - 1;
+            bool hasEdge = stack.Attributes[WeaponRefine.EdgeAttr] is FloatArrayAttribute;
+            bool hasLine = be.Pts != null && be.Pts.Length > 0;
+            if (!hasEdge && !hasLine)
+            {
+                ForgeDemo.Tell(player, Loc.L("msg-cuttable-no-edge"));
+                return;
+            }
+
+            PushUndo(be);
+            WeaponRefine.ClearEdges(stack);
             be.Pts = null;
             be.MarkDirty(false, null);
             ForgeDemo.SendRefineSync(player, stack, true);
             Broadcast(be);
-
-            WeaponRefine.PendingTrimSummary(stack, out _, out float remainSec, out _);
-            ForgeDemo.Tell(player, Loc.L("msg-cuttable-cut-ok", segCount, remainSec.ToString("0.##"),
-                ((float)o.RemovedSub / WeaponGeometry.SubDiv).ToString("0.##")));
+            ForgeDemo.Tell(player, Loc.L("msg-cuttable-edge-cleared"));
         }
 
         private static void Undo(IServerPlayer player, BlockEntityCuttingTable be)

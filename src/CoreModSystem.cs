@@ -33,6 +33,7 @@ namespace Freeforge
             api.RegisterBlockEntityClass("BlockEntityCuttingTable", typeof(BlockEntityCuttingTable));
             api.RegisterItemClass("ItemCuttingMat", typeof(ItemCuttingMat));
             api.RegisterItemClass("ItemCarvingKnife", typeof(ItemCarvingKnife));
+            api.RegisterItemClass("ItemEdgeRemover", typeof(ItemEdgeRemover));
 
             // 数值表不在这里读：Start() 阶段不允许碰 assets（会报 "must not get assets before AssetsLoaded stage"），
             // 改由下面的 AssetsLoaded() 处理。

@@ -7,6 +7,22 @@
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-25
+
+### Added
+
+- 新物品「擦线器」：在切割台上对工件右键，可清除已画好的全部刃线，支持撤销一步
+- 切割台刻刀划线按淬火阶段分流：淬火前画修型线，淬火后画刃线并选择开刃侧，磨出刃面
+
+### Changed
+
+- 刃线支持多点折线，坡面等宽、拐角斜接，刃面衔接不再出现阶梯
+- 弯折后的工件在切割台划线时按弯折分区还原坐标，预览与实际一致
+
+### Fixed
+
+- 复制胚料后，刃线与开刃侧信息不再串到其他胚料
+
 ## [0.10.1] - 2026-12-25
 
 ### Removed
@@ -1421,7 +1437,8 @@
 
 - modid 由 `mixpack` 改为 `freeforge`；0.1 之前锻造出的刀前缀仍是 `mixpack:`，需新开档或自行替换存档前缀
 
-[Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.10.1...HEAD
+[Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.27...v0.10.0
 [0.9.27]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.26...v0.9.27
