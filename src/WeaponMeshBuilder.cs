@@ -467,6 +467,33 @@ namespace Freeforge
         /// 把手上的刀口历史换算成竖直裁剪平面（模型坐标，单位 = 方块：1 体素 = 1/16 格，除以 64 得到细格→方块）。
         /// 预览和手持网格共用同一套符号约定。
         /// </summary>
+        /// <summary>
+        /// 当前生效的多段修型折线（已磨完的那几刀）。这类刀不能拆成每段一张无限半平面去裁
+        /// （绕圈/折回的折线会被每段的延长线横切整把刀），形状由 EmitVoxelBoxes 按 1/4 体素逐格判。
+        /// 单段两点的一刀仍走平面裁剪（BuildPlaneList）。
+        /// </summary>
+        internal static List<WeaponRefine.CutRec> ActiveRefCuts(ItemStack stack)
+        {
+            var res = new List<WeaponRefine.CutRec>();
+            if (stack?.Attributes == null) return res;
+            float[] grind = WeaponRefine.LoadCutGrind(stack);
+            if (grind == null && !WeaponRefine.TrimVisible(stack)) return res;
+            List<WeaponRefine.CutRec> cuts = WeaponRefine.LoadCuts(stack);
+            if (cuts == null) return res;
+            for (int i = 0; i < cuts.Count; i++)
+            {
+                WeaponRefine.CutRec c = cuts[i];
+                if (c?.Pts == null || !IsPolyCut(c)) continue;
+                if (grind != null && 4 * i + 3 < grind.Length && grind[4 * i] < 0.5f) continue;
+                res.Add(c);
+            }
+            return res;
+        }
+
+        /// <summary>多段修型折线：带端点限定的折线刀（不论新格式 ±4 还是老格式 ±3）。</summary>
+        internal static bool IsPolyCut(WeaponRefine.CutRec c)
+            => c?.Pts != null && c.Pts.Length >= 6 && c.Extend && c.Bounded;
+
         internal static List<PlaneCut.Plane> BuildPlaneList(ItemStack stack)
         {
             var planes = new List<PlaneCut.Plane>();
@@ -484,6 +511,9 @@ namespace Freeforge
                 WeaponRefine.CutRec c = cuts[i];
                 if (c?.Pts == null || c.Pts.Length < 4) continue;
                 if (grind != null && 4 * i + 3 < grind.Length && grind[4 * i] < 0.5f) continue;
+                // 多段修型折线不能拆成一串无限半平面：绕圈/折回时每段的延长线会横切整把刀
+                // （老格式 ±3 的折线刀同样是这个毛病）。它由 EmitVoxelBoxes 按同一套判定逐格裁，这里不出平面。
+                if (IsPolyCut(c)) continue;
 
                 // 刀口可能是一条多段折线（柳叶刀式划线）：逐段各出一个竖直刀面，
                 // 每段的裁剪范围都按"整条折线的首尾两点"来限（不按各自线段投影限），

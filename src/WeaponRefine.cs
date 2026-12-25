@@ -84,10 +84,13 @@ namespace Freeforge
             public bool Bounded;    // true = 只切首尾两端点之间，端点以外整片保留
             public float MinX, MaxX;
             public float[] Pts;      // x/z 交替，打包坐标
+            // 新修型刀（±4）：折线当墙，玩家点在哪一块就保留哪一块（保留块 = 与 Ref 点连线不穿过折线的格子）
+            public bool UseRef;
+            public float RefX, RefZ;
         }
 
         private static void AppendCutHistory(ItemStack stack, float[] curve, int side, bool extend, int[] xs, int[] zs,
-            bool bounded = false)
+            bool bounded = false, bool useRef = false, float refX = 0f, float refZ = 0f)
         {
             if (stack?.Attributes == null || curve == null || curve.Length < 4) return;
 
@@ -97,11 +100,13 @@ namespace Freeforge
 
             int n = curve.Length / 2;
             list.Add(n);
-            // ±3 = 只切两端点之间；±2 = 这一刀一直切到料边；±1 = 老版按列比 z 的算法
-            int mag = bounded ? 3 : (extend ? 2 : 1);
+            // ±4 = 折线当墙按点击点所在块保留（后面紧跟 refX,refZ 两个数）；±3 = 只切两端点之间；
+            // ±2 = 这一刀一直切到料边；±1 = 老版按列比 z 的算法
+            int mag = useRef ? 4 : (bounded ? 3 : (extend ? 2 : 1));
             list.Add((side >= 0 ? 1 : -1) * mag);
             list.Add(Math.Min(xs[0], xs[xs.Length - 1]));
             list.Add(Math.Max(xs[0], xs[xs.Length - 1]));
+            if (useRef) { list.Add(refX); list.Add(refZ); }
             list.AddRange(curve);
 
             stack.Attributes[CutHistAttr] = new FloatArrayAttribute(list.ToArray());
@@ -277,17 +282,26 @@ namespace Freeforge
                 int n = (int)Math.Round(raw[i]);
                 int side = raw[i + 1] >= 0 ? 1 : -1;
                 int mag = (int)Math.Round(Math.Abs(raw[i + 1]));
+                bool useRef = mag >= 4;
                 bool bounded = mag >= 3;
                 bool extend = mag >= 2;
                 float minX = raw[i + 2], maxX = raw[i + 3];
                 i += 4;
+                float refX = 0f, refZ = 0f;
+                if (useRef)
+                {
+                    if (i + 2 > raw.Length) break;
+                    refX = raw[i]; refZ = raw[i + 1];
+                    i += 2;
+                }
                 if (n <= 0 || i + n * 2 > raw.Length) break;
 
                 var pts = new float[n * 2];
                 Array.Copy(raw, i, pts, 0, n * 2);
                 i += n * 2;
 
-                res.Add(new CutRec { Side = side, Extend = extend, Bounded = bounded, MinX = minX, MaxX = maxX, Pts = pts });
+                res.Add(new CutRec { Side = side, Extend = extend, Bounded = bounded, MinX = minX, MaxX = maxX,
+                    Pts = pts, UseRef = useRef, RefX = refX, RefZ = refZ });
             }
             return res;
         }
@@ -953,6 +967,122 @@ namespace Freeforge
             WeaponMeshBuilder.BumpGeometryRevision(stack);
         }
 
+        /// <summary>
+        /// 擦线器用：清掉这件工件上画好但还没磨掉的修型折线（待磨刀口）。
+        /// 已经磨完的刀口保持不动（那是当前外形的一部分）；掩码按剩下的刀口重算，
+        /// 保证以后划线用的还是同一份轮廓。返回清掉了几条。
+        /// </summary>
+        public static int ClearPendingCuts(ItemStack stack)
+        {
+            if (stack?.Attributes == null) return 0;
+            List<CutRec> cuts = LoadCuts(stack);
+            if (cuts.Count == 0) return 0;
+            float[] grind = LoadCutGrind(stack);
+            bool legacyVisible = TrimVisible(stack);
+
+            var kept = new List<CutRec>();
+            var keptGrind = new List<float[]>();
+            int dropped = 0;
+            for (int i = 0; i < cuts.Count; i++)
+            {
+                CutRec c = cuts[i];
+                float[] g4 = null;
+                if (grind != null && 4 * i + 3 < grind.Length)
+                    g4 = new[] { grind[4 * i], grind[4 * i + 1], grind[4 * i + 2], grind[4 * i + 3] };
+                bool done = g4 != null ? g4[0] >= 0.5f : legacyVisible;
+                if (done) { kept.Add(c); keptGrind.Add(g4); }
+                else dropped++;
+            }
+            if (dropped == 0) return 0;
+
+            if (kept.Count == 0)
+            {
+                stack.Attributes.RemoveAttribute(CutHistAttr);
+                stack.Attributes.RemoveAttribute(CutGrindAttr);
+                stack.Attributes.RemoveAttribute(CutPtsAttr);
+                stack.Attributes.RemoveAttribute(TrimGrindDoneAttr);
+                stack.Attributes.RemoveAttribute(BaseSubAttr);
+                ClearMask(stack);
+                WeaponMeshBuilder.BumpGeometryRevision(stack);
+                return dropped;
+            }
+
+            // 重写刀口历史，保留每条原来的格式标记（±4 带点击点 / ±3 限端点 / ±2 切到料边 / ±1 老算法）
+            var hist = new List<float>();
+            var g = new List<float>();
+            for (int k = 0; k < kept.Count; k++)
+            {
+                CutRec c = kept[k];
+                if (c?.Pts == null || c.Pts.Length < 4) continue;
+                int n = c.Pts.Length / 2;
+                int mag = c.UseRef ? 4 : (c.Bounded ? 3 : (c.Extend ? 2 : 1));
+                hist.Add(n);
+                hist.Add((c.Side >= 0 ? 1 : -1) * mag);
+                hist.Add(c.MinX);
+                hist.Add(c.MaxX);
+                if (c.UseRef) { hist.Add(c.RefX); hist.Add(c.RefZ); }
+                hist.AddRange(c.Pts);
+
+                float[] g4 = keptGrind[k];
+                float face = g4 != null && Math.Abs(g4[3]) >= 0.5f ? g4[3] : FaceAny;
+                float total = g4 != null && g4[2] > 0.05f ? g4[2] : 0.05f;
+                float prog = g4 != null && g4[1] > 0f ? g4[1] : total;
+                g.Add(1f); g.Add(prog); g.Add(total); g.Add(face);
+            }
+            if (hist.Count == 0)
+            {
+                stack.Attributes.RemoveAttribute(CutHistAttr);
+                stack.Attributes.RemoveAttribute(CutGrindAttr);
+            }
+            else
+            {
+                stack.Attributes[CutHistAttr] = new FloatArrayAttribute(hist.ToArray());
+                stack.Attributes[CutGrindAttr] = new FloatArrayAttribute(g.ToArray());
+                CutRec lastCut = kept[kept.Count - 1];
+                stack.Attributes[CutPtsAttr] = new FloatArrayAttribute((float[])lastCut.Pts.Clone());
+            }
+            stack.Attributes.SetInt(TrimGrindDoneAttr, 1);
+
+            // 掩码按剩下的（已磨完的）刀口重算
+            byte[,,] voxels = WeaponMeshBuilder.VoxelsOf(stack);
+            if (voxels != null)
+            {
+                WeaponGeometry.Packed p = WeaponGeometry.Pack(voxels,
+                    stack.Attributes.GetInt(ItemForgedWeapon.FlipAttr, 0), 1f, false);
+                if (p.Valid)
+                {
+                    int w = p.Len * Sub, h = p.Wid * Sub;
+                    WeaponGeometry.Mask2D baseMask = LoadCutBaseMask(stack, voxels, p);
+                    WeaponGeometry.Mask2D packedMask = WeaponGeometry.Mask2D.FromPacked(p);
+                    var occ = new bool[w * h];
+                    for (int z = 0; z < h; z++)
+                    for (int x = 0; x < w; x++)
+                        occ[z * w + x] = baseMask != null ? baseMask.Get(x, z) : packedMask.Get(x, z);
+                    for (int k = 0; k < kept.Count; k++)
+                    {
+                        CutRec c = kept[k];
+                        if (c?.Pts == null || c.Pts.Length < 4) continue;
+                        for (int z = 0; z < h; z++)
+                        for (int x = 0; x < w; x++)
+                        {
+                            int ci = z * w + x;
+                            if (occ[ci] && CutSignedDist(c, x + 0.5f, z + 0.5f) <= 0f) occ[ci] = false;
+                        }
+                    }
+                    CullIslands(occ, w, h);
+                    var keepMask = new WeaponGeometry.Mask2D { W = w, H = h, Bits = new long[(w * h + 63) >> 6] };
+                    for (int z = 0; z < h; z++)
+                    for (int x = 0; x < w; x++)
+                        if (occ[z * w + x]) keepMask.Set(x, z, true);
+                    if (baseMask != null) SaveMaskNamed(stack, voxels, p, baseMask, CutBaseAttr);
+                    SaveMask(stack, voxels, p, keepMask);
+                }
+            }
+
+            WeaponMeshBuilder.BumpGeometryRevision(stack);
+            return dropped;
+        }
+
         /// <summary>只清掉刀尖过渡线，主体刃线保留。</summary>
         public static void ClearEdgeTip(ItemStack stack)
         {
@@ -1318,22 +1448,79 @@ namespace Freeforge
             // 那些刀的掩码早就定形了，这里只负责把边缘修直，换算法会把老武器啃掉一块。
             if (!c.Extend) return ColumnSignedDist(c, wx, wz);
 
+            // 新修型刀（折线当墙，按点击点所在块保留）：不依赖折线的走向、拐弯和延长线
+            if (c.UseRef) return RefSideSignedDist(c.Pts, c.RefX, c.RefZ, wx, wz);
+
             return HalfPlaneSignedDist(c.Pts, c.Side, wx, wz, c.Bounded);
         }
 
         /// <summary>
+        /// 折线当一堵墙：点 Q 与参考点（玩家点击的保留位置）的连线穿过折线奇数次 → 不在同一块（磨掉侧，负），
+        /// 偶数次 → 同一块（保留侧，正）。折线怎么拐弯、折回、甚至圈出一块，都只看"点的是哪一块"，
+        /// 不依赖折线的走向或首尾延长线（折线一折回，延长线会穿过自己圈出的区域把判定搅乱）。
+        /// </summary>
+        private static bool CrossedFromRef(float[] p, float rx, float rz, float qx, float qz)
+        {
+            int m = p.Length / 2;
+            float dx = qx - rx, dz = qz - rz;
+            float len2 = dx * dx + dz * dz;
+            if (len2 < 1e-12f) return false;
+
+            float nx = -dz, nz = dx;                     // 参考连线 (Ref→Q) 的垂直方向
+            int cnt = 0;
+            float prev = (p[0] - rx) * nx + (p[1] - rz) * nz;
+            float prevU = (p[0] - rx) * dx + (p[1] - rz) * dz;
+            for (int i = 1; i < m; i++)
+            {
+                float ax = p[i * 2], az = p[i * 2 + 1];
+                float cur = (ax - rx) * nx + (az - rz) * nz;
+                float curU = (ax - rx) * dx + (az - rz) * dz;
+                if ((prev > 0f) != (cur > 0f))
+                {
+                    float t = prev / (prev - cur);
+                    float cu = prevU + t * (curU - prevU);   // 交点沿 Ref→Q 方向的位置（Q 处 = len2）
+                    if (cu > 0f && cu < len2) cnt++;
+                }
+                prev = cur; prevU = curU;
+            }
+            return (cnt & 1) == 1;
+        }
+
+        private static float RefSideSignedDist(float[] p, float rx, float rz, float wx, float wz)
+        {
+            float best = NearestOnPoly(p, wx, wz, out _, out _);
+            float dist = (float)Math.Sqrt(best);
+            if (dist < 1e-4f) return 0f;
+            return CrossedFromRef(p, rx, rz, wx, wz) ? -dist : dist;
+        }
+
+        /// <summary>
         /// 半平面有符号距离：点在保留侧为正、磨掉侧为负。
-        /// 侧别用最近那一段的叉积定，跟线的斜率、画的方向都无关。
-        /// bounded = true 时只切首尾两端点之间：投影落到端点以外就一律当"保留"，
-        /// 这样刀口不会顺着延长线把端点之外的料一起削掉。
+        /// 侧别按**整条折线**的绕数定（带拐角/折回的多段线也只有一个一致的两侧划分，
+        /// 和 PolySide 点击选保留侧用同一套判定）；以前按"最近那一段的叉积"定，
+        /// 折线一拐弯，拐角两侧的段方向相反，同一片料会被判到两边去，切出斜缺口。
+        /// bounded = true 时只切折线首尾之间：越过两端点（沿首尾段切线方向）就一律当"保留"。
         /// </summary>
         private static float HalfPlaneSignedDist(float[] p, int side, float wx, float wz, bool bounded = false)
         {
             int m = p.Length / 2;
             if (m < 2) return float.MaxValue;
 
+            float best = NearestOnPoly(p, wx, wz, out int bi, out float bt);
+            float dist = (float)Math.Sqrt(best);
+            if (bounded && BeyondPolyEnds(p, bi, bt, wx, wz)) return dist;
+
+            bool onLeft = OnPolyLeft(p, wx, wz);
+            bool kept = side > 0 ? onLeft : !onLeft;
+            return kept ? dist : -dist;
+        }
+
+        /// <summary>到折线（各段线段）的最近距离平方；输出最近段序号与段内参数 t∈[0,1]。</summary>
+        private static float NearestOnPoly(float[] p, float wx, float wz, out int bi, out float bt)
+        {
+            int m = p.Length / 2;
             float best = float.MaxValue;
-            int bi = 0;
+            bi = 0; bt = 0f;
             for (int i = 0; i + 1 < m; i++)
             {
                 float ax = p[i * 2], az = p[i * 2 + 1];
@@ -1345,25 +1532,89 @@ namespace Freeforge
                 float qx = ax + vx * t, qz = az + vz * t;
                 float ddx = wx - qx, ddz = wz - qz;
                 float d2 = ddx * ddx + ddz * ddz;
-                if (d2 < best) { best = d2; bi = i; }
+                if (d2 < best) { best = d2; bi = i; bt = t; }
             }
-
-            if (bounded && !InsideSpan(p, wx, wz))
-            {
-                // 端点以外不切：返回正距离（保留）
-                return (float)Math.Sqrt(best);
-            }
-
-            float x0 = p[bi * 2], z0 = p[bi * 2 + 1];
-            float x1 = p[bi * 2 + 2], z1 = p[bi * 2 + 3];
-            float dx = x1 - x0, dz = z1 - z0;
-            if (Math.Abs(dx) < 1e-6f && Math.Abs(dz) < 1e-6f) return float.MaxValue;
-
-            float cross = dx * (wz - z0) - dz * (wx - x0);
-            bool kept = side > 0 ? cross >= 0f : cross <= 0f;
-            float dist = (float)Math.Sqrt(best);
-            return kept ? dist : -dist;
+            return best;
         }
+
+        /// <summary>
+        /// 点是否越过折线的首/尾端点（最近点落在端点，且沿首段/尾段切线方向在折线之外）。
+        /// 多段折线不能用"首尾连线投影"当范围：折线一折，投影框覆盖不到线旁边该切的料。
+        /// </summary>
+        private static bool BeyondPolyEnds(float[] p, int bi, float bt, float wx, float wz)
+        {
+            int m = p.Length / 2;
+            if (bi == 0 && bt <= 0f)
+            {
+                float ux = p[2] - p[0], uz = p[3] - p[1];
+                return ux * (wx - p[0]) + uz * (wz - p[1]) < 0f;
+            }
+            if (bi == m - 2 && bt >= 1f)
+            {
+                int e = (m - 1) * 2;
+                float ux = p[e] - p[e - 2], uz = p[e + 1] - p[e - 1];
+                return ux * (wx - p[e]) + uz * (wz - p[e + 1]) > 0f;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// 整条折线的绕数：把折线首尾沿各自切线方向延长到很远，成一条无限长曲线，
+        /// 再用固定方向的射线穿越计数判点落在曲线哪一侧。
+        /// 简单折线（不自交）无论拐几个弯，两侧的绕数值各是一个常数，跨过折线才改变。
+        /// 哪边是"左"（叉积正侧）由 PolyLeftWinding 在折线上取点校准。
+        /// </summary>
+        private static int PolyWinding(float[] p, float wx, float wz)
+        {
+            int m = p.Length / 2;
+            const float BIG = 8192f;
+            const float ang = 0.3719f;                       // 射线方向，避开与常见切线平行
+            float rx = (float)Math.Cos(ang), rz = (float)Math.Sin(ang);
+            float lx = -rz, lz = rx;                         // 射线左侧垂直方向
+            float qu = wx * rx + wz * rz, qv = wx * lx + wz * lz;
+            int w = 0;
+
+            void Piece(float ax, float az, float bx, float bz)
+            {
+                float au = ax * rx + az * rz, av = ax * lx + az * lz;
+                float bu = bx * rx + bz * rz, bv = bx * lx + bz * lz;
+                if ((av > qv) == (bv > qv)) return;
+                float tu = au + (qv - av) * (bu - au) / (bv - av);
+                if (tu > qu) w += bv > av ? 1 : -1;
+            }
+
+            float hx = p[2] - p[0], hz = p[3] - p[1];
+            float hl = (float)Math.Sqrt(hx * hx + hz * hz);
+            if (hl > 1e-6f)
+            {
+                hx /= hl; hz /= hl;
+                Piece(p[0] - hx * BIG, p[1] - hz * BIG, p[0], p[1]);
+            }
+            for (int i = 0; i + 1 < m; i++) Piece(p[i * 2], p[i * 2 + 1], p[i * 2 + 2], p[i * 2 + 3]);
+            int e = (m - 1) * 2;
+            float tx = p[e] - p[e - 2], tz = p[e + 1] - p[e - 1];
+            float tl = (float)Math.Sqrt(tx * tx + tz * tz);
+            if (tl > 1e-6f)
+            {
+                tx /= tl; tz /= tl;
+                Piece(p[e], p[e + 1], p[e] + tx * BIG, p[e + 1] + tz * BIG);
+            }
+            return w;
+        }
+
+        /// <summary>折线"左侧"（叉积正侧）对应的绕数值：取第一段中点往左偏一点校准。</summary>
+        private static int PolyLeftWinding(float[] p)
+        {
+            float dx = p[2] - p[0], dz = p[3] - p[1];
+            float len = (float)Math.Sqrt(dx * dx + dz * dz);
+            if (len < 1e-6f) return PolyWinding(p, p[0] - 1f, p[1] - 1f);
+            float mx = (p[0] + p[2]) * 0.5f, mz = (p[1] + p[3]) * 0.5f;
+            return PolyWinding(p, mx - dz / len * 0.05f, mz + dx / len * 0.05f);
+        }
+
+        /// <summary>点是否在整条折线的叉积正侧（左）——侧别跟折线的走向、拐弯无关。</summary>
+        private static bool OnPolyLeft(float[] p, float wx, float wz)
+            => PolyWinding(p, wx, wz) == PolyLeftWinding(p);
 
         /// <summary>
         /// 点是否落在"首尾两点"这段跨度之内（按首尾连线投影算）。
@@ -1395,34 +1646,22 @@ namespace Freeforge
             int m = p.Length / 2;
             if (m < 2) return float.MaxValue;
 
-            float best = float.MaxValue;
-            int bi = 0;
-            for (int i = 0; i + 1 < m; i++)
-            {
-                float ax = p[i * 2], az = p[i * 2 + 1];
-                float bx = p[i * 2 + 2], bz = p[i * 2 + 3];
-                float vx = bx - ax, vz = bz - az;
-                float len2 = vx * vx + vz * vz;
-                float t = len2 <= 1e-6f ? 0f : ((wx - ax) * vx + (wz - az) * vz) / len2;
-                if (t < 0f) t = 0f; else if (t > 1f) t = 1f;
-                float qx = ax + vx * t, qz = az + vz * t;
-                float ddx = wx - qx, ddz = wz - qz;
-                float d2 = ddx * ddx + ddz * ddz;
-                if (d2 < best) { best = d2; bi = i; }
-            }
-
+            float best = NearestOnPoly(p, wx, wz, out int bi, out float bt);
             float x0 = p[bi * 2], z0 = p[bi * 2 + 1];
             float x1 = p[bi * 2 + 2], z1 = p[bi * 2 + 3];
             float dx = x1 - x0, dz = z1 - z0;
             float len = (float)Math.Sqrt(dx * dx + dz * dz);
             if (len < 1e-6f) return float.MaxValue;
 
+            // 距离幅值 = 到最近那一段所在直线的垂直距离（裁多边形交点才严格落在线上）；
+            // 符号 = 保留/磨掉侧（新修型刀用点击点所在块判定，老刀用整条折线绕数）
             float cross = dx * (wz - z0) - dz * (wx - x0);
-            float sd = cross / len;                    // 正 = 叉积正侧
-            bool kept = c.Side > 0 ? sd >= 0f : sd <= 0f;
-            // 只切两端点之间的刀口：端点以外一律当保留侧（正距离）
-            if (c.Bounded && !InsideSpan(p, wx, wz)) return Math.Abs(sd);
-            return kept ? Math.Abs(sd) : -Math.Abs(sd);
+            float sd = Math.Abs(cross) / len;
+            if (c.UseRef) return CrossedFromRef(p, c.RefX, c.RefZ, wx, wz) ? -sd : sd;
+            if (c.Bounded && BeyondPolyEnds(p, bi, bt, wx, wz)) return sd;
+            bool onLeft = OnPolyLeft(p, wx, wz);
+            bool kept = c.Side > 0 ? onLeft : !onLeft;
+            return kept ? sd : -sd;
         }
 
         /// <summary>
@@ -1517,6 +1756,30 @@ namespace Freeforge
             return n;
         }
 
+        /// <summary>
+        /// 把"折线当墙"的修型折线在 (wx,wz) 附近换成一个局部直刀面：取最近那一段所在的直线，
+        /// 法线朝保留侧（和 CutSignedDist 同一套判定）。坐标、D 都是 1/64 子格单位。
+        /// 网格里只拿来裁紧贴折线那一格体素，不能当整条无限半平面用。
+        /// </summary>
+        public static bool LocalCutPlane(CutRec c, float wx, float wz, out float nx, out float nz, out float d)
+        {
+            nx = nz = d = 0f;
+            if (c?.Pts == null || c.Pts.Length < 4) return false;
+            float[] p = c.Pts;
+            NearestOnPoly(p, wx, wz, out int bi, out _);
+            float x0 = p[bi * 2], z0 = p[bi * 2 + 1];
+            float x1 = p[bi * 2 + 2], z1 = p[bi * 2 + 3];
+            float dx = x1 - x0, dz = z1 - z0;
+            float len = (float)Math.Sqrt(dx * dx + dz * dz);
+            if (len < 1e-6f) return false;
+            nx = -dz / len; nz = dx / len;
+            d = -(nx * x0 + nz * z0);
+            bool keep = CutSignedDist(c, wx, wz) > 0f;
+            bool posSide = nx * wx + nz * wz + d > 0f;
+            if (keep != posSide) { nx = -nx; nz = -nz; d = -d; }
+            return true;
+        }
+
         /// <summary>老算法（0.7.02 及以前）：端点锁死、按每一列的轮廓高度 z(x) 比上下。只给老刀口用。</summary>
         private static float ColumnSignedDist(CutRec c, float wx, float wz)
         {
@@ -1543,28 +1806,10 @@ namespace Freeforge
             int m = pts.Length / 2;
             if (m < 2) return 0;
 
-            float best = float.MaxValue;
-            int bi = 0;
-            for (int i = 0; i + 1 < m; i++)
-            {
-                float ax = pts[i * 2], az = pts[i * 2 + 1];
-                float bx = pts[i * 2 + 2], bz = pts[i * 2 + 3];
-                float vx = bx - ax, vz = bz - az;
-                float len2 = vx * vx + vz * vz;
-                float t = len2 <= 1e-6f ? 0f : ((px - ax) * vx + (pz - az) * vz) / len2;
-                if (t < 0f) t = 0f; else if (t > 1f) t = 1f;
-                float qx = ax + vx * t, qz = az + vz * t;
-                float ddx = px - qx, ddz = pz - qz;
-                float d2 = ddx * ddx + ddz * ddz;
-                if (d2 < best) { best = d2; bi = i; }
-            }
-
-            float x0 = pts[bi * 2], z0 = pts[bi * 2 + 1];
-            float x1 = pts[bi * 2 + 2], z1 = pts[bi * 2 + 3];
-            float cross = (x1 - x0) * (pz - z0) - (z1 - z0) * (px - x0);
-            if (cross > 1e-6f) return 1;
-            if (cross < -1e-6f) return -1;
-            return 0;
+            // 整条折线的侧别（和切割判定同一套绕数法）：点在叉积正侧返回 +1，另一侧 -1
+            float best = NearestOnPoly(pts, px, pz, out _, out _);
+            if (best < 1e-8f) return 0;
+            return OnPolyLeft(pts, px, pz) ? 1 : -1;
         }
 
         public static WeaponGeometry.Mask2D LoadMask(ItemStack stack, byte[,,] voxels, WeaponGeometry.Packed p)
@@ -2393,7 +2638,7 @@ namespace Freeforge
         /// 同一格体素不允许两面都划：新刀要磨掉的格子若已有另一面的刀口 → 拒绝。
         /// 研磨时间按每段磨掉的子格数换算，划线完成后还要在砂轮上按住右键逐段磨掉才生效。
         /// </summary>
-        public static Outcome ApplyPolyCut(ItemStack stack, float[] pts, int side, int face)
+        public static Outcome ApplyPolyCut(ItemStack stack, float[] pts, int side, int face, float refX = 0f, float refZ = 0f)
         {
             var o = new Outcome();
             if (!WeaponMeshBuilder.IsBillet(stack)) return Fail(o, "err-refine-billet");
@@ -2462,7 +2707,9 @@ namespace Freeforge
                 if (cx < cminX) cminX = cx;
                 if (cx > cmaxX) cmaxX = cx;
             }
-            var polyRec = new CutRec { Side = side, Extend = true, Bounded = true, MinX = cminX, MaxX = cmaxX, Pts = curve };
+            // 折线当墙，玩家点在哪一块就保留哪一块：参考点 = 玩家点击的保留位置（refX/refZ）
+            var polyRec = new CutRec { Side = side, Extend = true, Bounded = true, MinX = cminX, MaxX = cmaxX, Pts = curve,
+                UseRef = true, RefX = refX, RefZ = refZ };
 
             bool[] newRemoved = new bool[w * h];
             int removedTotal = 0;
@@ -2550,7 +2797,7 @@ namespace Freeforge
                 xsAll[i] = (int)Math.Round(clean[i * 2]);
                 zsAll[i] = (int)Math.Round(clean[i * 2 + 1]);
             }
-            AppendCutHistory(stack, curve, side, true, xsAll, zsAll, true);
+            AppendCutHistory(stack, curve, side, true, xsAll, zsAll, true, true, refX, refZ);
             SetGrindEntry(stack, idx, removedTotal * secPerSub, face);
             stack.Attributes.SetInt(TrimGrindDoneAttr, 0);
             stack.Attributes.SetInt(BaseSubAttr, baseline);

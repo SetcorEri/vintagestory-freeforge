@@ -1704,6 +1704,305 @@ namespace Freeforge
         /// 不拆整网、不做跨轮廓封盖，切面天然贴在各自体素上，贴图沿用连续映射。
         /// 刃线/斜面都在模型坐标里裁，最后才套分区矩阵，所以分区转过的刃口会跟着转。
         /// </summary>
+        /// <summary>
+        /// 折线修型（折线当墙）：把真正穿过这一格体素（方块坐标 x0b..x1b / z0b..z1b）的
+        /// 折线段、以及参考点连向两端点后向外延伸的"影子边界"，换成局部直刀面。
+        /// 平面统一用方块单位（1 体素 = 4 子格 = 1/16 方块，即 1 子格 = 1/64 方块）：
+        /// Signed(bx,bz) = Nx*bx + Nz*bz + D，Nx/Nz 是单位法线，D 也是方块单位。
+        /// 法线朝保留侧，朝哪边由刀面中点两侧各探 0.6 子格的留/磨判定决定（和 CutSignedDist 同一套）。
+        /// </summary>
+        private static void AddRefCutPlanes(List<WeaponRefine.CutRec> cuts, float x0b, float x1b, float z0b, float z1b,
+            List<PlaneCut.Plane> dst)
+        {
+            float x0 = x0b * 64f, x1 = x1b * 64f, z0 = z0b * 64f, z1 = z1b * 64f;
+            const float eps = 0.05f;
+            for (int k = 0; k < cuts.Count; k++)
+            {
+                WeaponRefine.CutRec c = cuts[k];
+                if (c?.Pts == null || c.Pts.Length < 4) continue;
+                float[] p = c.Pts;
+                int m = p.Length / 2;
+                bool segHit = false;
+                for (int i = 0; i + 1 < m; i++)
+                {
+                    float ax = p[i * 2], az = p[i * 2 + 1];
+                    float dx = p[i * 2 + 2] - ax, dz = p[i * 2 + 3] - az;
+                    if (AddRefLinePlane(c, ax, az, dx, dz, 0f, 1f, x0 - eps, x1 + eps, z0 - eps, z1 + eps, dst))
+                        segHit = true;
+                }
+                if (c.UseRef && !segHit)
+                {
+                    // 端点外沿的影子边界：参考点→端点这条线，只取过了端点之后（t>=0）的那半条。
+                    // 只在折线段本身没穿过这一格、且射线在格子里有明显长度时才用（擦角的那种不算，
+                    // 否则会把格子里保留的那大块一起当磨掉裁了）。
+                    int e0 = 0, e1 = (m - 1) * 2;
+                    float rx = c.RefX, rz = c.RefZ;
+                    for (int side = 0; side < 2; side++)
+                    {
+                        int e = side == 0 ? e0 : e1;
+                        float ax = p[e], az = p[e + 1];
+                        float dx = ax - rx, dz = az - rz;
+                        if (dx * dx + dz * dz < 1e-8f) continue;
+                        if (!ClipLineParam(ax, az, dx, dz, 0f, float.MaxValue, x0 - eps, x1 + eps, z0 - eps, z1 + eps,
+                                out float t0, out float t1)) continue;
+                        if ((t1 - t0) * Math.Sqrt(dx * dx + dz * dz) < 1.2f) continue;
+                        AddRefLinePlane(c, ax, az, dx, dz, 0f, float.MaxValue, x0 - eps, x1 + eps, z0 - eps, z1 + eps, dst);
+                    }
+                }
+            }
+        }
+
+        // 直线 P(t)=a+t*d 在 t∈[tMin,tMax] 内与矩形相交的区间 [o0,o1]
+        private static bool ClipLineParam(float ax, float az, float dx, float dz, float tMin, float tMax,
+            float x0, float x1, float z0, float z1, out float o0, out float o1)
+        {
+            float lo = tMin, hi = tMax;
+            for (int pass = 0; pass < 2; pass++)
+            {
+                float a = pass == 0 ? ax : az, d = pass == 0 ? dx : dz;
+                float r0 = pass == 0 ? x0 : z0, r1 = pass == 0 ? x1 : z1;
+                if (Math.Abs(d) < 1e-9f)
+                {
+                    if (a < r0 || a > r1) { o0 = o1 = 0f; return false; }
+                    continue;
+                }
+                float ta = (r0 - a) / d, tb = (r1 - a) / d;
+                if (ta > tb) { float tmp = ta; ta = tb; tb = tmp; }
+                if (ta > lo) lo = ta;
+                if (tb < hi) hi = tb;
+                if (lo > hi) { o0 = o1 = 0f; return false; }
+            }
+            o0 = lo; o1 = hi;
+            return true;
+        }
+
+        private static bool AddRefLinePlane(WeaponRefine.CutRec c, float ax, float az, float dx, float dz,
+            float tMin, float tMax, float x0, float x1, float z0, float z1, List<PlaneCut.Plane> dst)
+        {
+            if (!ClipLineParam(ax, az, dx, dz, tMin, tMax, x0, x1, z0, z1, out float t0, out float t1)) return false;
+            float len = (float)Math.Sqrt(dx * dx + dz * dz);
+            if (len < 1e-6f) return false;
+            float nx = -dz / len, nz = dx / len;
+            float tm = Math.Clamp((t0 + t1) * 0.5f, tMin, tMax < 1e6f ? tMax : tMin + 64f);
+            float mx = ax + dx * tm, mz = az + dz * tm;
+            const float probe = 0.6f;
+            bool posKeep = WeaponRefine.CutSignedDist(c, mx + nx * probe, mz + nz * probe) > 0f;
+            bool negKeep = WeaponRefine.CutSignedDist(c, mx - nx * probe, mz - nz * probe) > 0f;
+            if (posKeep == negKeep) return false; // 两侧同为保留/同为磨掉：这里不是这条边界在起作用，不裁
+            if (!posKeep) { nx = -nx; nz = -nz; }
+            float d = -(nx * ax + nz * az);
+            dst.Add(new PlaneCut.Plane { Nx = nx, Ny = 0f, Nz = nz, D = d / 64f });
+            return true;
+        }
+
+        private struct RefEdge { public float Ax, Az, Bx, Bz; }
+
+        // 折线修型的边界边 = 折线各段 + 收口边（末点→参考点、参考点→首点）。
+        // 奇偶判定（CrossedFromRef）的"磨掉区"恰好是这条闭合折线围出来的区域，边界就是这些边。
+        private static List<RefEdge> CollectRefEdges(List<WeaponRefine.CutRec> cuts)
+        {
+            var list = new List<RefEdge>(64);
+            for (int k = 0; k < cuts.Count; k++)
+            {
+                WeaponRefine.CutRec c = cuts[k];
+                if (c?.Pts == null || c.Pts.Length < 4) continue;
+                float[] p = c.Pts;
+                int m = p.Length / 2;
+                for (int i = 0; i + 1 < m; i++)
+                {
+                    float ax = p[i * 2], az = p[i * 2 + 1], bx = p[i * 2 + 2], bz = p[i * 2 + 3];
+                    float ddx = bx - ax, ddz = bz - az;
+                    if (ddx * ddx + ddz * ddz < 1e-10f) continue;
+                    list.Add(new RefEdge { Ax = ax, Az = az, Bx = bx, Bz = bz });
+                }
+                if (c.UseRef)
+                {
+                    float rx = c.RefX, rz = c.RefZ;
+                    int e = (m - 1) * 2;
+                    list.Add(new RefEdge { Ax = p[e], Az = p[e + 1], Bx = rx, Bz = rz });
+                    list.Add(new RefEdge { Ax = rx, Az = rz, Bx = p[0], Bz = p[1] });
+                }
+            }
+            return list;
+        }
+
+        private static bool RefBoundaryCrosses(List<WeaponRefine.CutRec> cuts, float X0, float Z0, float X1, float Z1)
+        {
+            List<RefEdge> edges = CollectRefEdges(cuts);
+            for (int i = 0; i < edges.Count; i++)
+            {
+                RefEdge e = edges[i];
+                if (ClipLineParam(e.Ax, e.Az, e.Bx - e.Ax, e.Bz - e.Az, 0f, 1f,
+                        X0 + 1e-3f, X1 - 1e-3f, Z0 + 1e-3f, Z1 - 1e-3f, out _, out _)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// 折线修型边界体素的精确足印：方格（子格坐标，1 体素 = 4 子格）减去折线圈出的磨掉区。
+        /// 按折线在格里的拐点/交点把方格切成竖条；每条里折线都是互不相交的直线段，
+        /// 相邻两条线之间整块保留或整块磨掉（用 CutSignedDist 同一套判定取样），
+        /// 保留的就出一块梯形足印（顶/底盖 + 侧壁）。切边就是折线本身、跨格是同一个交点，
+        /// 所以拐弯处不会多削、相邻格也不会错位。本格没有折线边界穿过时返回 null。
+        /// </summary>
+        private static List<FacePoly> BuildRefFootprintFaces(List<WeaponRefine.CutRec> cuts,
+            float x0b, float y0, float z0b, float x1b, float y1, float z1b)
+        {
+            float X0 = x0b * 64f, X1 = x1b * 64f, Z0 = z0b * 64f, Z1 = z1b * 64f;
+            const float eps = 1e-3f;
+            List<RefEdge> edges = CollectRefEdges(cuts);
+            var xsList = new List<float> { X0, X1 };
+            bool any = false;
+            for (int i = 0; i < edges.Count; i++)
+            {
+                RefEdge e = edges[i];
+                float dx = e.Bx - e.Ax, dz = e.Bz - e.Az;
+                if (!ClipLineParam(e.Ax, e.Az, dx, dz, 0f, 1f, X0, X1, Z0, Z1, out _, out _)) continue;
+                if (ClipLineParam(e.Ax, e.Az, dx, dz, 0f, 1f, X0 + eps, X1 - eps, Z0 + eps, Z1 - eps, out _, out _)) any = true;
+                if (Math.Abs(dx) > 1e-6f)
+                {
+                    if (e.Ax > X0 + eps && e.Ax < X1 - eps) xsList.Add(e.Ax);
+                    if (e.Bx > X0 + eps && e.Bx < X1 - eps) xsList.Add(e.Bx);
+                }
+                if (Math.Abs(dz) > 1e-6f)
+                {
+                    for (int zc = 0; zc < 2; zc++)
+                    {
+                        float zl = zc == 0 ? Z0 : Z1;
+                        float t = (zl - e.Az) / dz;
+                        if (t <= 0f || t >= 1f) continue;
+                        float xi = e.Ax + t * dx;
+                        if (xi > X0 + eps && xi < X1 - eps) xsList.Add(xi);
+                    }
+                }
+            }
+            if (!any) return null;
+            xsList.Sort();
+            var xs = new List<float>(xsList.Count);
+            for (int i = 0; i < xsList.Count; i++)
+                if (xs.Count == 0 || xsList[i] - xs[xs.Count - 1] > eps) xs.Add(xsList[i]);
+
+            var faces = new List<FacePoly>(16);
+            var zs = new List<(float z, int e)>(8);
+            for (int si = 0; si + 1 < xs.Count; si++)
+            {
+                float xa = xs[si], xb = xs[si + 1];
+                if (xb - xa < eps) continue;
+                float xm = (xa + xb) * 0.5f;
+                zs.Clear();
+                for (int i = 0; i < edges.Count; i++)
+                {
+                    RefEdge e = edges[i];
+                    float dx = e.Bx - e.Ax;
+                    if (Math.Abs(dx) < 1e-6f) continue;
+                    float t = (xm - e.Ax) / dx;
+                    if (t <= 0f || t >= 1f) continue;
+                    float z = e.Az + (xm - e.Ax) * (e.Bz - e.Az) / dx;
+                    if (z <= Z0 + eps || z >= Z1 - eps) continue;
+                    zs.Add((z, i));
+                }
+                zs.Sort((p, q) => p.z.CompareTo(q.z));
+                float prevZ = Z0;
+                int prevE = -1;                       // -1 = 方格底边 Z0，-2 = 方格顶边 Z1
+                for (int bi = 0; bi <= zs.Count; bi++)
+                {
+                    float hiZ = bi < zs.Count ? zs[bi].z : Z1;
+                    int hiE = bi < zs.Count ? zs[bi].e : -2;
+                    if (hiZ - prevZ > eps)
+                    {
+                        float zm = (prevZ + hiZ) * 0.5f;
+                        bool kept = true;
+                        for (int k = 0; k < cuts.Count; k++)
+                            if (WeaponRefine.CutSignedDist(cuts[k], xm, zm) <= 0f) { kept = false; break; }
+                        if (kept)
+                        {
+                            float loA = FootLineZ(edges, prevE, xa, Z0, Z1);
+                            float loB = FootLineZ(edges, prevE, xb, Z0, Z1);
+                            float hiA = FootLineZ(edges, hiE, xa, Z0, Z1);
+                            float hiB = FootLineZ(edges, hiE, xb, Z0, Z1);
+                            if (loA > hiA) loA = hiA;
+                            if (loB > hiB) loB = hiB;
+                            float ax = xa / 64f, bx = xb / 64f;
+                            float laz = loA / 64f, lbz = loB / 64f, haz = hiA / 64f, hbz = hiB / 64f;
+                            // 顶/底盖
+                            FootAddQuad(faces, ax, y1, laz, bx, y1, lbz, bx, y1, hbz, ax, y1, haz, 0f, 1f, 0f, true);
+                            FootAddQuad(faces, ax, y0, laz, bx, y0, lbz, bx, y0, hbz, ax, y0, haz, 0f, -1f, 0f, true);
+                            // 下边界（-z 侧）
+                            float lnx = 0f, lnz = -1f;
+                            if (prevE >= 0) EdgePerp(edges[prevE], -1f, out lnx, out lnz);
+                            FootAddQuad(faces, ax, y0, laz, bx, y0, lbz, bx, y1, lbz, ax, y1, laz, lnx, 0f, lnz, false);
+                            // 上边界（+z 侧）
+                            float hnx = 0f, hnz = 1f;
+                            if (hiE >= 0) EdgePerp(edges[hiE], 1f, out hnx, out hnz);
+                            FootAddQuad(faces, ax, y0, haz, bx, y0, hbz, bx, y1, hbz, ax, y1, haz, hnx, 0f, hnz, false);
+                            // 竖条贴到方格左右边时才出侧面
+                            if (Math.Abs(xa - X0) < 1e-4f)
+                                FootAddQuad(faces, ax, y0, laz, ax, y0, haz, ax, y1, haz, ax, y1, laz, -1f, 0f, 0f, false);
+                            if (Math.Abs(xb - X1) < 1e-4f)
+                                FootAddQuad(faces, bx, y0, lbz, bx, y0, hbz, bx, y1, hbz, bx, y1, lbz, 1f, 0f, 0f, false);
+                        }
+                    }
+                    prevZ = hiZ; prevE = hiE;
+                }
+            }
+            return faces;
+        }
+
+        private static float FootLineZ(List<RefEdge> edges, int ei, float x, float Z0, float Z1)
+        {
+            if (ei == -1) return Z0;
+            if (ei == -2) return Z1;
+            RefEdge e = edges[ei];
+            float z = e.Az + (x - e.Ax) * (e.Bz - e.Az) / (e.Bx - e.Ax);
+            if (z < Z0) z = Z0; else if (z > Z1) z = Z1;
+            return z;
+        }
+
+        // 边界边的外法线：wantNz 的符号指定朝哪边（下边界 -1、上边界 +1）
+        private static void EdgePerp(RefEdge e, float wantNz, out float nx, out float nz)
+        {
+            float dx = e.Bx - e.Ax, dz = e.Bz - e.Az;
+            float len = (float)Math.Sqrt(dx * dx + dz * dz);
+            nx = -dz / len; nz = dx / len;
+            if (nz * wantNz < 0f) { nx = -nx; nz = -nz; }
+        }
+
+        private static void FootAddQuad(List<FacePoly> dst,
+            float ax, float ay, float az, float bx, float by, float bz,
+            float cx, float cy, float cz, float dx, float dy, float dz,
+            float nx, float ny, float nz, bool isCap)
+        {
+            var pts = new List<V3>(4);
+            void Try(float x, float y, float z)
+            {
+                if (pts.Count > 0)
+                {
+                    V3 l = pts[pts.Count - 1];
+                    float ex = l.X - x, ey = l.Y - y, ez = l.Z - z;
+                    if (ex * ex + ey * ey + ez * ez < 1e-10f) return;
+                }
+                pts.Add(new V3(x, y, z));
+            }
+            Try(ax, ay, az); Try(bx, by, bz); Try(cx, cy, cz); Try(dx, dy, dz);
+            while (pts.Count > 1)
+            {
+                V3 f = pts[0], l = pts[pts.Count - 1];
+                float ex = f.X - l.X, ey = f.Y - l.Y, ez = f.Z - l.Z;
+                if (ex * ex + ey * ey + ez * ez < 1e-10f) pts.RemoveAt(pts.Count - 1); else break;
+            }
+            if (pts.Count < 3) return;
+            float area = 0f;
+            for (int i = 1; i + 1 < pts.Count; i++)
+            {
+                float ux = pts[i].X - pts[0].X, uy = pts[i].Y - pts[0].Y, uz = pts[i].Z - pts[0].Z;
+                float vx = pts[i + 1].X - pts[0].X, vy = pts[i + 1].Y - pts[0].Y, vz = pts[i + 1].Z - pts[0].Z;
+                float kx = uy * vz - uz * vy, ky = uz * vx - ux * vz, kz = ux * vy - uy * vx;
+                area += 0.5f * (kx * nx + ky * ny + kz * nz);
+            }
+            if (Math.Abs(area) < 1e-9f) return;
+            dst.Add(new FacePoly { Verts = pts, Nx = nx, Ny = ny, Nz = nz, IsCap = isCap });
+        }
+
         private static MeshData EmitVoxelBoxes(ICoreClientAPI capi, ItemStack stack, Packed p, float thin,
             bool clipHandle = true)
         {
@@ -1746,6 +2045,48 @@ namespace Freeforge
             if (cutPlanes != null && cutPlanes.Count == 0) cutPlanes = null;
             int refineCutCount = cutPlanes?.Count ?? 0;
 
+            // 修型折线（折线当墙，点哪块留哪块）：不能拆成无限半平面裁（多段/绕圈会横切整把刀）。
+            // refState：每列 0 = 整列磨掉，1 = 整列保留，2 = 边界（部分保留）。
+            // refCross：折线边界（含收口到参考点的两条边）是否穿过这一列。
+            // 边界那一圈体素不再用"半平面求交"裁（拐弯处会把保留侧多削一块、邻格接缝还会错位），
+            // 改成直接算足印多边形：方格 \ 折线圈出的磨掉区，切边严格落在折线上（见 BuildRefFootprintFaces）。
+            List<WeaponRefine.CutRec> refCuts = null;
+            try { refCuts = WeaponMeshBuilder.ActiveRefCuts(stack); }
+            catch { refCuts = null; }
+            if (refCuts != null && refCuts.Count == 0) refCuts = null;
+            byte[] refState = null;
+            byte[] refCross = null;
+            bool refFootprint = false;
+            if (refCuts != null)
+            {
+                refFootprint = true;
+                for (int k = 0; k < refCuts.Count; k++)
+                    if (refCuts[k] == null || !refCuts[k].UseRef || refCuts[k].Pts == null || refCuts[k].Pts.Length < 4)
+                        refFootprint = false;
+                refState = new byte[dx * dz];
+                refCross = new byte[dx * dz];
+                for (int vx = 0; vx < dx; vx++)
+                for (int vz = 0; vz < dz; vz++)
+                {
+                    bool any = false;
+                    for (int vy = 0; vy < dy; vy++) if (p.Voxels[vx, vy, vz] != 0) { any = true; break; }
+                    if (!any) continue;
+                    int keep = 0;
+                    for (int sz2 = 0; sz2 < 4; sz2++)
+                    for (int sx2 = 0; sx2 < 4; sx2++)
+                    {
+                        float px = vx * 4 + sx2 + 0.5f, pz = vz * 4 + sz2 + 0.5f;
+                        bool kept = true;
+                        for (int k = 0; k < refCuts.Count; k++)
+                            if (WeaponRefine.CutSignedDist(refCuts[k], px, pz) <= 0f) { kept = false; break; }
+                        if (kept) keep++;
+                    }
+                    int ridx = vx + vz * dx;
+                    refState[ridx] = (byte)(keep == 16 ? 1 : (keep == 0 ? 0 : 2));
+                    if (RefBoundaryCrosses(refCuts, vx * 4f, vz * 4f, vx * 4f + 4f, vz * 4f + 4f)) refCross[ridx] = 1;
+                }
+            }
+
             // 装柄后：把被刀柄套住的那段刀身当成切除区，沿刀柄口平面去掉（刀尖一侧保留），
             // 走现有"按平面裁体素"的同一套流程，出的网格结构和没装柄时完全一样，
             // 不再对成品网格做二次裁剪（那样会破坏图集映射和摆放/工具架的网格化）。
@@ -1778,6 +2119,11 @@ namespace Freeforge
                     float bx = xs / 64f, bz = zs / 64f;
                     for (int k = 0; k < cutPlanes.Count; k++)
                         if (cutPlanes[k].AppliesAt(bx, bz) && cutPlanes[k].Signed(bx, 0.625f, bz) < -1e-4f) return false;
+                }
+                if (refCuts != null)
+                {
+                    for (int k = 0; k < refCuts.Count; k++)
+                        if (WeaponRefine.CutSignedDist(refCuts[k], xs, zs) <= 0f) return false;
                 }
                 return true;
             };
@@ -1836,6 +2182,15 @@ namespace Freeforge
                 occupied[id] = true;
                 bool edgeCol = edgeCols.ContainsKey(((long)vx << 32) ^ (uint)vz);
                 if (edgeCol) touched[id] = true;
+
+                if (refState != null)
+                {
+                    int ridx = vx + vz * dx;
+                    byte rs = refState[ridx];
+                    bool cr = refCross[ridx] != 0;
+                    if (rs == 0 && !cr) { removed[id] = true; touched[id] = true; continue; }
+                    if (rs == 2 || cr) touched[id] = true;
+                }
 
                 if (cutPlanes != null)
                 {
@@ -1963,6 +2318,22 @@ namespace Freeforge
                             }
                             if (minS < 1e-4f) boxFaces.Add(pl);
                         }
+                    }
+                    if (refFootprint && boxFaces.Count == 0)
+                    {
+                        // 折线修型边界体素：直接按足印多边形出网格（切边严格落在画的折线上）
+                        List<FacePoly> rfs = BuildRefFootprintFaces(refCuts, bx0, by0, bz0, bx1, by1, bz1);
+                        if (rfs != null)
+                        {
+                            for (int fi = 0; fi < rfs.Count; fi++)
+                                AddPoly(rfs[fi].Verts, rfs[fi].Nx, rfs[fi].Ny, rfs[fi].Nz, darken, false);
+                            continue;
+                        }
+                    }
+                    if (refCuts != null && (!refFootprint || boxFaces.Count > 0))
+                    {
+                        // 老折线刀、或本格还叠着别的刀面（开刃斜面 / 老平面刀）时：退回局部刀面近似裁直边
+                        AddRefCutPlanes(refCuts, bx0, bx1, bz0, bz1, boxFaces);
                     }
                     List<FacePoly> fs = EdgeBevel.ClipBox(bx0, by0, bz0, bx1, by1, bz1, boxFaces);
                     for (int fi = 0; fi < fs.Count; fi++)
@@ -2790,7 +3161,7 @@ namespace Freeforge
                 {
                     cutsEff = new List<WeaponRefine.CutRec>();
                     for (int c2 = 0; c2 < cuts.Count; c2++)
-                        cutsEff.Add(new WeaponRefine.CutRec { Side = -cuts[c2].Side, Extend = cuts[c2].Extend, Bounded = cuts[c2].Bounded, MinX = cuts[c2].MinX, MaxX = cuts[c2].MaxX, Pts = cuts[c2].Pts });
+                        cutsEff.Add(new WeaponRefine.CutRec { Side = -cuts[c2].Side, Extend = cuts[c2].Extend, Bounded = cuts[c2].Bounded, MinX = cuts[c2].MinX, MaxX = cuts[c2].MaxX, Pts = cuts[c2].Pts, UseRef = cuts[c2].UseRef, RefX = cuts[c2].RefX, RefZ = cuts[c2].RefZ });
                     for (int q = 0; q < cellCut.Length; q++)
                         if (cellCut[q] < 1e8f) cellCut[q] = -cellCut[q];
                 }

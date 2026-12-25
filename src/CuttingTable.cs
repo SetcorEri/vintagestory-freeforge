@@ -473,6 +473,14 @@ namespace Freeforge
             PickToModel(stack, ref sx, ref sz);
 
             int side = WeaponRefine.PolySide(mpts, sx, sz);
+            {
+                var sbLog = new System.Text.StringBuilder();
+                for (int i = 0; i + 1 < mpts.Length && i < 60; i += 2)
+                    sbLog.Append(mpts[i].ToString("0.#")).Append(',').Append(mpts[i + 1].ToString("0.#")).Append(' ');
+                ServerApi?.Logger?.Notification(
+                    "[freeforge] 切割台提交：stage={0} 点数={1} 点击=({2:0.#},{3:0.#}) side={4} 线={5}",
+                    stage, mpts.Length / 2, sx, sz, side, sbLog.ToString());
+            }
             if (side == 0)
             {
                 ForgeDemo.Tell(player, Loc.L("err-cuttable-keep-side"));
@@ -486,10 +494,11 @@ namespace Freeforge
             // 淬火前：修型（切掉保留侧对侧的料）；淬火后：开刃（刃面开在点击的这一侧）
             if (stage < ForgeDemo.StageQuenched)
             {
-                WeaponRefine.Outcome o = WeaponRefine.ApplyPolyCut(stack, mpts, side, face);
+                WeaponRefine.Outcome o = WeaponRefine.ApplyPolyCut(stack, mpts, side, face, sx, sz);
                 if (!o.Ok)
                 {
                     PopUndo(be);
+                    ServerApi?.Logger?.Notification("[freeforge] 切割台提交失败：{0} 去掉={1} 保留={2} 磨前={3}", o.ErrorKey ?? "?", o.RemovedSub, o.AfterSub, o.BeforeSub);
                     string err = o.ErrorKey == "err-refine-limit"
                         ? Loc.L("err-refine-limit", o.PercentRemain)
                         : (o.ErrorKey == "err-refine-empty-paint" || o.ErrorKey == "err-refine-line"
@@ -504,6 +513,7 @@ namespace Freeforge
                 ForgeDemo.SendRefineSync(player, stack, true);
                 Broadcast(be);
 
+                ServerApi?.Logger?.Notification("[freeforge] 切割台提交成功：去掉={0} 保留={1} 磨前={2} 刀口数={3}", o.RemovedSub, o.AfterSub, o.BeforeSub, WeaponRefine.LoadCuts(stack).Count);
                 WeaponRefine.PendingTrimSummary(stack, out _, out float remainSec, out _);
                 ForgeDemo.Tell(player, Loc.L("msg-cuttable-cut-ok", segCount, remainSec.ToString("0.##"),
                     ((float)o.RemovedSub / WeaponGeometry.SubDiv).ToString("0.##")));
@@ -528,7 +538,7 @@ namespace Freeforge
             }
         }
 
-        /// <summary>擦线器：右键切割台上的工件，完全清掉已画好的刃线（含磨到一半/磨完的）和正在点的那条折线。</summary>
+        /// <summary>擦线器：右键切割台上的工件，清掉已画好的刃线（含磨到一半/磨完的）、还没磨的修型切割线，以及正在点的那条折线。</summary>
         public static void ServerClearEdges(IServerPlayer player, BlockEntityCuttingTable be)
         {
             ItemStack stack = be?.WorkItemStack;
@@ -542,19 +552,22 @@ namespace Freeforge
 
             bool hasEdge = stack.Attributes[WeaponRefine.EdgeAttr] is FloatArrayAttribute;
             bool hasLine = be.Pts != null && be.Pts.Length > 0;
-            if (!hasEdge && !hasLine)
+            bool hasCut = WeaponRefine.HasPendingTrim(stack);
+            if (!hasEdge && !hasLine && !hasCut)
             {
                 ForgeDemo.Tell(player, Loc.L("msg-cuttable-no-edge"));
                 return;
             }
 
             PushUndo(be);
+            int clearedCuts = hasCut ? WeaponRefine.ClearPendingCuts(stack) : 0;
             WeaponRefine.ClearEdges(stack);
             be.Pts = null;
             be.MarkDirty(false, null);
             ForgeDemo.SendRefineSync(player, stack, true);
             Broadcast(be);
-            ForgeDemo.Tell(player, Loc.L("msg-cuttable-edge-cleared"));
+            if (hasEdge) ForgeDemo.Tell(player, Loc.L("msg-cuttable-edge-cleared"));
+            if (clearedCuts > 0) ForgeDemo.Tell(player, Loc.L("msg-cuttable-cut-cleared", clearedCuts));
         }
 
         private static void Undo(IServerPlayer player, BlockEntityCuttingTable be)
@@ -792,9 +805,18 @@ namespace Freeforge
             BlockSelection sel = ep.BlockSelection;
             if (sel?.Position == null) return false;
             if (!(capi.World.BlockAccessor.GetBlockEntity(sel.Position) is BlockEntityCuttingTable be)) return false;
-            if (!be.HasWorkItem || be.Pts == null || be.Pts.Length < 4) return false;
+            if (!be.HasWorkItem || be.Pts == null || be.Pts.Length < 4)
+            {
+                capi.Logger.Notification("[freeforge] 切割台提交未触发：工件={0} 线点数={1}", be.HasWorkItem, be.Pts == null ? 0 : be.Pts.Length / 2);
+                return false;
+            }
             ItemStack stack = be.WorkItemStack;
-            if (!PickFromEntity(be, sel.Position, stack, ep, capi.World.Player.WorldData.PickingRange + 0.8, out float sx, out float sz, EdgePadVox)) return false;
+            if (!PickFromEntity(be, sel.Position, stack, ep, capi.World.Player.WorldData.PickingRange + 0.8, out float sx, out float sz, EdgePadVox))
+            {
+                capi.Logger.Notification("[freeforge] 切割台提交未触发：准星没落在切割台平面上");
+                return false;
+            }
+            capi.Logger.Notification("[freeforge] 切割台提交发送：点数={0} 点击=({1:0.#},{2:0.#})", be.Pts.Length / 2, sx, sz);
             pos = sel.Position.Copy();
             ClientCommitKeep(capi, pos, sx, sz);
             return true;

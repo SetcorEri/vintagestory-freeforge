@@ -7,6 +7,17 @@
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-25
+
+### Added
+
+- 擦线器也能清除已经画好的修型切割线（已磨好的刀口保留）
+
+### Fixed
+
+- 复杂折线修型切出的外形与画的线不一致（部分地方切多、边缘不连贯）
+- 刻刀、擦线器、切割垫在物品栏里的图标显示异常
+
 ## [0.11.0] - 2026-12-25
 
 ### Added
@@ -1437,7 +1448,8 @@
 
 - modid 由 `mixpack` 改为 `freeforge`；0.1 之前锻造出的刀前缀仍是 `mixpack:`，需新开档或自行替换存档前缀
 
-[Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.11.1...HEAD
+[0.11.1]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.27...v0.10.0

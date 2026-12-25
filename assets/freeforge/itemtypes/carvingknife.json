@@ -13,8 +13,8 @@
 	guiTransform: {
 		rotate: false,
 		rotation: { x: -158, y: 0, z: 48 },
-		origin: { x: 0.28, y: 0, z: 0.4 },
-		scale: 2.41
+		origin: { x: 0.5, y: 0.5, z: 0.5 },
+		scale: 1.05
 	},
 	groundTransform: {
 		translation: { x: -0.15, y: 0.03, z: 0.1 },

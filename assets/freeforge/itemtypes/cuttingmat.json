@@ -12,8 +12,8 @@
 	materialDensity: 600,
 	guiTransform: {
 		rotation: { x: 30, y: -35, z: 0 },
-		origin: { x: 0.5, y: 0.4, z: 0.5 },
-		scale: 2.2
+		origin: { x: 0.5, y: 0.5, z: 0.5 },
+		scale: 0.72
 	},
 	tpHandTransform: {
 		translation: { x: -0.7, y: -0.6, z: -0.9 },
