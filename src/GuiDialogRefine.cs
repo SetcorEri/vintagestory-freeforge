@@ -2871,11 +2871,18 @@ else
             // 不能写死第 0 条（第 0 条可能宽度为 0 被丢掉，刀尖那段就整段没了）—— 与手持网格 EdgeBevel.PlansFromStack 保持一致
             var edgePlans = new System.Collections.Generic.List<EdgeBevel.EdgePlan>();
             List<float[]> edgeList = src.Edges;
+            var rawSides = new System.Collections.Generic.List<int>(edgeList.Count);
+            for (int i = 0; i < edgeList.Count; i++) rawSides.Add(src.EdgeSideAt(i));
+            // 上一版存过的多点折线展开成多条两段刃线，和手持网格走同一套（预览才不会和实物不一样）
+            EdgeBevel.ExpandPairs(edgeList, rawSides,
+                out System.Collections.Generic.List<float[]> edgePairs,
+                out System.Collections.Generic.List<int> edgeSides);
+            edgeList = edgePairs;
             var edgeLines = new System.Collections.Generic.List<EdgeBevel.Line>(edgeList.Count);
             var edgeWidths = new System.Collections.Generic.List<float>(edgeList.Count);
             for (int i = 0; i < edgeList.Count; i++)
             {
-                int es = src.EdgeSideAt(i);
+                int es = i < edgeSides.Count ? edgeSides[i] : 0;
                 EdgeBevel.Line el = es != 0 ? EdgeBevel.MakeLine(edgeList[i], es) : default;
                 float ew = el.Valid ? EdgeBevel.ComputeWidth(el, psolid) : 0f;
                 edgeLines.Add(el);

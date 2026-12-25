@@ -355,6 +355,15 @@
         "ui-handle-btn-ok": "确认组装",
   "msg-handle-moved": "刀柄位置已更新：X={0:0.##}",
   "err-handle-billet": "只能给已淬火（或已装柄）的胚料调整刀柄位置。",
-  "err-handle-stage": "还没到装手柄这一步：先淬火并开刃打磨，再装手柄。"
+  "err-handle-stage": "还没到装手柄这一步：先淬火并开刃打磨，再装手柄。",
+  "block-forgestake": "钢桩砧（弯折台）",
+  "feature-stake": "钢桩砧弯折",
+  "stake-mode-move": "移动工件",
+  "stake-mode-bend": "弯折",
+  "err-stake-need-tongs": "副手要拿着钳子才能操作钢桩砧上的工件。",
+  "err-stake-need-hammer": "主手要拿锤子才能操作钢桩砧上的工件。",
+  "err-stake-cold": "工件太冷了，需要加热到可锻温度（需要 {0}°，当前 {1}°）。",
+  "err-stake-not-billet": "钢桩砧上这件工件没有可用的体素形状。",
+  "msg-stake-bent": "每 {0} 下弯 {1}°，当前这一折已往下弯 {2}°"
 }
 

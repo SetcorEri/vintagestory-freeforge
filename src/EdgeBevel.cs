@@ -447,6 +447,40 @@ namespace Freeforge
             fans.Add(grp);
         }
 
+        /// <summary>
+        /// 老数据兼容：有一次改成"一条刃线存整条折线"（4 个 float 以上），
+        /// 而建场只认"一条刃线两个点"，直接读会被当成一条畸形的线（切出薄片/尖刺）。
+        /// 这里把多点刃线按"相邻两点一段"展开成多条两段刃线，开刃侧跟着复制。
+        /// </summary>
+        public static void ExpandPairs(List<float[]> edges, List<int> sides,
+            out List<float[]> outEdges, out List<int> outSides)
+        {
+            outEdges = new List<float[]>(edges?.Count ?? 0);
+            outSides = new List<int>(edges?.Count ?? 0);
+            if (edges == null) return;
+
+            for (int i = 0; i < edges.Count; i++)
+            {
+                float[] e = edges[i];
+                int sd = sides != null && i < sides.Count ? sides[i] : 0;
+                if (e == null || e.Length < 4) continue;
+
+                if (e.Length == 4)
+                {
+                    outEdges.Add(e);
+                    outSides.Add(sd);
+                    continue;
+                }
+
+                for (int k = 0; k + 3 < e.Length; k += 2)
+                {
+                    if (Math.Abs(e[k] - e[k + 2]) < 0.01f && Math.Abs(e[k + 1] - e[k + 3]) < 0.01f) continue;
+                    outEdges.Add(new[] { e[k], e[k + 1], e[k + 2], e[k + 3] });
+                    outSides.Add(sd);
+                }
+            }
+        }
+
         public static List<EdgePlan> PlansFromStack(ItemStack stack,
             byte[,,] voxels, WeaponGeometry.Packed p, SolidFn solid,
             float minX, float minZ, float maxX, float maxZ,
@@ -466,12 +500,18 @@ namespace Freeforge
             // 先算出每条刃线的宽度，再决定刀尖过渡线挂哪条：
             // 挂到离它最近的那条有效刃线上，不能写死第 0 条
             // （第 0 条可能贴着轮廓、宽度为 0 被丢掉，刀尖那段就整段没了）
-            var lines = new List<Line>(edges.Count);
-            var widths = new List<float>(edges.Count);
-            for (int i = 0; i < edges.Count; i++)
+            var rawSides = new List<int>(edges.Count);
+            for (int i = 0; i < edges.Count; i++) rawSides.Add(WeaponRefine.EdgeSideAt(stack, i));
+            // 上一版存过的多点折线在这里展开成多条两段刃线（老档里的刀才不会画成尖刺）
+            ExpandPairs(edges, rawSides, out List<float[]> pairs, out List<int> pairSides);
+            if (pairs.Count == 0) return plans;
+
+            var lines = new List<Line>(pairs.Count);
+            var widths = new List<float>(pairs.Count);
+            for (int i = 0; i < pairs.Count; i++)
             {
-                int side = WeaponRefine.EdgeSideAt(stack, i);
-                Line ln = side != 0 ? MakeLine(edges[i], side) : default;
+                int side = pairSides[i];
+                Line ln = side != 0 ? MakeLine(pairs[i], side) : default;
                 float width = ln.Valid ? ComputeWidth(ln, solid) : 0f;
                 lines.Add(ln);
                 widths.Add(width);

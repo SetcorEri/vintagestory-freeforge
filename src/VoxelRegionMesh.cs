@@ -497,23 +497,25 @@ internal sealed class VoxelRegionMesh
         return !(neg && pos);
     }
 
-    /// <summary>整网套一次刚体变换：所有顶点共用这一个矩阵，相对位置和形状不变。</summary>
+    /// <summary>整网套一次刚体变换：所有顶点共用这一个矩阵（含 Y/向下折），相对位置和形状不变。</summary>
     public void ApplyXform(SecXform xf)
     {
         if (xf.IsIdent) return;
         for (int i = 0; i < Verts.Count; i++)
         {
             V3 v = Verts[i];
-            xf.Apply(v.X, v.Z, out float ox, out float oz);
+            xf.Apply3(v.X, v.Y, v.Z, out float ox, out float oy, out float oz);
             v.X = ox;
+            v.Y = oy;
             v.Z = oz;
         }
         for (int i = 0; i < faces.Count; i++)
         {
             Face f = faces[i];
-            float nx = f.Nx, nz = f.Nz;
-            f.Nx = xf.C * nx - xf.S * nz;
-            f.Nz = xf.S * nx + xf.C * nz;
+            xf.Vec3(f.Nx, f.Ny, f.Nz, out float onx, out float ony, out float onz);
+            f.Nx = onx;
+            f.Ny = ony;
+            f.Nz = onz;
         }
     }
 

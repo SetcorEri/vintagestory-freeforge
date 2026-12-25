@@ -43,7 +43,10 @@ namespace Freeforge
                 Angle = src.Angle,
                 OffX = src.OffX,
                 OffZ = src.OffZ,
-                Parent = src.Parent
+                Parent = src.Parent,
+                Down = src.Down,
+                Side = src.Side,
+                Hits = src.Hits
             };
         }
 

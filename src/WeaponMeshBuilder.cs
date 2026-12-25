@@ -524,6 +524,32 @@ namespace Freeforge
         }
 
         /// <summary>
+        /// 钢桩砧上工件用的网格：统一成"打包坐标"——长度永远沿本地 X（0..Len/16）、
+        /// 底面从 y=0.625 起、宽度沿 Z（0..Wid/16）。不按原始体素轴转回去，也不做包围盒平移，
+        /// 这样不管胚料原来是沿 X 还是沿 Z 长的，砧上的朝向/中心/弯折折线都按同一套本地坐标算。
+        /// </summary>
+        public static MeshData BuildStakeRaw(ICoreClientAPI capi, ItemStack stack, byte[,,] voxels)
+        {
+            if (capi == null || stack == null || voxels == null) return null;
+            WeaponGeometry.Packed p = WeaponGeometry.Pack(voxels,
+                stack.Attributes.GetInt(ItemForgedWeapon.FlipAttr, 0), 1f, false);
+            if (!p.Valid) return null;
+            return BuildBlade(capi, stack, voxels, p, true, false);
+        }
+
+        /// <summary>钢桩砧渲染用：上传成 GPU 网格并按 Key（+stake 后缀）缓存。</summary>
+        public static MultiTextureMeshRef GetStakeRenderRef(ICoreClientAPI capi, ItemStack stack, byte[,,] voxels)
+        {
+            string key = Key(stack, voxels, 1f, false);
+            if (key == null) return null;
+            return ObjectCacheUtil.GetOrCreate(capi, key + "-stake", () =>
+            {
+                MeshData data = BuildStakeRaw(capi, stack, voxels);
+                return data == null ? null : capi.Render.UploadMultiTextureMesh(data);
+            });
+        }
+
+        /// <summary>
         /// 工具架 / 地面 / 书架里交给原版网格化流程的"隐形占位网格"：
         /// 只有一个零面积四边形，画不出任何像素，但结构完整（原版的 Clone/变换/入池都不会炸）。
         /// 真正的武器网格由 <see cref="PlacedWeaponRenderer"/> 用和手持同一份 GPU 网格直接画。

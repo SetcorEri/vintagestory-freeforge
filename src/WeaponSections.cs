@@ -31,8 +31,28 @@ namespace Freeforge
             /// <summary>框在哪一层里：-1 = 直接在原始模型上，否则是父分区的下标。</summary>
             public int Parent = -1;
 
+            /// <summary>
+            /// 往地面方向（模型 -Y，厚度方向）折的角度（度，负 = 往下折）。
+            /// 绕 (PivotX, PivotY) 这条沿宽度 Z 的轴转，跟着同一套分区层级一起生效：
+            /// 钢桩砧的弯折就是往 ffSections 里加这种 X 从折线一直盖到刀尖的分区。
+            /// 只覆盖工件平放/翻面（本地 Y 竖直）时的往地面弯折。
+            /// </summary>
+            public float Down;
+
+            /// <summary>
+            /// 侧向（模型 Z 方向，宽度方向）折的角度（度）。绕本地 Y 轴（沿厚度）在 (PivotX, PivotZ) 转，
+            /// 正 = 往模型 +Z 偏。用于工件侧立（宽度朝上/下，本地 Z 竖直）时仍然往世界地面弯折：
+            /// 平放时 Down 覆盖不了这种姿态，换成绕厚度轴转。
+            /// </summary>
+            public float Side;
+
+            /// <summary>钢桩砧锤击累计次数（每 3 下折 5°），跟着分区一起存。</summary>
+            public int Hits;
+
             public float PivotX => X0;
             public float PivotZ => (Z0 + Z1) * 0.5f;
+            /// <summary>往下折的转轴高度：模型底面（铁砧/桩砧接触面，y 子格 0 = 方块坐标 0.625）。</summary>
+            public float PivotY => 0f;
 
             public bool Contains(float x, float z) => x >= X0 && x <= X1 && z >= Z0 && z <= Z1;
 
@@ -85,8 +105,13 @@ namespace Freeforge
             float[] raw = (stack.Attributes[Attr] as FloatArrayAttribute)?.value;
             if (raw == null) return res;
 
-            int stride = stack.Attributes.HasAttribute(AttrVer) ? 8 : 5;
-            if (stride == 8 && raw.Length % 8 != 0) stride = raw.Length % 7 == 0 ? 7 : 5;
+            int ver = stack.Attributes.HasAttribute(AttrVer) ? stack.Attributes.GetInt(AttrVer) : 0;
+            int stride;
+            if (ver >= 5) stride = 11;
+            else if (ver >= 4) stride = 10;
+            else if (ver > 0) stride = raw.Length % 8 == 0 ? 8 : raw.Length % 7 == 0 ? 7 : 5;
+            else stride = 5;
+            if (raw.Length % stride != 0) stride = raw.Length % 11 == 0 ? 11 : raw.Length % 10 == 0 ? 10 : raw.Length % 8 == 0 ? 8 : raw.Length % 5 == 0 ? 5 : stride;
             for (int i = 0; i + 4 < raw.Length; i += stride)
             {
                 res.Add(new Sec
@@ -98,7 +123,10 @@ namespace Freeforge
                     Angle = raw[i + 4],
                     OffX = stride >= 7 && i + 5 < raw.Length ? raw[i + 5] : 0f,
                     OffZ = stride >= 7 && i + 6 < raw.Length ? raw[i + 6] : 0f,
-                    Parent = stride >= 8 && i + 7 < raw.Length ? (int)Math.Round(raw[i + 7]) : -1
+                    Parent = stride >= 8 && i + 7 < raw.Length ? (int)Math.Round(raw[i + 7]) : -1,
+                    Down = stride >= 10 && i + 8 < raw.Length ? raw[i + 8] : 0f,
+                    Hits = stride >= 10 && i + 9 < raw.Length ? (int)Math.Round(raw[i + 9]) : 0,
+                    Side = stride >= 11 && i + 10 < raw.Length ? raw[i + 10] : 0f
                 });
             }
             return res;
@@ -114,21 +142,25 @@ namespace Freeforge
                 return;
             }
 
-            var raw = new float[list.Count * 8];
+            var raw = new float[list.Count * 11];
             for (int i = 0; i < list.Count; i++)
             {
                 Sec s = list[i];
-                raw[i * 8] = s.X0;
-                raw[i * 8 + 1] = s.X1;
-                raw[i * 8 + 2] = s.Z0;
-                raw[i * 8 + 3] = s.Z1;
-                raw[i * 8 + 4] = Math.Abs(s.Angle) < 0.01f ? 0f : s.Angle;
-                raw[i * 8 + 5] = s.OffX;
-                raw[i * 8 + 6] = s.OffZ;
-                raw[i * 8 + 7] = s.Parent;
+                int o = i * 11;
+                raw[o] = s.X0;
+                raw[o + 1] = s.X1;
+                raw[o + 2] = s.Z0;
+                raw[o + 3] = s.Z1;
+                raw[o + 4] = Math.Abs(s.Angle) < 0.01f ? 0f : s.Angle;
+                raw[o + 5] = s.OffX;
+                raw[o + 6] = s.OffZ;
+                raw[o + 7] = s.Parent;
+                raw[o + 8] = Math.Abs(s.Down) < 0.01f ? 0f : s.Down;
+                raw[o + 9] = s.Hits;
+                raw[o + 10] = Math.Abs(s.Side) < 0.01f ? 0f : s.Side;
             }
             stack.Attributes[Attr] = new FloatArrayAttribute(raw);
-            stack.Attributes.SetInt(AttrVer, 2);
+            stack.Attributes.SetInt(AttrVer, 5);
         }
 
         /// <summary>点落在哪一块里（先命中先返回）；没有就 null。</summary>

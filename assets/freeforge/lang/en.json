@@ -353,6 +353,15 @@
         "ui-handle-btn-ok": "Assemble",
   "msg-handle-moved": "Handle updated: X={0:0.##}",
   "err-handle-billet": "Only quenched (or handled) billets can adjust the handle position.",
-  "err-handle-stage": "Not ready for the handle yet: quench and sharpen the edge first."
+  "err-handle-stage": "Not ready for the handle yet: quench and sharpen the edge first.",
+  "block-forgestake": "Steel stake anvil (bending)",
+  "feature-stake": "Stake anvil bending",
+  "stake-mode-move": "Move workpiece",
+  "stake-mode-bend": "Bend",
+  "err-stake-need-tongs": "Hold tongs in your offhand to work a workpiece on the stake anvil.",
+  "err-stake-need-hammer": "Hold a hammer in your main hand to work a workpiece on the stake anvil.",
+  "err-stake-cold": "The workpiece is too cold. Heat it to a workable temperature (need {0}°, currently {1}°).",
+  "err-stake-not-billet": "The workpiece on the stake anvil has no usable voxel shape.",
+  "msg-stake-bent": "Bends {1}° every {0} hits; this bend is now {2}° down"
 }
 

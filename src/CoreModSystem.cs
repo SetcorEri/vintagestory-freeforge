@@ -24,6 +24,10 @@ namespace Freeforge
             // 刀柄物品类：只为了在说明面板里把装柄后生效的数值列出来
             api.RegisterItemClass("ItemForgeHandle", typeof(ItemForgeHandle));
 
+            // 钢桩砧（弯折／整形台）：mod 自己的第一个自定义方块与方块实体
+            api.RegisterBlockClass("BlockForgeStake", typeof(BlockForgeStake));
+            api.RegisterBlockEntityClass("BlockEntityForgeStake", typeof(BlockEntityForgeStake));
+
             // 数值表不在这里读：Start() 阶段不允许碰 assets（会报 "must not get assets before AssetsLoaded stage"），
             // 改由下面的 AssetsLoaded() 处理。
 
@@ -69,6 +73,12 @@ namespace Freeforge
         {
             // 客户端补拾取：原版按方块格子走射线，砧外那半截永远拿不到选中
             AnvilFarPick.Api = api;
+
+            // 钢桩砧（弯折台）：网络同步、砧上工件/框选渲染、按住左键拖动工件的 tick
+            StakeAnvil.InitClient(api);
+            StakeHammerPatch.Capi = api;
+            api.Event.RegisterRenderer(new StakeRenderer(api), EnumRenderStage.Opaque, "freeforge-stake");
+            api.Event.RegisterGameTickListener(StakeClientDrag.Tick, 20);
         }
 
         public override void StartServerSide(ICoreServerAPI api)
@@ -79,6 +89,9 @@ namespace Freeforge
 
             ForgeDemo.InitServer(api);
             LoadedFeatures.Add("feature-demo");
+
+            StakeAnvil.InitServer(api);
+            LoadedFeatures.Add("feature-stake");
 
             // 聊天指令一律由服务端收（客户端注册的 /refineui 根本不会被调用），
             // 所以这里接一下，再发消息让客户端把面板打开

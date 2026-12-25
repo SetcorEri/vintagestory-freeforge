@@ -7,6 +7,21 @@
 
 ## [Unreleased]
 
+## [0.9.27] - 2026-12-25
+
+### Added
+
+- 新方块「钢桩砧（弯折台）」：外观沿用原版钢桩砧，创造物品栏直接获取（合成表待补）
+- 钢桩砧沉浸式操作：副手钳子、主手锤子；右键放上胚料，Shift+右键取回，右键旋转可让工件任一面朝上
+- 锤子 F 键选单新增「移动工件 / 弯折」：按住左键四向拖动工件，松开后吸附到砧上固定框选位置
+- 弯折模式：左键敲击框选处，每 3 下往地面方向折 5°，工件随温度烧红，折线用原版线框标出
+- 弯折角度存入工件，退出重进不丢；精修面板 3D 预览同步显示弯折后的形状
+
+### Fixed
+
+- 弯折方向按工件当前摆放姿态换算：平放、翻面、侧立时都朝世界地面弯折
+- 精修「开刃」遇到旧版多点折线时不再切出薄片或尖刺
+
 ## [0.9.26] - 2026-12-24
 
 ### Fixed
@@ -1375,7 +1390,8 @@
 
 - modid 由 `mixpack` 改为 `freeforge`；0.1 之前锻造出的刀前缀仍是 `mixpack:`，需新开档或自行替换存档前缀
 
-[Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.26...HEAD
+[Unreleased]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.27...HEAD
+[0.9.27]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.26...v0.9.27
 [0.9.26]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.25...v0.9.26
 [0.9.25]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.24...v0.9.25
 [0.9.24]: https://github.com/SetcorEri/vintagestory-freeforge/compare/v0.9.23...v0.9.24

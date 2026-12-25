@@ -4,7 +4,7 @@
 《复古物语》Vintage Story 1.23 的自由锻打武器 mod：不再照着固定配方出剑，而是在武器砧上一锤一锤敲出任意形状的体素胚料，再走完精修外形 → 打磨 → 淬火 → 二次打磨开刃 → 装手柄 → 取名，得到一把外观完全属于你自己的武器。
 
 - modid：`freeforge`
-- 当前版本：`0.9.26`
+- 当前版本：`0.9.27`
 - 目标游戏版本：**1.23.0-pre.2**（运行时 .NET 10）
 - 客户端与服务端都需要安装（`Universal` / `requiredOnClient` / `requiredOnServer`）
 
@@ -110,7 +110,7 @@
 
 ## 安装
 
-把 `freeforge-0.9.26.zip` 放进游戏数据目录的 `Mods`（例如 `%APPDATA%/VintagestoryData/Mods`，或自建的 `E:\复古物语\1.23\Mods`），重启游戏。仓库只放源码，发布包在 Releases 之外另行分发。
+把 `freeforge-0.9.27.zip` 放进游戏数据目录的 `Mods`（例如 `%APPDATA%/VintagestoryData/Mods`，或自建的 `E:\复古物语\1.23\Mods`），重启游戏。仓库只放源码，发布包在 Releases 之外另行分发。
 
 ## 从源码构建
 

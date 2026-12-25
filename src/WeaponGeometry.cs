@@ -2147,13 +2147,16 @@ namespace Freeforge
                 for (int vi = 0; vi < mesh.VerticesCount; vi++)
                 {
                     float px = mesh.xyz[vi * 3];
+                    float py = mesh.xyz[vi * 3 + 1];
                     float pz = mesh.xyz[vi * 3 + 2];
                     int di = SecTree.DeepestIndex(secs, secSp, px * 64f, pz * 64f);
                     if (di < 0) continue;
                     SecXform xfB = secSp[di].Scaled(1f / 64f);
                     if (xfB.IsIdent) continue;
-                    xfB.Apply(px, pz, out float ox2, out float oz2);
+                    // 分区坐标的 y 以模型底面（方块 y=0.625）为 0，和 x/z 一样是 1/64 方块单位
+                    xfB.Apply3(px, py - 0.625f, pz, out float ox2, out float oy2, out float oz2);
                     mesh.xyz[vi * 3] = ox2;
+                    mesh.xyz[vi * 3 + 1] = 0.625f + oy2;
                     mesh.xyz[vi * 3 + 2] = oz2;
                 }
             }
@@ -2393,13 +2396,16 @@ namespace Freeforge
                 for (int vi = 0; vi < mesh.VerticesCount; vi++)
                 {
                     float px = mesh.xyz[vi * 3];
+                    float py = mesh.xyz[vi * 3 + 1];
                     float pz = mesh.xyz[vi * 3 + 2];
                     int di = SecTree.DeepestIndex(secs, secSp, px * 64f, pz * 64f);
                     if (di < 0) continue;
                     SecXform xfB = secSp[di].Scaled(1f / 64f);
                     if (xfB.IsIdent) continue;
-                    xfB.Apply(px, pz, out float ox2, out float oz2);
+                    // 往地面方向折的分区会同时改 y，这里连 y 一起按 3D 分区矩阵摆过去
+                    xfB.Apply3(px, py - 0.625f, pz, out float ox2, out float oy2, out float oz2);
                     mesh.xyz[vi * 3] = ox2;
+                    mesh.xyz[vi * 3 + 1] = 0.625f + oy2;
                     mesh.xyz[vi * 3 + 2] = oz2;
                 }
             }
@@ -2565,9 +2571,10 @@ namespace Freeforge
                     {
                         for (int n = 0; n < 4; n++)
                         {
-                            float ox2, oz2;
-                            xfB.Apply(cs[n * 3], cs[n * 3 + 2], out ox2, out oz2);
+                            float ox2, oy2, oz2;
+                            xfB.Apply3(cs[n * 3], cs[n * 3 + 1] - 0.625f, cs[n * 3 + 2], out ox2, out oy2, out oz2);
                             cs[n * 3] = ox2;
+                            cs[n * 3 + 1] = 0.625f + oy2;
                             cs[n * 3 + 2] = oz2;
                         }
                     }
@@ -2583,6 +2590,12 @@ namespace Freeforge
                         {
                             float tmp = cs[3 + t]; cs[3 + t] = cs[9 + t]; cs[9 + t] = tmp;
                         }
+                    }
+                    // 法线也跟分区一起转（下折后朝上的面要朝前了）
+                    if (!xfB.IsIdent)
+                    {
+                        xfB.Vec3(ox, oy, oz, out float onx, out float ony, out float onz);
+                        ox = onx; oy = ony; oz = onz;
                     }
 
                     // 0.7.02 的画法：刀口上的顶点贴到线上（一格以内），整面按四角画
@@ -2830,11 +2843,11 @@ namespace Freeforge
                 int vi = vXyz.Count / 3;
                 if (!xfB.IsIdent)
                 {
-                    float ox2, oz2, onx, onz;
-                    xfB.Apply(x, z, out ox2, out oz2);
-                    xfB.Vec(nx, nz, out onx, out onz);
-                    x = ox2; z = oz2;
-                    nx = onx; nz = onz;
+                    float ox2, oy2, oz2, onx, ony, onz;
+                    xfB.Apply3(x, y - 0.625f, z, out ox2, out oy2, out oz2);
+                    xfB.Vec3(nx, ny, nz, out onx, out ony, out onz);
+                    x = ox2; y = 0.625f + oy2; z = oz2;
+                    nx = onx; ny = ony; nz = onz;
                 }
                 if (thin < 0.999f) y = yc + (y - yc) * thin;
                 vXyz.Add(x); vXyz.Add(y); vXyz.Add(z);
