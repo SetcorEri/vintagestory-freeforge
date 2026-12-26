@@ -1697,6 +1697,7 @@ namespace Freeforge
             public float Nx, Ny, Nz;
             public byte Darken;
             public bool EdgeTex;
+            public float[] VN;      // 可选：逐顶点法线（4×3），null = 4 个顶点都用 Nx/Ny/Nz
         }
 
         /// <summary>
@@ -2018,8 +2019,6 @@ namespace Freeforge
 
             int dx = p.DimX, dy = p.DimY, dz = p.DimZ;
             const float cell = 1f / 16f;
-            float yBot = 0.625f;
-            float yTop = 0.625f + p.Thk * cell;
             float yc = 0.625f + p.Thk * cell * 0.5f;
 
             bool Vox(int x, int y, int z)
@@ -2128,43 +2127,45 @@ namespace Freeforge
                 return true;
             };
 
-            var edgeCols = new Dictionary<long, List<PlaneCut.Plane>>();
-            // 裁切平面换算到子格单位（1 体素 = 4 子格），给刀尖外轮廓推算用
-            List<PlaneCut.Plane> edgeCutPlanes = null;
-            if (cutPlanes != null && refineCutCount > 0)
+            // 淬火后折线开刃（刃面）：紫线（玩家刃线，满厚）←→ 黄线（工件外轮廓刃口线，厚 0）
+            // 按同参数 t 铺成三角坡面（每片三角形上厚度仿射），被坡面压到的列改走高度场多边形棱柱，
+            // 不再对体素盒做无限平面求交。
+            List<EdgeTerrain.Tri> edgeTris = null;
+            var bevelCol = new bool[dx * dz];
+            int bevelColCount = 0, bevelCells = 0;
+            bool edgeOn = false;
+            string edgeDiag = "none";
+            if (WeaponRefine.EdgeVisible(stack))
             {
-                // 只换算精修裁切平面（竖直的）；刀柄口那块切除面不参与刃尖轮廓推算
-                edgeCutPlanes = new List<PlaneCut.Plane>(refineCutCount);
-                for (int k = 0; k < refineCutCount; k++)
+                bool hasRefineOutline = refineCutCount > 0 || refCuts != null;
+                List<EdgeTerrain.Ribbon> ribs = EdgeTerrain.BuildRibbons(stack, p, solidFn, hasRefineOutline);
+                edgeTris = EdgeTerrain.BuildTris(ribs);
+                edgeOn = edgeTris.Count > 0;
+                if (edgeOn)
                 {
-                    PlaneCut.Plane cp = cutPlanes[k];
-                    edgeCutPlanes.Add(new PlaneCut.Plane { Nx = cp.Nx, Ny = 0f, Nz = cp.Nz, D = cp.D * 64f });
-                }
-            }
-            List<EdgeBevel.EdgePlan> edgePlans = EdgeBevel.PlansFromStack(stack, p.Voxels, p, solidFn,
-                0f, 0f, dx * 4f, dz * 4f, edgeCutPlanes);
-            bool edgeOn = edgePlans != null && edgePlans.Count > 0;
-            if (edgeOn)
-            {
-                for (int vx = 0; vx < dx; vx++)
-                for (int vz = 0; vz < dz; vz++)
-                {
-                    bool any = false;
-                    for (int vy = 0; vy < dy; vy++) if (p.Voxels[vx, vy, vz] != 0) { any = true; break; }
-                    if (!any) continue;
-                    var pl = new List<PlaneCut.Plane>(4);
-                    float x0 = vx * cell, x1 = (vx + 1) * cell;
-                    float z0 = vz * cell, z1 = (vz + 1) * cell;
-                    bool anyPlane = false;
-                    for (int epi = 0; epi < edgePlans.Count; epi++)
+                    var dsum = new System.Text.StringBuilder();
+                    dsum.Append("ribs=").Append(ribs.Count);
+                    for (int ri = 0; ri < ribs.Count; ri++)
                     {
-                        if (EdgeBevel.AddPlanPlanes(edgePlans[epi],
-                                x0, yBot, z0, x1, yTop, z1, 1f / 64f, yTop, yBot, pl))
-                            anyPlane = true;
+                        EdgeTerrain.Ribbon rb = ribs[ri];
+                        dsum.Append(" [n=").Append(rb.N)
+                            .Append(rb.Degraded ? " DEGRADED-voxel-outline" : " refine-outline")
+                            .Append(string.Format(" w={0:0.0}..{1:0.0}]", rb.WMin, rb.WMax));
                     }
-                    if (anyPlane)
-                        edgeCols[((long)vx << 32) ^ (uint)vz] = pl;
+                    dsum.Append(" tris=").Append(edgeTris.Count);
+                    for (int vx = 0; vx < dx; vx++)
+                    for (int vz = 0; vz < dz; vz++)
+                    {
+                        bool any = false;
+                        for (int vy = 0; vy < dy; vy++) if (p.Voxels[vx, vy, vz] != 0) { any = true; break; }
+                        if (!any) continue;
+                        if (!EdgeTerrain.ColHasTri(edgeTris, vx, vz)) continue;
+                        bevelCol[vx + vz * dx] = true;
+                        bevelColCount++;
+                    }
+                    edgeDiag = dsum.Append(" cols=").Append(bevelColCount).ToString();
                 }
+                else edgeDiag = "ribs=" + ribs.Count + " tris=0";
             }
 
             int nVox = dx * dy * dz;
@@ -2180,7 +2181,7 @@ namespace Freeforge
                 if (p.Voxels[vx, vy, vz] == 0) continue;
                 int id = Idx(vx, vy, vz);
                 occupied[id] = true;
-                bool edgeCol = edgeCols.ContainsKey(((long)vx << 32) ^ (uint)vz);
+                bool edgeCol = bevelCol[vx + vz * dx];
                 if (edgeCol) touched[id] = true;
 
                 if (refState != null)
@@ -2238,16 +2239,30 @@ namespace Freeforge
             var quads = new List<FFEmitQuad>(1024);
             var boxFaces = new List<PlaneCut.Plane>(8);
 
-            void AddPoly(List<V3> vs, float nx, float ny, float nz, byte darken, bool edgeTexFace = false)
+            void AddPoly(List<V3> vs, float nx, float ny, float nz, byte darken, bool edgeTexFace = false, float[] vn = null)
             {
                 if (vs == null || vs.Count < 3) return;
+                if (vn != null && vn.Length != vs.Count * 3) vn = null;
                 // 顶点顺序纠正成和法线同向
                 float e1x = vs[1].X - vs[0].X, e1y = vs[1].Y - vs[0].Y, e1z = vs[1].Z - vs[0].Z;
                 float e2x = vs[2].X - vs[0].X, e2y = vs[2].Y - vs[0].Y, e2z = vs[2].Z - vs[0].Z;
                 float cx = e1y * e2z - e1z * e2y;
                 float cy = e1z * e2x - e1x * e2z;
                 float cz = e1x * e2y - e1y * e2x;
-                if (cx * nx + cy * ny + cz * nz < 0f) vs.Reverse();
+                if (cx * nx + cy * ny + cz * nz < 0f)
+                {
+                    vs.Reverse();
+                    if (vn != null)
+                    {
+                        var rv = new float[vn.Length];
+                        for (int k = 0; k < vs.Count; k++)
+                        {
+                            int src = (vs.Count - 1 - k) * 3;
+                            rv[k * 3] = vn[src]; rv[k * 3 + 1] = vn[src + 1]; rv[k * 3 + 2] = vn[src + 2];
+                        }
+                        vn = rv;
+                    }
+                }
 
                 if (vs.Count == 4)
                 {
@@ -2257,20 +2272,31 @@ namespace Freeforge
                         X1 = vs[1].X, Y1 = vs[1].Y, Z1 = vs[1].Z,
                         X2 = vs[2].X, Y2 = vs[2].Y, Z2 = vs[2].Z,
                         X3 = vs[3].X, Y3 = vs[3].Y, Z3 = vs[3].Z,
-                        Nx = nx, Ny = ny, Nz = nz, Darken = darken, EdgeTex = edgeTexFace
+                        Nx = nx, Ny = ny, Nz = nz, Darken = darken, EdgeTex = edgeTexFace, VN = vn
                     });
                     return;
                 }
                 for (int i = 1; i + 1 < vs.Count; i++)
                 {
                     V3 a = vs[0], b = vs[i], c = vs[i + 1];
+                    float[] tvn = null;
+                    if (vn != null)
+                    {
+                        tvn = new float[12]
+                        {
+                            vn[0], vn[1], vn[2],
+                            vn[i * 3], vn[i * 3 + 1], vn[i * 3 + 2],
+                            vn[(i + 1) * 3], vn[(i + 1) * 3 + 1], vn[(i + 1) * 3 + 2],
+                            vn[(i + 1) * 3], vn[(i + 1) * 3 + 1], vn[(i + 1) * 3 + 2]
+                        };
+                    }
                     quads.Add(new FFEmitQuad
                     {
                         X0 = a.X, Y0 = a.Y, Z0 = a.Z,
                         X1 = b.X, Y1 = b.Y, Z1 = b.Z,
                         X2 = c.X, Y2 = c.Y, Z2 = c.Z,
                         X3 = c.X, Y3 = c.Y, Z3 = c.Z,
-                        Nx = nx, Ny = ny, Nz = nz, Darken = darken, EdgeTex = edgeTexFace
+                        Nx = nx, Ny = ny, Nz = nz, Darken = darken, EdgeTex = edgeTexFace, VN = tvn
                     });
                 }
             }
@@ -2282,6 +2308,8 @@ namespace Freeforge
             {
                 int id = Idx(vx, vy, vz);
                 if (!occupied[id] || removed[id]) continue;
+                // 开刃列整列改走高度场多边形棱柱（下面单独出），这里不再逐个体素盒出
+                if (bevelCol[vx + vz * dx]) continue;
                 byte mat = p.Voxels[vx, vy, vz];
                 float cy = 0.625f + ((vy - p.MinY) + 0.5f) * cell;
                 float cxC = (vx + 0.5f) * cell;
@@ -2297,9 +2325,6 @@ namespace Freeforge
                 if (open[id])
                 {
                     boxFaces.Clear();
-                    List<PlaneCut.Plane> bevelPlanes = null;
-                    if (edgeCols.TryGetValue(((long)vx << 32) ^ (uint)vz, out bevelPlanes))
-                        boxFaces.AddRange(bevelPlanes);
                     if (cutPlanes != null)
                     {
                         for (int k = 0; k < cutPlanes.Count; k++)
@@ -2337,29 +2362,7 @@ namespace Freeforge
                     }
                     List<FacePoly> fs = EdgeBevel.ClipBox(bx0, by0, bz0, bx1, by1, bz1, boxFaces);
                     for (int fi = 0; fi < fs.Count; fi++)
-                    {
-                        bool useEdge = false;
-                        if (bevelPlanes != null && bevelPlanes.Count > 0 && fs[fi].IsCap)
-                        {
-                            float fnx = fs[fi].Nx, fny = fs[fi].Ny, fnz = fs[fi].Nz;
-                            float fl = (float)Math.Sqrt(fnx * fnx + fny * fny + fnz * fnz);
-                            if (fl > 1e-5f)
-                            {
-                                fnx /= fl; fny /= fl; fnz /= fl;
-                                for (int bi = 0; bi < bevelPlanes.Count; bi++)
-                                {
-                                    PlaneCut.Plane bp = bevelPlanes[bi];
-                                    // 切割面外法线 = -平面法线；法线吻合才算是刃口斜面
-                                    if (fnx * -bp.Nx + fny * -bp.Ny + fnz * -bp.Nz > 0.995f)
-                                    {
-                                        useEdge = true;
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                        AddPoly(fs[fi].Verts, fs[fi].Nx, fs[fi].Ny, fs[fi].Nz, darken, useEdge);
-                    }
+                        AddPoly(fs[fi].Verts, fs[fi].Nx, fs[fi].Ny, fs[fi].Nz, darken, false);
                     continue;
                 }
 
@@ -2413,12 +2416,45 @@ namespace Freeforge
                 }
             }
 
+            // 开刃列：高度场多边形棱柱（顶/底坡面 + 只在列方格边界/修型折线边界上的侧壁）
+            if (edgeOn)
+            {
+                for (int vx = 0; vx < dx; vx++)
+                for (int vz = 0; vz < dz; vz++)
+                {
+                    if (!bevelCol[vx + vz * dx]) continue;
+                    int vyLow = -1, vyHigh = -1;
+                    for (int vy = 0; vy < dy; vy++)
+                    {
+                        if (p.Voxels[vx, vy, vz] == 0) continue;
+                        if (vyLow < 0) vyLow = vy;
+                        vyHigh = vy;
+                    }
+                    if (vyLow < 0) continue;
+                    float hBotMin = (vyLow - p.MinY) * 4f;
+                    float hTopMax = (vyHigh - p.MinY + 1) * 4f;
+                    byte matB = p.Voxels[vx, vyHigh, vz];
+                    byte darkenB = 0;
+                    if (matB != 1)
+                        darkenB = (byte)GameMath.Clamp(10 * (Math.Abs(vx - 8) + Math.Abs(vz - 8) + Math.Abs(vyHigh - 2)), 100, 250);
+                    List<FacePoly> tfs = EdgeTerrain.ColumnFaces(edgeTris, vx, vz, p.Thk * 4f, hBotMin, hTopMax,
+                        refCuts, cutPlanes, out int tcells);
+                    bevelCells += tcells;
+                    if (tfs == null) continue;
+                    for (int fi = 0; fi < tfs.Count; fi++)
+                    {
+                        FacePoly fp = tfs[fi];
+                        AddPoly(fp.Verts, fp.Nx, fp.Ny, fp.Nz, darkenB, fp.IsCap, fp.VN);
+                    }
+                }
+            }
+
             int qCount = quads.Count;
             if (qCount == 0) return null;
 
             Diag.Log(capi, "vox-prof-" + (stack?.Collectible?.Code?.Path ?? "?") + "-" + p.Len + "x" + p.Wid,
-                string.Format("len={0} wid={1} thk={2} thin={3:0.##} faces={4} edge={5}",
-                    p.Len, p.Wid, p.Thk, thin, qCount, edgeOn ? "on" : "off"));
+                string.Format("len={0} wid={1} thk={2} thin={3:0.##} faces={4} edge={5} bevel[{6}] cells={7}",
+                    p.Len, p.Wid, p.Thk, thin, qCount, edgeOn ? "on" : "off", edgeDiag, bevelCells));
 
             MeshData mesh = new MeshData(4 * qCount, 6 * qCount, false, true, true, true);
             mesh.XyzFaces = new byte[qCount];
@@ -2493,7 +2529,10 @@ namespace Freeforge
                     mesh.xyz[vi * 3] = vx2;
                     mesh.xyz[vi * 3 + 1] = vy2;
                     mesh.xyz[vi * 3 + 2] = vz2;
-                    mesh.Flags[vi] = VertexFlags.PackNormal(q.Nx, q.Ny, q.Nz);
+                    if (q.VN != null)
+                        mesh.Flags[vi] = VertexFlags.PackNormal(q.VN[n * 3], q.VN[n * 3 + 1], q.VN[n * 3 + 2]);
+                    else
+                        mesh.Flags[vi] = VertexFlags.PackNormal(q.Nx, q.Ny, q.Nz);
                     mesh.Uv[vi * 2] = uPix;
                     mesh.Uv[vi * 2 + 1] = vPix;
                     mesh.CustomBytes.Values[vi] = q.Darken;

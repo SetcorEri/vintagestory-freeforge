@@ -26,6 +26,8 @@ internal sealed class FacePoly
     public float Ny;
     public float Nz;
 		public bool IsCap;
+    /// <summary>可选：逐顶点法线（每个顶点 3 个 float，与 Verts 同序）；null = 整面用面法线。</summary>
+    public float[] VN;
 }
 
 /// <summary>
