@@ -95,7 +95,8 @@ namespace Freeforge
         private static HeldAttackDamageMode Mode(EnumDamageType type, string ready, string single,
             string[] high, string[] mid, string[] low)
         {
-            return new HeldAttackDamageMode(type, ready, single, null, high, mid, low);
+            // pre.5 起构造多了攻击力倍率（填 1，跟 JSON 缺省一致）和第一/第三人称待机、使用动作（null = 用物品默认）
+            return new HeldAttackDamageMode(type, 1f, ready, null, null, single, null, high, mid, low);
         }
 
         // ---- 原版动作表 ----

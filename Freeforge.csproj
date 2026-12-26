@@ -10,6 +10,8 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <!-- 工作区杂物目录不参与默认项：wip 里的旧版 VintagestoryAPI/Lib 拷贝会被当成候选程序集盖过 GameDir 的引用 -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);wip\**;dist\**;归档\**;备份\**</DefaultItemExcludes>
     <!-- 游戏安装目录，可用 -p:GameDir=... 覆盖 -->
     <GameDir Condition="'$(GameDir)' == ''">E:\复古物语\1.23.bata-pre.3</GameDir>
   </PropertyGroup>
